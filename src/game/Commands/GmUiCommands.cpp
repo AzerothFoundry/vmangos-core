@@ -7,6 +7,10 @@
 #include "ObjectMgr.h"
 #include "SpellMgr.h"
 #include "PlayerBotMatch.h"
+#include "HonorMgr.h"
+#include "Map.h"
+#include "MapManager.h"
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <cmath>
@@ -28,6 +32,17 @@ bool Factor(std::string const& text, float& out)
     char* end = nullptr; errno = 0;
     out = std::strtof(text.c_str(), &end);
     return !errno && end && end != text.c_str() && !*end && std::isfinite(out) && out >= 0.25f && out <= 3.0f;
+}
+bool Coordinate(std::string const& text, float& value)
+{
+    char* end = nullptr; errno = 0;
+    value = std::strtof(text.c_str(), &end);
+    return !errno && end && end != text.c_str() && !*end && std::isfinite(value);
+}
+std::string Lower(std::string text)
+{
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return text;
 }
 struct SelfSelection {
     Player* player; ObjectGuid previous;
@@ -55,7 +70,12 @@ std::string SafeField(std::string s)
 bool ChatHandler::HandleGmUiCommand(char* args)
 {
     auto error = [this](char const* message) { SendSysMessage((std::string("GMUI|ERROR|") + message).c_str()); SetSentErrorMessage(true); return false; };
-    auto ok = [this](char const* message) { SendSysMessage((std::string("GMUI|OK|") + message).c_str()); return true; };
+    auto ok = [this](char const* message) {
+        // Persist through the normal character save pipeline; status always reads
+        // the online Player object rather than its potentially older DB snapshot.
+        if (m_session && m_session->GetPlayer()) m_session->GetPlayer()->SaveToDB();
+        SendSysMessage((std::string("GMUI|OK|") + message).c_str()); return true;
+    };
     if (!m_session || m_session->GetSecurity() < SEC_ADMINISTRATOR || !m_session->GetPlayer())
         return error("Administrator session required");
     Player* self = m_session->GetPlayer();
@@ -77,10 +97,30 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             << "|security=" << unsigned(m_session->GetSecurity()) << "|maxLevel=" << std::min<uint32>(60, sWorld.getConfig(CONFIG_UINT32_MAX_PLAYER_LEVEL))
             << "|inBG=" << (self->InBattleGround() ? 1 : 0)
             << "|visible=" << (self->IsGMVisible() ? 1 : 0) << "|god=" << (self->GetInvincibilityHpThreshold() > 0 ? 1 : 0) << "|fly=" << (self->HasCheatOption(PLAYER_CHEAT_FLY) ? 1 : 0)
-            << "|score=" << BotMatch::GearScore(self) << "|pvpPieces=" << BotMatch::CountPvpSetPieces(self);
+            << "|score=" << BotMatch::GearScore(self) << "|pvpPieces=" << BotMatch::CountPvpSetPieces(self)
+            << "|money=" << self->GetMoney() << "|rank=" << int(self->GetHonorMgr().GetRank().visualRank)
+            << "|highestRank=" << int(self->GetHonorMgr().GetHighestRank().visualRank)
+            << "|rankPoints=" << self->GetHonorMgr().GetRankPoints();
         SendSysMessage(out.str().c_str());
         std::string match = "GMUI|MATCH|" + BotMatch::Status(self->GetObjectGuid());
-        SendSysMessage(match.substr(0, 230).c_str()); return true;
+        SendSysMessage(match.substr(0, 230).c_str());
+        SendSysMessage(("GMUI|AUTO|" + BotMatch::AutoStatus(self->GetObjectGuid())).substr(0,230).c_str());
+        return true;
+    }
+    if (words[0] == "honor" && words.size() == 3 && words[1] == "rank")
+    {
+        if (!Integer(words[2],0,14,n)) return error("Honor rank must be R0 to R14");
+        if (self->IsInCombat() || self->InBattleGround() || self->InBattleGroundQueue()) return error("Leave combat and battleground queue before changing honor rank");
+        float rp = n == 0 ? 0.0f : n == 1 ? 1.0f : n == 2 ? 2000.0f : float((n-2)*5000);
+        HonorMgr& honor = self->GetHonorMgr();
+        HonorRankInfo rank = HonorMgr::CalculateRank(rp,honor.GetTotalHK());
+        if (rank.visualRank != n) return error("Honor rank calculation failed; nothing changed");
+        honor.SetRankPoints(rp);
+        // Update raises historical highest only when appropriate; lowering the
+        // current rank must not erase the player's historical achievement.
+        honor.Update();
+        std::string result = "Current honor rank set to R" + std::to_string(n) + "; historical highest retained, normal save requested. Weekly ranking rules still apply.";
+        return ok(result.c_str());
     }
     if (words[0] == "level" && words.size() == 2)
     {
@@ -114,14 +154,96 @@ bool ChatHandler::HandleGmUiCommand(char* args)
                 (self->GetClass() == CLASS_HUNTER || self->GetClass() == CLASS_SHAMAN) ? 8737 : 0;
             if (armor && !self->HasSpell(armor)) self->LearnSpell(armor, false, false);
         }
+        self->SaveToDB(); // Include explicit proficiency changes made after the native handler.
         return true;
     }
-    if (words[0] == "tele" && words.size() == 2)
+    if (words[0] == "tele" && words.size() >= 2)
     {
-        if (self->IsInCombat() || self->InBattleGround() || self->IsBeingTeleported()) return error("Leave combat/battleground before teleporting");
-        uint32 id = words[1] == "stormwind" ? 246 : words[1] == "orgrimmar" ? 118 : words[1] == "ironforge" ? 67 : words[1] == "naxx" ? 270 : 0;
-        if (!id || !sObjectMgr.GetGameTele(id)) return error("Unknown teleport key");
-        return invoke(&ChatHandler::HandleTeleCommand, std::to_string(id));
+        auto category = [](uint32 id, uint32 map) -> std::string {
+            if (id == 67 || id == 118 || id == 225 || id == 246 || id == 309 || id == 404) return "city";
+            MapEntry const* entry = sMapStorage.LookupEntry<MapEntry>(map);
+            if (!entry) return "unknown";
+            return entry->IsBattleGround() ? "battleground" : entry->IsRaid() ? "raid" : entry->IsDungeon() ? "dungeon" : "world";
+        };
+        if (words[1] == "search" || words[1] == "entrances")
+        {
+            struct Row { uint32 id, map; std::string name, kind, category; };
+            std::vector<Row> rows;
+            size_t last = words.size(); long page = 1;
+            if (last >= 4 && Integer(words.back(),1,10000,page)) --last;
+            else page = 1;
+            // `entrances 2` is the shorter page form; search accepts a query.
+            if (words[1] == "entrances" && words.size() == 3)
+            { if (Integer(words[2],1,10000,page)) last = 2; else page = 1; }
+            std::string query;
+            for (size_t i=2;i<last;++i) { if (!query.empty()) query += ' '; query += words[i]; }
+            query=Lower(query);
+            if (query == "all" || query == "*" || query == "\"\"") query.clear();
+            if (words[1] == "search")
+            {
+                for (auto const& pair : sObjectMgr.GetGameTeleMap())
+                    if (query.empty() || Lower(pair.second.name).find(query) != std::string::npos || std::to_string(pair.first) == query)
+                        rows.push_back({pair.first,pair.second.mapId,pair.second.name,"point",category(pair.first,pair.second.mapId)});
+            }
+            else
+            {
+                for (auto const& pair : sObjectMgr.GetAreaTriggersMap())
+                {
+                    AreaTriggerTeleport const* target=sObjectMgr.GetAreaTriggerTeleport(pair.first);
+                    if (!target) continue;
+                    MapEntry const* entry=sMapStorage.LookupEntry<MapEntry>(target->destination.mapId);
+                    if (!entry || !entry->IsDungeon()) continue;
+                    std::string name=entry->name ? entry->name : "Instance";
+                    if (!query.empty() && Lower(name).find(query) == std::string::npos) continue;
+                    rows.push_back({pair.first,target->destination.mapId,name,"entrance",entry->IsRaid() ? "raid" : "dungeon"});
+                }
+            }
+            std::sort(rows.begin(),rows.end(),[](Row const& a,Row const& b){ return a.id < b.id; });
+            size_t begin=size_t(page-1)*8, finish=std::min(rows.size(),begin+8), shown=0;
+            for (size_t i=begin;i<finish;++i)
+            {
+                std::ostringstream out;
+                out << "GMUI|TELE|id=" << rows[i].id << "|name=" << SafeField(rows[i].name) << "|map=" << rows[i].map << "|kind=" << rows[i].kind << "|category=" << rows[i].category;
+                SendSysMessage(out.str().c_str()); ++shown;
+            }
+            std::ostringstream meta; meta << "GMUI|TELEMETA|shown=" << shown << "|more=" << (finish < rows.size() ? 1 : 0) << "|page=" << page << "|total=" << rows.size();
+            SendSysMessage(meta.str().c_str()); SendSysMessage("GMUI|DONE|tele"); return true;
+        }
+        if (!self->IsAlive() || self->IsInCombat() || self->InBattleGround() || self->InBattleGroundQueue() || self->IsBeingTeleported() || self->IsTaxiFlying())
+            return error("Teleport requires a living player outside combat, taxi flight, battleground and queue");
+        uint32 map=0; float x=0,y=0,z=0,o=self->GetOrientation();
+        if (words[1] == "xyz" && (words.size() == 6 || words.size() == 7))
+        {
+            if (!Coordinate(words[2],x) || !Coordinate(words[3],y) || !Coordinate(words[4],z) || !Integer(words[5],0,65535,n) || (words.size()==7 && !Coordinate(words[6],o)))
+                return error("Expected finite x y z map [orientation]");
+            map=uint32(n);
+        }
+        else if (words[1] == "entrance" && words.size() == 3)
+        {
+            if (!Integer(words[2],1,16777215,n)) return error("Invalid entrance id");
+            AreaTriggerTeleport const* target=sObjectMgr.GetAreaTriggerTeleport(uint32(n));
+            if (!target) return error("No existing area-trigger teleport for this id");
+            MapEntry const* entry=sMapStorage.LookupEntry<MapEntry>(target->destination.mapId);
+            if (!entry || !entry->IsDungeon()) return error("Target is not an instance entrance");
+            map=target->destination.mapId;x=target->destination.x;y=target->destination.y;z=target->destination.z;o=target->destination.o;
+        }
+        else
+        {
+            uint32 id=0;
+            if (words[1] == "id" && words.size() == 3)
+            { if (!Integer(words[2],1,16777215,n)) return error("Invalid teleport id"); id=uint32(n); }
+            else if (words.size()==2)
+                id=words[1]=="stormwind" ? 246 : words[1]=="orgrimmar" ? 118 : words[1]=="ironforge" ? 67 : words[1]=="undercity" ? 225 : words[1]=="thunderbluff" ? 309 : words[1]=="darnassus" ? 404 : words[1]=="naxx" ? 270 : 0;
+            GameTele const* point=id ? sObjectMgr.GetGameTele(id) : nullptr;
+            if (!point) return error("Unknown existing teleport point");
+            map=point->mapId;x=point->x;y=point->y;z=point->z;o=point->o;
+        }
+        MapEntry const* entry=sMapStorage.LookupEntry<MapEntry>(map);
+        if (!entry || entry->IsBattleGround()) return error("Invalid destination or battleground map; use the battleground queue");
+        if (!MapManager::IsValidMapCoord(map,x,y,z,o)) return error("Destination coordinates are invalid");
+        self->SaveRecallPosition();
+        if (!self->TeleportTo(map,x,y,z,o)) return error("Native map entry/teleport checks rejected this destination");
+        return ok("Teleport accepted to existing map coordinates; instance entry rules still apply");
     }
     if (words[0] == "gear" && words.size() >= 2)
     {
@@ -240,7 +362,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             std::string message; if (!BotMatch::Cancel(self->GetObjectGuid(), message)) return error(SafeField(message).c_str()); return ok(SafeField(message).c_str());
         }
         if (words[1] == "status" && words.size() == 2)
-        { SendSysMessage(("GMUI|MATCH|" + BotMatch::Status(self->GetObjectGuid())).substr(0,230).c_str()); return true; }
+        { SendSysMessage(("GMUI|MATCH|" + BotMatch::Status(self->GetObjectGuid())).substr(0,230).c_str()); SendSysMessage(("GMUI|AUTO|" + BotMatch::AutoStatus(self->GetObjectGuid())).substr(0,230).c_str()); return true; }
         if (words.size() < 3) return error("Battleground key required");
         BattleGroundTypeId bg = words[2] == "warsong" ? BATTLEGROUND_WS : words[2] == "arathi" ? BATTLEGROUND_AB : words[2] == "alterac" ? BATTLEGROUND_AV : BATTLEGROUND_TYPE_NONE;
         if (bg == BATTLEGROUND_TYPE_NONE) return error("Unknown battleground");

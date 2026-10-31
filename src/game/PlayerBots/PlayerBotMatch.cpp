@@ -10,6 +10,7 @@
 #include "BattleBotAI.h"
 #include "BattleGround.h"
 #include "BattleGroundMgr.h"
+#include "Config/Config.h"
 #include "Item.h"
 #include "ItemPrototype.h"
 #include "MapManager.h"
@@ -17,6 +18,7 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "PlayerBotMgr.h"
+#include "Timer.h"
 #include "Utilities/Random.h"
 #include "World.h"
 
@@ -35,6 +37,7 @@ namespace BotMatch
         {
             std::shared_ptr<Profile> profile;
             std::vector<Spawn> bots;
+            std::map<ObjectGuid, uint32> humans;
             uint32 clientInstance = 0;
             std::string report;
             bool cancelRequested = false;
@@ -45,6 +48,51 @@ namespace BotMatch
         uint64 nextRequest = 0;
         uint32 timer = 0;
         std::map<ObjectGuid, std::string> lastResults;
+        typedef std::pair<ObjectGuid, uint32> AutoKey;
+        struct AutoWait
+        {
+            uint32 joinTime = 0;
+            bool blocked = false;
+            std::string reason = "none";
+        };
+        std::map<AutoKey, AutoWait> autoWaits;
+        void BlockHumans(Request const& request, std::string const& reason)
+        {
+            auto const& queue = sBattleGroundMgr.m_battleGroundQueues[request.profile->queue].m_queuedPlayers;
+            for (auto const& human : request.humans)
+            {
+                auto entry = queue.find(human.first);
+                if (entry != queue.end() && entry->second.groupInfo)
+                {
+                    auto& state = autoWaits[{human.first, uint32(request.profile->queue)}];
+                    state.joinTime = entry->second.groupInfo->joinTime;
+                    state.blocked = true;
+                    state.reason = reason;
+                }
+            }
+        }
+        bool OnlyCohortInInstance(Request const& request, BattleGround const* bg)
+        {
+            for (auto const& member : bg->GetPlayers())
+            {
+                if (request.humans.count(member.first))
+                    continue;
+                bool ownBot = false;
+                for (auto const& bot : request.bots)
+                    if (bot.guid == member.first.GetCounter())
+                        ownBot = true;
+                if (!ownBot)
+                    return false;
+            }
+            return true;
+        }
+        Request* HumanRequest(ObjectGuid guid)
+        {
+            for (auto& pair : requests)
+                if (pair.second.humans.count(guid))
+                    return &pair.second;
+            return nullptr;
+        }
         bool ScoredSlot(uint8 slot) { return slot != EQUIPMENT_SLOT_BODY && slot != EQUIPMENT_SLOT_TABARD; }
         bool Military(ItemPrototype const* item)
         {
@@ -208,6 +256,35 @@ namespace BotMatch
             expected = human->second.groupInfo->isInvitedToBgInstanceGuid;
         if (!expected)
             return false;
+        if (BattleGround* instance = sBattleGroundMgr.GetBattleGround(expected, type))
+            if (!OnlyCohortInInstance(*r, instance))
+            {
+                r->report = "An unrelated player entered the target instance.";
+                r->cancelRequested = true;
+                return false;
+            }
+        for (auto const& human : r->humans)
+        {
+            Player* member = sObjectAccessor.FindPlayer(human.first);
+            if (!member || member->GetLevel() != human.second || member->GetBattleGroundBracketIdFromLevel(type) != r->profile->bracket)
+            {
+                r->report = "Cohort level/bracket changed before invitation acceptance.";
+                r->cancelRequested = true;
+                return false;
+            }
+            uint32 invited = member->InBattleGround() ? member->GetBattleGroundId() : 0;
+            auto queuedHuman = queued.find(human.first);
+            if (!invited && queuedHuman != queued.end())
+                invited = queuedHuman->second.groupInfo->isInvitedToBgInstanceGuid;
+            if (!invited)
+                return false;
+            if (invited != expected)
+            {
+                r->report = "Cohort received different instances; refusing AI entry.";
+                r->cancelRequested = true;
+                return false;
+            }
+        }
         if (expected != entry->second.groupInfo->isInvitedToBgInstanceGuid)
         {
             r->report = "Bot and owner received different instances; refusing bot entry.";
@@ -257,16 +334,24 @@ namespace BotMatch
             result = "Join the matching battleground queue first; your level is never changed automatically.";
             return false;
         }
-        if (requests.count(owner->GetObjectGuid()) || OwnsQueue(queue, bracket))
+        if (HumanRequest(owner->GetObjectGuid()) || OwnsQueue(queue, bracket))
         {
             result = "A test owner already controls this queue/bracket. Cancel that request first.";
             return false;
         }
         auto const& queued = sBattleGroundMgr.m_battleGroundQueues[queue].m_queuedPlayers;
+        std::map<ObjectGuid, uint32> humans;
+        humans[owner->GetObjectGuid()] = owner->GetLevel();
         for (auto const& pair : queued)
         {
+            if (pair.first == owner->GetObjectGuid())
+                continue;
             Player* other = sObjectAccessor.FindPlayer(pair.first);
-            if (pair.first != owner->GetObjectGuid() && (!other || other->GetBattleGroundBracketIdFromLevel(type) == bracket))
+            if (other && other->GetBattleGroundBracketIdFromLevel(type) != bracket)
+                continue;
+            if (options.allowSameFactionCohort && other && !other->IsBot() && !HumanRequest(other->GetObjectGuid()) && other->GetTeam() == owner->GetTeam() && pair.second.groupInfo && !pair.second.groupInfo->isInvitedToBgInstanceGuid)
+                humans[other->GetObjectGuid()] = other->GetLevel();
+            else
             {
                 result = "Other players/bots already occupy this test bracket; refusing to mix requests.";
                 return false;
@@ -288,6 +373,7 @@ namespace BotMatch
                 }
         }
         Request request;
+        request.humans = humans;
         if (owner->InBattleGround())
             request.clientInstance = owner->GetBattleGround()->GetClientInstanceID();
         else
@@ -317,29 +403,39 @@ namespace BotMatch
             result = "Minimum PvP pieces exceeds maximum.";
             return false;
         }
-        uint32 const target = bg->GetMinPlayersPerTeam();
+        uint32 const target = std::max<uint32>(bg->GetMinPlayersPerTeam(), humans.size());
+        if (target > bg->GetMaxPlayersPerTeam())
+        {
+            result = "Real-player cohort exceeds battleground team capacity.";
+            return false;
+        }
         uint32 const healers = options.healersPerTeam ? std::min(options.healersPerTeam, target) : std::max<uint32>(1, (target + 4) / 5);
         // New bots get a per-request immutable snapshot; no global mode is changed.
         requests.emplace(profile.owner, request);
         Request& stored = requests.at(profile.owner);
         for (Team team : {ALLIANCE, HORDE})
         {
-            uint32 count = owner->GetTeam() == team ? 1 : 0;
+            uint32 count = owner->GetTeam() == team ? uint32(humans.size()) : 0;
             std::map<uint8, uint32> classes;
-            classes[owner->GetClass()] = owner->GetTeam() == team ? 1 : 0;
+            for (auto const& human : humans)
+                if (Player* member = sObjectAccessor.FindPlayer(human.first))
+                    if (member->GetTeam() == team)
+                        ++classes[member->GetClass()];
             for (; count < target; ++count)
             {
                 uint32 healerCount = 0, meleeCount = 0, rangedCount = 0;
-                if (owner->GetTeam() == team)
-                {
-                    uint8 ownerClass = owner->GetClass();
-                    if ((ownerClass == CLASS_PRIEST && !owner->HasSpell(15473)) || (ownerClass == CLASS_DRUID && !owner->HasSpell(24858) && !owner->HasSpell(17007)) || (ownerClass == CLASS_PALADIN && !owner->HasSpell(20218) && !owner->HasSpell(20925)) || (ownerClass == CLASS_SHAMAN && !owner->HasSpell(17364) && !owner->HasSpell(16166)))
-                        ++healerCount;
-                    else if (ownerClass == CLASS_WARRIOR || ownerClass == CLASS_ROGUE || ownerClass == CLASS_PALADIN)
-                        ++meleeCount;
-                    else
-                        ++rangedCount;
-                }
+                for (auto const& human : humans)
+                    if (Player* member = sObjectAccessor.FindPlayer(human.first))
+                        if (member->GetTeam() == team)
+                        {
+                            uint8 ownerClass = member->GetClass();
+                            if ((ownerClass == CLASS_PRIEST && !member->HasSpell(15473)) || (ownerClass == CLASS_DRUID && !member->HasSpell(24858) && !member->HasSpell(17007)) || (ownerClass == CLASS_PALADIN && !member->HasSpell(20218) && !member->HasSpell(20925)) || (ownerClass == CLASS_SHAMAN && !member->HasSpell(17364) && !member->HasSpell(16166)))
+                                ++healerCount;
+                            else if (ownerClass == CLASS_WARRIOR || ownerClass == CLASS_ROGUE || ownerClass == CLASS_PALADIN)
+                                ++meleeCount;
+                            else
+                                ++rangedCount;
+                        }
                 for (auto const& bot : stored.bots)
                     if (bot.team == team)
                     {
@@ -382,36 +478,183 @@ namespace BotMatch
         result = Status(owner->GetObjectGuid());
         return true;
     }
+    uint32 AutoMatchAfterSeconds() { return uint32(std::max<int32>(0, std::min<int32>(300, sConfig.GetIntDefault("BattleBot.AutoMatchAfterSeconds", 0)))); }
+    std::string AutoStatus(ObjectGuid owner)
+    {
+        std::lock_guard<std::recursive_mutex> guard(requestMutex);
+        std::ostringstream out;
+        uint32 waiting = 0, queueId = 0;
+        std::string blocked = "none";
+        bool queued = false;
+        for (auto const& pair : autoWaits)
+            if (pair.first.first == owner)
+            {
+                uint32 elapsed = WorldTimer::getMSTimeDiff(pair.second.joinTime, WorldTimer::getMSTime()) / 1000;
+                if (!queued || elapsed > waiting)
+                {
+                    queued = true;
+                    waiting = elapsed;
+                    queueId = pair.first.second;
+                    blocked = pair.second.reason;
+                }
+            }
+        out << "autoSeconds=" << AutoMatchAfterSeconds() << "|waiting=" << waiting << "|queued=" << (queued ? 1 : 0) << "|blocked=" << blocked << "|queue=" << queueId;
+        return out.str();
+    }
     bool Cancel(ObjectGuid owner, std::string& result)
     {
         std::lock_guard<std::recursive_mutex> guard(requestMutex);
-        auto it = requests.find(owner);
+        auto it = std::find_if(requests.begin(), requests.end(), [&](auto const& pair) { return pair.second.humans.count(owner) != 0; });
         if (it == requests.end())
         {
-            result = "No active test request.";
-            return false;
+            bool blocked = false;
+            for (auto queueType : {BATTLEGROUND_QUEUE_WS, BATTLEGROUND_QUEUE_AB, BATTLEGROUND_QUEUE_AV})
+            {
+                auto const& queue = sBattleGroundMgr.m_battleGroundQueues[queueType].m_queuedPlayers;
+                auto entry = queue.find(owner);
+                if (entry != queue.end() && entry->second.groupInfo)
+                {
+                    auto& state = autoWaits[{owner, uint32(queueType)}];
+                    state.joinTime = entry->second.groupInfo->joinTime;
+                    state.blocked = true;
+                    state.reason = "manual_cancel";
+                    blocked = true;
+                }
+            }
+            result = blocked ? "Automatic fill paused for this queue entry; leave and requeue to resume." : "No active test request.";
+            lastResults[owner] = result;
+            return blocked;
         }
+        BlockHumans(it->second, "manual_cancel");
+        result = "Test request cancelled; only its bots were removed. Leave and requeue to resume automatic fill.";
+        for (auto const& human : it->second.humans)
+            lastResults[human.first] = result;
         Remove(it->second);
         requests.erase(it);
-        result = "Test request cancelled; only its bots were removed.";
-        lastResults[owner] = result;
         return true;
     }
     std::string Status(ObjectGuid owner)
     {
         std::lock_guard<std::recursive_mutex> guard(requestMutex);
-        auto it = requests.find(owner);
-        if (it == requests.end())
+        Request* found = HumanRequest(owner);
+        if (!found)
             return lastResults.count(owner) ? lastResults.at(owner) : "No active battleground match request.";
-        Request const& r = it->second;
+        Request const& r = *found;
         std::ostringstream out;
-        out << "request=" << r.profile->requestId << " queue=" << uint32(r.profile->queue) << " bracket=" << uint32(r.profile->bracket) << " level=" << r.profile->level << " snapshotWeightedItemLevel=" << r.profile->score << " pvpPieces=" << r.profile->pvpPieces << " range=" << r.profile->options.minFactor << "-" << r.profile->options.maxFactor << " pvpTarget=" << r.profile->options.minPvpPieces << "-" << r.profile->options.maxPvpPieces << " bots=" << r.bots.size() << " ready=" << r.configured << " limited=" << r.limited << " instance=" << r.clientInstance;
+        out << "request=" << r.profile->requestId << " queue=" << uint32(r.profile->queue) << " bracket=" << uint32(r.profile->bracket) << " level=" << r.profile->level << " humans=" << r.humans.size() << " snapshotWeightedItemLevel=" << r.profile->score << " pvpPieces=" << r.profile->pvpPieces << " range=" << r.profile->options.minFactor << "-" << r.profile->options.maxFactor << " pvpTarget=" << r.profile->options.minPvpPieces << "-" << r.profile->options.maxPvpPieces << " bots=" << r.bots.size() << " ready=" << r.configured << " limited=" << r.limited << " instance=" << r.clientInstance;
         if (r.limited)
             out << " unmet=legal gear pool constraints";
-        else if (!r.report.empty())
-            out << " gear=within requested legal pool";
         return out.str();
     }
+    bool HumansPendingArrival(uint64 id, uint32 instanceId)
+    {
+        std::lock_guard<std::recursive_mutex> guard(requestMutex);
+        Request* r = Find(id);
+        if (!r || r->cancelRequested)
+            return false;
+        auto const& queued = sBattleGroundMgr.m_battleGroundQueues[r->profile->queue].m_queuedPlayers;
+        for (auto const& human : r->humans)
+            if (Player* player = sObjectAccessor.FindPlayer(human.first))
+            {
+                if (player->GetBattleGroundId() == instanceId && player->IsBeingTeleported())
+                    return true;
+                auto entry = queued.find(human.first);
+                if (entry != queued.end() && entry->second.groupInfo && entry->second.groupInfo->isInvitedToBgInstanceGuid == instanceId)
+                    return true;
+            }
+        return false;
+    }
+    static void ScanAutomaticQueues()
+    {
+        uint32 seconds = AutoMatchAfterSeconds(), now = WorldTimer::getMSTime();
+        std::set<AutoKey> seen;
+        struct WaitingHuman
+        {
+            Player* player;
+            uint32 joinTime;
+        };
+        for (auto queueType : {BATTLEGROUND_QUEUE_WS, BATTLEGROUND_QUEUE_AB, BATTLEGROUND_QUEUE_AV})
+        {
+            auto type = BattleGroundMgr::BgTemplateId(queueType);
+            auto const& queued = sBattleGroundMgr.m_battleGroundQueues[queueType].m_queuedPlayers;
+            std::map<BattleGroundBracketId, std::vector<WaitingHuman>> brackets;
+            for (auto const& pair : queued)
+            {
+                AutoKey key{pair.first, uint32(queueType)};
+                seen.insert(key);
+                Player* player = sObjectAccessor.FindPlayer(pair.first);
+                if (!player || player->IsBot() || !pair.second.groupInfo || !pair.second.online)
+                    continue;
+                auto bracket = player->GetBattleGroundBracketIdFromLevel(type);
+                if (bracket == BG_BRACKET_ID_NONE)
+                    continue;
+                auto& state = autoWaits[key];
+                if (state.joinTime != pair.second.groupInfo->joinTime)
+                {
+                    state = AutoWait{};
+                    state.joinTime = pair.second.groupInfo->joinTime;
+                }
+                if (pair.second.groupInfo->isInvitedToBgInstanceGuid)
+                {
+                    if (!state.blocked)
+                        state.reason = "invited";
+                    continue;
+                }
+                brackets[bracket].push_back({player, pair.second.groupInfo->joinTime});
+            }
+            for (auto const& bracket : brackets)
+            {
+                auto const& humans = bracket.second;
+                if (humans.empty() || OwnsQueue(queueType, bracket.first))
+                    continue;
+                bool alliance = false, horde = false, blocked = false, activeElsewhere = false;
+                WaitingHuman anchor = humans.front();
+                for (auto const& human : humans)
+                {
+                    if (human.player->GetTeam() == ALLIANCE)
+                        alliance = true;
+                    else
+                        horde = true;
+                    auto& state = autoWaits[{human.player->GetObjectGuid(), uint32(queueType)}];
+                    blocked = blocked || state.blocked;
+                    activeElsewhere = activeElsewhere || HumanRequest(human.player->GetObjectGuid());
+                    if (WorldTimer::getMSTimeDiff(human.joinTime, now) > WorldTimer::getMSTimeDiff(anchor.joinTime, now))
+                        anchor = human;
+                }
+                std::string reason = alliance && horde ? "both_sides_real" : blocked ? "cohort_cancelled" : activeElsewhere ? "other_request" : seconds ? "waiting" : "disabled";
+                for (auto const& human : humans)
+                {
+                    auto& state = autoWaits[{human.player->GetObjectGuid(), uint32(queueType)}];
+                    if (!state.blocked)
+                        state.reason = reason;
+                }
+                if (!seconds || (alliance && horde) || blocked || activeElsewhere || WorldTimer::getMSTimeDiff(anchor.joinTime, now) < seconds * 1000)
+                    continue;
+                Options options;
+                options.allowSameFactionCohort = true;
+                std::string result;
+                if (!Begin(anchor.player, queueType, options, result))
+                {
+                    for (auto const& human : humans)
+                    {
+                        auto& state = autoWaits[{human.player->GetObjectGuid(), uint32(queueType)}];
+                        state.blocked = true;
+                        state.reason = "begin_failed";
+                        lastResults[human.player->GetObjectGuid()] = result;
+                    }
+                }
+                else
+                    for (auto const& human : humans)
+                        autoWaits[{human.player->GetObjectGuid(), uint32(queueType)}].reason = "active";
+            }
+        }
+        for (auto it = autoWaits.begin(); it != autoWaits.end();)
+            if (!seen.count(it->first))
+                it = autoWaits.erase(it);
+            else
+                ++it;
+    }
+
     void Tick(uint32 diff)
     {
         std::lock_guard<std::recursive_mutex> guard(requestMutex);
@@ -431,10 +674,30 @@ namespace BotMatch
                     missingBot = true;
             bool cancel = r.waitingMs > 300000 || missingBot || r.cancelRequested || !owner || (!owner->InBattleGroundQueueForBattleGroundQueueType(r.profile->queue) && !owner->InBattleGround());
             auto type = BattleGroundMgr::BgTemplateId(r.profile->queue);
-            if (owner && (owner->GetLevel() != r.profile->level || owner->GetBattleGroundBracketIdFromLevel(type) != r.profile->bracket))
+            for (auto const& human : r.humans)
             {
-                r.report = "Owner level or bracket changed; the equipment snapshot is invalid.";
-                cancel = true;
+                Player* member = sObjectAccessor.FindPlayer(human.first);
+                if (!member || member->GetLevel() != human.second || member->GetBattleGroundBracketIdFromLevel(type) != r.profile->bracket || (!member->InBattleGroundQueueForBattleGroundQueueType(r.profile->queue) && !member->InBattleGround()))
+                {
+                    r.report = "A cohort member left or changed level/bracket.";
+                    cancel = true;
+                }
+                else if (member->InBattleGround() && (!member->GetBattleGround() || member->GetBattleGround()->GetTypeID() != type || (owner && owner->InBattleGround() && member->GetBattleGroundId() != owner->GetBattleGroundId())))
+                {
+                    r.report = "Cohort members entered different battleground instances.";
+                    cancel = true;
+                }
+                else if (member->InBattleGround())
+                {
+                    BattleGround* instance = member->GetBattleGround();
+                    if ((r.clientInstance && r.clientInstance != instance->GetClientInstanceID()) || !OnlyCohortInInstance(r, instance))
+                    {
+                        r.report = "Cohort instance changed or received an unrelated player.";
+                        cancel = true;
+                    }
+                    else
+                        r.clientInstance = instance->GetClientInstanceID();
+                }
             }
             if (owner && owner->InBattleGround())
             {
@@ -445,7 +708,7 @@ namespace BotMatch
                 {
                     r.clientInstance = bg->GetClientInstanceID();
                     for (auto const& member : bg->GetPlayers())
-                        if (member.first != it->first)
+                        if (!r.humans.count(member.first))
                         {
                             bool ownBot = false;
                             for (auto const& bot : r.bots)
@@ -460,7 +723,7 @@ namespace BotMatch
             for (auto const& pair : queue)
             {
                 Player* p = sObjectAccessor.FindPlayer(pair.first);
-                if (p && pair.first != it->first && p->GetBattleGroundBracketIdFromLevel(type) == r.profile->bracket)
+                if (p && !r.humans.count(pair.first) && p->GetBattleGroundBracketIdFromLevel(type) == r.profile->bracket)
                 {
                     bool ownBot = false;
                     for (auto const& bot : r.bots)
@@ -472,13 +735,16 @@ namespace BotMatch
             }
             if (cancel)
             {
-                lastResults[it->first] = "Request stopped: owner left, queue conflict, bot load failed, timeout, or invitation mismatch. " + r.report;
+                BlockHumans(r, "cohort_changed");
+                for (auto const& human : r.humans)
+                    lastResults[human.first] = "Request stopped: cohort left/changed, queue conflict, bot load failure, timeout or invitation mismatch. " + r.report;
                 Remove(r);
                 it = requests.erase(it);
             }
             else
                 ++it;
         }
+        ScanAutomaticQueues();
     }
     void EquipMatched(Player* bot, CombatBotRoles role, Profile const& profile, std::string& result)
     {

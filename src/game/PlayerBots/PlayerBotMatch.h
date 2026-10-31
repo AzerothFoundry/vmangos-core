@@ -15,6 +15,7 @@ namespace BotMatch
         float minFactor = 0.85f, maxFactor = 1.15f;
         int minPvpPieces = -1, maxPvpPieces = -1;
         uint32 healersPerTeam = 0;
+        bool allowSameFactionCohort = false;
     };
     struct Profile
     {
@@ -34,6 +35,9 @@ namespace BotMatch
     bool Cancel(ObjectGuid owner, std::string& result);
     std::string Status(ObjectGuid owner);
     bool EquipPvpTestPieces(Player* player, uint32 count, std::string& result, uint32 quality = 3);
+    uint32 AutoMatchAfterSeconds();
+    std::string AutoStatus(ObjectGuid owner);
+    bool HumansPendingArrival(uint64 requestId, uint32 instanceId);
     void Tick(uint32 diff);
     bool OwnsQueue(BattleGroundQueueTypeId queue, BattleGroundBracketId bracket);
     bool Active(uint64 requestId);

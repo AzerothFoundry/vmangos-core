@@ -772,7 +772,8 @@ void BattleBotAI::UpdateAI(uint32 const diff)
             {
                 if (bg->GetStatus() == STATUS_IN_PROGRESS)
                 {
-                    if (!me->GetMap()->HaveRealPlayers())
+                    if (!me->GetMap()->HaveRealPlayers() &&
+                        !(m_matchProfile && BotMatch::HumansPendingArrival(m_matchProfile->requestId, bg->GetInstanceID())))
                     {
                         botEntry->requestRemoval = true;
                         return;
