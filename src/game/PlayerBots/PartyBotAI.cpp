@@ -15,6 +15,7 @@
 */
 
 #include "PartyBotAI.h"
+#include "PartyBotPreset.h"
 #include "Player.h"
 #include "CreatureAI.h"
 #include "MotionMaster.h"
@@ -603,6 +604,9 @@ void PartyBotAI::OnPlayerLogin()
 
 void PartyBotAI::UpdateAI(uint32 const diff)
 {
+    // Removal is a registry request, including not-yet-initialized avatars.
+    // Do not configure/join a group after an owner cancelled a pending bot.
+    if (botEntry && botEntry->requestRemoval) return;
     m_updateTimer.Update(diff);
     if (m_updateTimer.Passed())
         m_updateTimer.Reset(PB_UPDATE_INTERVAL);
@@ -629,6 +633,19 @@ void PartyBotAI::UpdateAI(uint32 const diff)
             {
                 CloneFromPlayer(sObjectAccessor.FindPlayer(m_cloneGuid));
                 AutoAssignRole();
+            }
+            else if (m_presetSpecId)
+            {
+                std::string result;
+                if (!PartyPreset::Initialize(*this, result))
+                {
+                    if (Player* owner = ObjectAccessor::FindPlayer(m_leaderGuid))
+                        ChatHandler(owner).SendSysMessage(("GMUI|ERROR|Preset companion initialization failed: " + result).substr(0,230).c_str());
+                    botEntry->requestRemoval = true;
+                    return;
+                }
+                if (Player* owner = ObjectAccessor::FindPlayer(m_leaderGuid))
+                    ChatHandler(owner).SendSysMessage(("GMUI|OK|Party companion ready: " + result).substr(0,230).c_str());
             }
             else
             {

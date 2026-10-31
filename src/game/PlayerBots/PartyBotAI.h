@@ -20,6 +20,8 @@
 #include "CombatBotBaseAI.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
+#include <map>
+#include <utility>
 
 class PartyBotAI : public CombatBotBaseAI
 {
@@ -104,6 +106,20 @@ public:
     float m_y = 0.0f;
     float m_z = 0.0f;
     float m_o = 0.0f;
+    uint32 m_presetSpecId = 0;
+    uint32 m_presetGearId = 0;
+    uint32 m_ownerReferenceSpec = 0;
+    float m_ownerGearRatio = 0;
+    float m_appliedGearRatio = 0;
+    float m_presetTargetRatio = 0;
+    uint32 m_presetEquipped = 0;
+    uint32 m_presetKnownSpells = 0;
+    uint32 m_presetTotalSpells = 0;
+    bool m_presetPhase6 = false;
+    uint32 m_presetExpectedItems = 0;
+    std::map<uint8, std::pair<uint32,uint32>> m_presetChosenItems;
+    bool m_presetLimited = false;
+    std::string m_presetReport;
     bool m_resetSpellData = false;
 };
 

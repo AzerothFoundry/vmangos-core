@@ -3238,12 +3238,12 @@ bool CombatBotBaseAI::IsWearingShield(Player* pPlayer) const
 
 bool CombatBotBaseAI::IsInDuel() const
 {
-    return me->m_duel && me->m_duel->startTime != 0;
+    return me && me->m_duel && me->m_duel->startTime != 0;
 }
 
 CombatBotRoles CombatBotBaseAI::GetRole() const
 {
-    if (m_role == ROLE_HEALER && IsInDuel())
+    if (me && m_role == ROLE_HEALER && IsInDuel())
     {
         if (IsMeleeDamageClass(me->GetClass()))
             return ROLE_MELEE_DPS;

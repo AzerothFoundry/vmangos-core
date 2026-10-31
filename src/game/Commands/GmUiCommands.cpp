@@ -7,6 +7,7 @@
 #include "ObjectMgr.h"
 #include "SpellMgr.h"
 #include "PlayerBotMatch.h"
+#include "PartyBotPreset.h"
 #include "HonorMgr.h"
 #include "Map.h"
 #include "MapManager.h"
@@ -100,7 +101,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             << "|score=" << BotMatch::GearScore(self) << "|pvpPieces=" << BotMatch::CountPvpSetPieces(self)
             << "|money=" << self->GetMoney() << "|rank=" << int(self->GetHonorMgr().GetRank().visualRank)
             << "|highestRank=" << int(self->GetHonorMgr().GetHighestRank().visualRank)
-            << "|rankPoints=" << self->GetHonorMgr().GetRankPoints();
+            << "|rankPoints=" << self->GetHonorMgr().GetRankPoints() << "|p6Healers=" << PartyPreset::VerifiedHealers(self);
         SendSysMessage(out.str().c_str());
         std::string match = "GMUI|MATCH|" + BotMatch::Status(self->GetObjectGuid());
         SendSysMessage(match.substr(0, 230).c_str());
@@ -244,6 +245,44 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         self->SaveRecallPosition();
         if (!self->TeleportTo(map,x,y,z,o)) return error("Native map entry/teleport checks rejected this destination");
         return ok("Teleport accepted to existing map coordinates; instance entry rules still apply");
+    }
+    if (words[0] == "party" && words.size() >= 2)
+    {
+        if (words[1] == "specs" && words.size() == 2)
+        {
+            auto const& specs = sObjectMgr.GetPlayerPremadeSpecTemplates();
+            auto const& gears = sObjectMgr.GetPlayerPremadeGearTemplates();
+            for (auto const& mapping : PartyPreset::Mappings())
+            {
+                auto spec = specs.find(mapping.spec); if (spec == specs.end()) continue;
+                auto gear = gears.find(mapping.phase6);
+                std::string reason; bool supported = PartyPreset::Supported(self, mapping, reason);
+                std::ostringstream out;
+                out << "GMUI|PARTYSPEC|id=" << mapping.spec << "|class=" << unsigned(spec->second.requiredClass)
+                    << "|role=" << unsigned(spec->second.role) << "|level=" << unsigned(spec->second.level)
+                    << "|name=" << SafeField(spec->second.name) << "|gear=" << mapping.phase6
+                    << "|gearName=" << (gear == gears.end() ? "none" : SafeField(gear->second.name))
+                    << "|supported=" << (supported ? 1 : 0) << "|reason=" << reason;
+                SendSysMessage(out.str().c_str());
+            }
+            SendSysMessage("GMUI|DONE|party"); return true;
+        }
+        if (words[1] == "status" && words.size() == 2)
+        { PartyPreset::SendStatus(self); return true; }
+        if (words[1] == "remove" && words.size() == 3 && words[2] == "all")
+        {
+            uint32 requested=PartyPreset::RemoveOwned(self);
+            std::string result="Removal requested for "+std::to_string(requested)+" owned party companions; waiting for cleanup.";
+            return ok(result.c_str());
+        }
+        if (words[1] == "add" && words.size() == 3)
+        {
+            if (!Integer(words[2],1,1000000,n)) return error("Invalid party spec id");
+            std::string result;
+            if (!PartyPreset::Queue(self,uint32(n),result)) return error(SafeField(result).c_str());
+            return ok(SafeField(result).c_str());
+        }
+        return error("Expected party specs, status, add specId or remove all");
     }
     if (words[0] == "gear" && words.size() >= 2)
     {

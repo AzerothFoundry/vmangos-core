@@ -233,6 +233,18 @@ void PlayerBotMgr::Update(uint32 diff)
             continue;
         }
 
+        if (iter->second->state == PB_STATE_LOADING && iter->second->requestRemoval)
+        {
+            // Cancel before OnSessionLoaded can construct an avatar. Existing
+            // session processing observes OFFLINE and performs normal teardown,
+            // including sessions still waiting for World::AddSession.
+            DeleteBot(iter);
+            iter->second->requestRemoval = false;
+            if (iter->second->customBot) iter = m_bots.erase(iter);
+            else ++iter;
+            continue;
+        }
+
         if (iter->second->state == PB_STATE_ONLINE)
         {
             if (iter->second->requestRemoval)
@@ -394,6 +406,33 @@ bool PlayerBotMgr::AddOrRemoveBot()
     else
         return DeleteRandomBot();
 
+}
+
+bool PlayerBotMgr::AddOwnedBot(std::unique_ptr<PlayerBotAI> ai)
+{
+    auto entry = std::make_shared<PlayerBotEntry>();
+    entry->ai = std::move(ai);
+    entry->accountId = GenBotAccountId();
+    entry->playerGUID = sObjectMgr.GeneratePlayerLowGuid();
+    entry->customBot = true;
+    entry->ai->botEntry = entry.get();
+    m_bots.emplace(entry->playerGUID, entry);
+    if (AddBot(entry->playerGUID, false)) return true;
+    m_bots.erase(entry->playerGUID); // No session was started; release owned AI safely.
+    return false;
+}
+
+std::vector<PartyBotAI const*> PlayerBotMgr::GetOwnedPartyBots(ObjectGuid owner, bool includeRemoving) const
+{
+    std::vector<PartyBotAI const*> result;
+    for (auto const& pair : m_bots)
+    {
+        auto const& entry = pair.second;
+        if ((!includeRemoving && entry->requestRemoval) || (entry->state != PB_STATE_LOADING && entry->state != PB_STATE_ONLINE)) continue;
+        auto const* ai = dynamic_cast<PartyBotAI const*>(entry->ai.get());
+        if (ai && ai->m_leaderGuid == owner) result.push_back(ai);
+    }
+    return result;
 }
 
 bool PlayerBotMgr::AddBot(PlayerBotAI* ai)
