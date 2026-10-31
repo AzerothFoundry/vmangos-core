@@ -19,6 +19,7 @@
  */
 
 #include "Unit.h"
+#include "BattleBotTactics.h"
 #include "Creature.h"
 #include "Pet.h"
 #include "Totem.h"
@@ -825,6 +826,8 @@ uint32 Unit::DealDamage(Unit* pVictim, uint32 damage, CleanDamage const* cleanDa
     if (health <= damage && pVictim->GetInvincibilityHpThreshold() == 0)
     {
         DEBUG_FILTER_LOG(LOG_FILTER_DAMAGE, "DealDamage: victim just died");
+        // Observe settled PvP damage before death effects can change health again.
+        BattleBotTactics::RecordDamage(this, pVictim, std::min<uint32>(health, damage));
         Kill(pVictim, spellProto, durabilityLoss);
 
         // last damage from non duel opponent or opponent controlled creature
@@ -847,6 +850,7 @@ uint32 Unit::DealDamage(Unit* pVictim, uint32 damage, CleanDamage const* cleanDa
         {
             uint32 dmg = std::min<uint32>(health - pVictim->GetInvincibilityHpThreshold(), damage);
             pVictim->ModifyHealth(-(int32)dmg);
+            BattleBotTactics::RecordDamage(this, pVictim, dmg);
         }
 
         if (damagetype != DOT && damagetype != SELF_DAMAGE)

@@ -8,6 +8,8 @@
 #include "SpellMgr.h"
 #include "PlayerBotMatch.h"
 #include "PartyBotPreset.h"
+#include "GmItemBrowser.h"
+#include "GmItemMail.h"
 #include "HonorMgr.h"
 #include "Map.h"
 #include "MapManager.h"
@@ -156,6 +158,13 @@ bool ChatHandler::HandleGmUiCommand(char* args)
                 (self->GetClass() == CLASS_HUNTER || self->GetClass() == CLASS_SHAMAN) ? 8737 : 0;
             if (armor && !self->HasSpell(armor)) self->LearnSpell(armor, false, false);
         }
+        // An explicit training action; equipment issuance never teaches proficiencies.
+        if (self->GetClass() == CLASS_MAGE || self->GetClass() == CLASS_WARLOCK || self->GetClass() == CLASS_PRIEST)
+            for (uint32 spell : {uint32(1180),uint32(5009)}) if (!self->HasSpell(spell)) self->LearnSpell(spell,false,false);
+        if ((self->GetClass() == CLASS_MAGE || self->GetClass() == CLASS_WARLOCK) && !self->HasSpell(201)) self->LearnSpell(201,false,false);
+        if (self->GetLevel() >= 20 && (self->GetClass() == CLASS_WARRIOR || self->GetClass() == CLASS_ROGUE || self->GetClass() == CLASS_HUNTER))
+            if (!self->HasSpell(674)) self->LearnSpell(674,false,false);
+        self->UpdateSkillsToMaxSkillsForLevel();
         self->SaveToDB(); // Include explicit proficiency changes made after the native handler.
         return true;
     }
@@ -285,6 +294,27 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         }
         return error("Expected party specs, status, add specId or remove all");
     }
+    if (words[0] == "items" && words.size() >= 2 && words[1] == "search")
+    {
+        std::vector<std::string> lines; std::string message;
+        if (!GmItemBrowser::Search(self, words, lines, message)) return error(message.c_str());
+        for (auto const& line : lines) SendSysMessage(line.c_str());
+        return true;
+    }
+    if (words[0] == "mail" && words.size() >= 2)
+    {
+        std::string message; bool sent=false;
+        if (words[1] == "set" && words.size() == 4)
+            sent=GmItemMail::SendTier(self,words[3],words[2],message);
+        else if (words[1] == "item" && words.size() == 5)
+        {
+            long item=0,amount=0;
+            if (!Integer(words[3],1,10000000,item) || !Integer(words[4],1,200,amount)) return error("Invalid mailed item or quantity");
+            sent=GmItemMail::SendItem(self,words[2],uint32(item),uint32(amount),message);
+        }
+        else return error("Expected mail set tier player or mail item player id count");
+        return sent ? ok(message.c_str()) : error(message.c_str());
+    }
     if (words[0] == "gear" && words.size() >= 2)
     {
         if (words[1] == "list" && words.size() == 2)
@@ -299,6 +329,12 @@ bool ChatHandler::HandleGmUiCommand(char* args)
                 SendSysMessage(out.str().c_str());
             }
             SendSysMessage("GMUI|DONE|gear"); return true;
+        }
+        if (words[1] == "weapons" && words.size() == 2)
+        {
+            std::string message;
+            if (!BotMatch::EquipWeapons(self, message)) return error(SafeField(message).c_str());
+            return ok(SafeField(message).c_str());
         }
         if (words[1] == "pvp" && (words.size() == 3 || words.size() == 4))
         {

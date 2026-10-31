@@ -67,6 +67,7 @@ set (game_SRCS
     AI/TotemAI.cpp
     Anticheat/Anticheat.cpp
     AuctionHouse/AuctionHouseBotMgr.cpp
+    AuctionHouse/MaterialSupply.cpp
     AuctionHouse/AuctionHouseMgr.cpp
     Battlegrounds/BattleGround.cpp
     Battlegrounds/BattleGroundAB.cpp
@@ -83,6 +84,7 @@ set (game_SRCS
     Commands/AccountCommands.cpp
     Commands/CharacterCommands.cpp
     Commands/GmUiCommands.cpp
+    Commands/GmItemBrowser.cpp
     Commands/CreatureCommands.cpp
     Commands/DebugCommands.cpp
     Commands/LookupCommands.cpp
@@ -130,6 +132,7 @@ set (game_SRCS
     LFG/LFGMgr.cpp
     LFG/LFGQueue.cpp
     Mail/Mail.cpp
+    Mail/GmItemMail.cpp
     Mail/MassMailMgr.cpp
     Maps/GridMap.cpp
     Maps/GridNotifiers.cpp
@@ -194,6 +197,7 @@ set (game_SRCS
     PlayerBots/PartyBotPreset.cpp
     PlayerBots/CombatBotBaseAI.cpp
     PlayerBots/BattleBotAI.cpp
+    PlayerBots/BattleBotTactics.cpp
     PlayerBots/BattleBotWaypoints.cpp
     PlayerBots/PlayerBotAI.cpp
     PlayerBots/PlayerBotMgr.cpp

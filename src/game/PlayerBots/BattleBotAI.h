@@ -20,6 +20,7 @@
 #include "CombatBotBaseAI.h"
 #include "BattleBotWaypoints.h"
 #include "PlayerBotMatch.h"
+#include "BattleBotTactics.h"
 
 enum BattleBotWsgWaitSpot
 {
@@ -61,6 +62,15 @@ public:
     bool AttackStart(Unit* pVictim);
     Unit* SelectAttackTarget(Unit* pExcept = nullptr) const;
     Unit* SelectFollowTarget() const;
+    bool IsTacticalBattleGround() const;
+    bool TacticalRank(Unit* target, BattleBotTactics::Rank& rank) const;
+    Unit* SelectTacticalTarget(Unit* except = nullptr) const;
+    bool UpdateTacticalTarget();
+    bool IsValidHostileTarget(Unit const* target) const;
+    void RefreshArathiGuardAssignment();
+    bool UpdateArathiGuardMovement();
+    bool FindAndHealInjuredAlly(float selfHealPercent = 100.0f, float groupHealPercent = 100.0f);
+
 
     void OnJustRevived();
     void OnJustDied();
@@ -105,6 +115,12 @@ public:
     bool m_temporary = false;
     bool m_wasDead = false;
     bool m_wasInBG = false;
+    int32 m_arathiGuardNode = -1;
+    bool m_arathiGuardAnchorValid = false;
+    bool m_arathiGuardChanged = false;
+    Position m_arathiGuardAnchor;
+    uint64 m_lastTacticalSwitch = 0;
+
 
     // Movement System
     void UpdateWaypointMovement();

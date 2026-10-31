@@ -11,6 +11,7 @@
 #include "BattleGround.h"
 #include "BattleGroundMgr.h"
 #include "Config/Config.h"
+#include "DBCStores.h"
 #include "Item.h"
 #include "ItemPrototype.h"
 #include "MapManager.h"
@@ -18,6 +19,8 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "PlayerBotMgr.h"
+#include "PlayerBotPvpTeams.h"
+#include "SpellMgr.h"
 #include "Timer.h"
 #include "Utilities/Random.h"
 #include "World.h"
@@ -29,10 +32,7 @@ namespace BotMatch
         bool IsHealingPlayer(Player const* player)
         {
             uint8 cls = player->GetClass();
-            return (cls == CLASS_PRIEST && !player->HasSpell(15473))
-                || (cls == CLASS_DRUID && !player->HasSpell(24858) && !player->HasSpell(17007))
-                || (cls == CLASS_PALADIN && !player->HasSpell(20218) && !player->HasSpell(20925))
-                || (cls == CLASS_SHAMAN && !player->HasSpell(17364) && !player->HasSpell(16166));
+            return (cls == CLASS_PRIEST && !player->HasSpell(15473)) || (cls == CLASS_DRUID && !player->HasSpell(24858) && !player->HasSpell(17007)) || (cls == CLASS_PALADIN && !player->HasSpell(20218) && !player->HasSpell(20925)) || (cls == CLASS_SHAMAN && !player->HasSpell(17364) && !player->HasSpell(16166));
         }
         struct Spawn
         {
@@ -134,15 +134,29 @@ namespace BotMatch
                 return false;
             if (item->InventoryType == INVTYPE_TABARD || item->InventoryType == INVTYPE_BODY)
                 return false;
+            // Race/class masks on many 1.12 PvP items are unrestricted. Use the
+            // audited vendor/set ownership, never item names or GM exemptions.
+            if (!BotMatchDetail::PvpTeamAllowed(item, player->GetTeam()))
+                return false;
             if (item->SourceQuestRaces && !(item->SourceQuestRaces & player->GetRaceMask()))
                 return false;
             if (item->SourceQuestClasses && !(item->SourceQuestClasses & player->GetClassMask()))
                 return false;
             if (item->SourceQuestLevel > int32(player->GetLevel()))
                 return false;
-            if (item->SourceQuestLevel < 0 && !item->RequiredLevel && item->ItemLevel > player->GetLevel())
+            if (item->SourceQuestLevel <= 0 && !item->RequiredLevel && item->ItemLevel > player->GetLevel())
                 return false;
             if (item->RequiredReputationFaction && uint32(player->GetReputationRank(item->RequiredReputationFaction)) < item->RequiredReputationRank)
+                return false;
+            if (uint32 skill = item->GetProficiencySkill())
+            {
+                SkillRaceClassInfoEntry const* allowed = GetSkillRaceClassInfo(skill, player->GetRace(), player->GetClass());
+                if (!allowed || allowed->reqLevel > player->GetLevel())
+                    return false;
+            }
+            if (item->Class == ITEM_CLASS_WEAPON && item->SubClass == ITEM_SUBCLASS_WEAPON_FISHING_POLE)
+                return false;
+            if (item->Class == ITEM_CLASS_WEAPON && player->GetClass() == CLASS_SHAMAN && (item->SubClass == ITEM_SUBCLASS_WEAPON_AXE2 || item->SubClass == ITEM_SUBCLASS_WEAPON_MACE2) && !player->HasSpell(16269))
                 return false;
             return player->CanUseItem(item, !ignoreHonor) == EQUIP_ERR_OK;
         }
@@ -557,19 +571,26 @@ namespace BotMatch
     {
         std::lock_guard<std::recursive_mutex> guard(requestMutex);
         Request* r = HumanRequest(owner);
-        if (!r) return {};
+        if (!r)
+            return {};
         std::vector<std::string> lines;
         for (Team team : {ALLIANCE, HORDE})
         {
             uint32 humans = 0, humanHealers = 0, bots = 0, healers = 0, ready = 0, readyHealers = 0;
             for (auto const& human : r->humans)
                 if (Player* player = sObjectAccessor.FindPlayer(human.first))
-                    if (player->GetTeam() == team) { ++humans; if (IsHealingPlayer(player)) ++humanHealers; }
+                    if (player->GetTeam() == team)
+                    {
+                        ++humans;
+                        if (IsHealingPlayer(player))
+                            ++humanHealers;
+                    }
             for (auto const& bot : r->bots)
                 if (bot.team == team)
                 {
                     ++bots;
-                    if (bot.role == ROLE_HEALER) ++healers;
+                    if (bot.role == ROLE_HEALER)
+                        ++healers;
                     // FindPlayer only returns a loaded avatar; never inspect pending AI state.
                     if (Player* player = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, bot.guid)))
                         if (player->IsBot() && player->AI())
@@ -578,14 +599,13 @@ namespace BotMatch
                                 if (ai->m_initialized && ai->m_matchProfile && ai->m_matchProfile->requestId == r->profile->requestId)
                                 {
                                     ++ready;
-                                    if (ai->GetRole() == ROLE_HEALER) ++readyHealers;
+                                    if (ai->GetRole() == ROLE_HEALER)
+                                        ++readyHealers;
                                 }
                         }
                 }
             std::ostringstream out;
-            out << "GMUI|BGTEAM|team=" << uint32(team) << "|target=" << r->profile->targetPerTeam
-                << "|humans=" << humans << "|humanHealers=" << humanHealers << "|bots=" << bots << "|healerTarget=" << r->profile->healersPerTeam
-                << "|botHealers=" << healers << "|ready=" << ready << "|readyHealers=" << readyHealers;
+            out << "GMUI|BGTEAM|team=" << uint32(team) << "|target=" << r->profile->targetPerTeam << "|humans=" << humans << "|humanHealers=" << humanHealers << "|bots=" << bots << "|healerTarget=" << r->profile->healersPerTeam << "|botHealers=" << healers << "|ready=" << ready << "|readyHealers=" << readyHealers;
             lines.push_back(out.str());
         }
         return lines;
@@ -911,6 +931,299 @@ namespace BotMatch
             out << " ERROR: level invariant violated";
         result = out.str();
     }
+    bool EquipWeapons(Player* player, std::string& result)
+    {
+        if (!player || player->IsBot() || !player->IsAlive() || player->IsInCombat() || player->InBattleGround())
+        {
+            result = "Use weapon configuration outside combat and battlegrounds on a living real player.";
+            return false;
+        }
+        enum Kind
+        {
+            CastMain,
+            MeleeMain,
+            MeleeOff,
+            TwoHand,
+            Shield,
+            Holdable,
+            Wand,
+            HunterRanged,
+            PhysicalRanged,
+            Relic
+        };
+        uint8 cls = player->GetClass();
+        bool healer = IsHealingPlayer(player);
+        bool tank = (cls == CLASS_WARRIOR && player->HasSpell(23922)) || (cls == CLASS_PALADIN && player->HasSpell(20925));
+        if (cls == CLASS_WARRIOR && player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
+            tank = tank || player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND)->GetProto()->InventoryType == INVTYPE_SHIELD;
+        bool feral = cls == CLASS_DRUID && (player->HasSpell(17007) || player->GetShapeshiftForm() == FORM_BEAR || player->GetShapeshiftForm() == FORM_DIREBEAR || player->GetShapeshiftForm() == FORM_CAT);
+        bool caster = cls == CLASS_MAGE || cls == CLASS_PRIEST || cls == CLASS_WARLOCK || (cls == CLASS_PALADIN && (healer || tank)) || (cls == CLASS_SHAMAN && !player->HasSpell(17364)) || (cls == CLASS_DRUID && !feral);
+        std::map<uint8, ItemPrototype const*> plan;
+        std::set<uint32> preferredRelics;
+        uint32 relicTemplate = cls == CLASS_PALADIN ? (tank ? 31 : healer ? 26 : 18) : cls == CLASS_SHAMAN ? (healer ? 28 : player->HasSpell(17364) ? 0 : 22) : cls == CLASS_DRUID ? (feral ? 32 : healer ? 29 : 25) : 0;
+        auto preset = sObjectMgr.GetPlayerPremadeGearTemplates().find(relicTemplate);
+        if (preset != sObjectMgr.GetPlayerPremadeGearTemplates().end())
+            for (auto const& entry : preset->second.items)
+                if (!entry.requiredTeam || entry.requiredTeam == player->GetTeam())
+                    if (ItemPrototype const* proto = sObjectMgr.GetItemPrototype(entry.itemId))
+                        if (proto->InventoryType == INVTYPE_RELIC)
+                            preferredRelics.insert(proto->ItemId);
+        auto kindMatches = [&](ItemPrototype const* item, Kind kind)
+        {
+            switch (kind)
+            {
+            case CastMain:
+            case MeleeMain:
+                return item->Class == ITEM_CLASS_WEAPON && (item->InventoryType == INVTYPE_WEAPON || item->InventoryType == INVTYPE_WEAPONMAINHAND);
+            case MeleeOff:
+                return item->Class == ITEM_CLASS_WEAPON && player->CanDualWield() && (item->InventoryType == INVTYPE_WEAPON || item->InventoryType == INVTYPE_WEAPONOFFHAND);
+            case TwoHand:
+                return item->Class == ITEM_CLASS_WEAPON && item->InventoryType == INVTYPE_2HWEAPON;
+            case Shield:
+                return item->InventoryType == INVTYPE_SHIELD;
+            case Holdable:
+                return item->InventoryType == INVTYPE_HOLDABLE;
+            case Wand:
+                return item->Class == ITEM_CLASS_WEAPON && item->SubClass == ITEM_SUBCLASS_WEAPON_WAND;
+            case HunterRanged:
+                return item->Class == ITEM_CLASS_WEAPON && (item->SubClass == ITEM_SUBCLASS_WEAPON_BOW || item->SubClass == ITEM_SUBCLASS_WEAPON_GUN || item->SubClass == ITEM_SUBCLASS_WEAPON_CROSSBOW);
+            case PhysicalRanged:
+                return item->Class == ITEM_CLASS_WEAPON && (item->SubClass == ITEM_SUBCLASS_WEAPON_BOW || item->SubClass == ITEM_SUBCLASS_WEAPON_GUN || item->SubClass == ITEM_SUBCLASS_WEAPON_CROSSBOW || item->SubClass == ITEM_SUBCLASS_WEAPON_THROWN);
+            case Relic:
+                return item->InventoryType == INVTYPE_RELIC;
+            }
+            return false;
+        };
+        auto score = [&](ItemPrototype const* item, Kind kind)
+        {
+            float intellect = 0, strength = 0, agility = 0, stamina = 0, spellDamage = 0, healing = 0;
+            for (auto const& stat : item->ItemStat)
+            {
+                if (stat.ItemStatType == ITEM_MOD_INTELLECT)
+                    intellect += stat.ItemStatValue;
+                if (stat.ItemStatType == ITEM_MOD_STRENGTH)
+                    strength += stat.ItemStatValue;
+                if (stat.ItemStatType == ITEM_MOD_AGILITY)
+                    agility += stat.ItemStatValue;
+                if (stat.ItemStatType == ITEM_MOD_STAMINA)
+                    stamina += stat.ItemStatValue;
+            }
+            for (auto const& effect : item->Spells)
+                if (effect.SpellId && effect.SpellTrigger == ITEM_SPELLTRIGGER_ON_EQUIP)
+                    if (SpellEntry const* spell = sSpellMgr.GetSpellEntry(effect.SpellId))
+                        for (uint32 i = 0; i < MAX_EFFECT_INDEX; ++i)
+                        {
+                            if (spell->EffectApplyAuraName[i] == SPELL_AURA_MOD_HEALING_DONE)
+                                healing += spell->EffectBasePoints[i] + 1;
+                            if (spell->EffectApplyAuraName[i] == SPELL_AURA_MOD_DAMAGE_DONE && (spell->EffectMiscValue[i] & ~1))
+                                spellDamage += spell->EffectBasePoints[i] + 1;
+                        }
+            bool casterSlot = kind == CastMain || kind == Holdable || kind == Wand;
+            if (casterSlot && kind != Wand && intellect <= 0 && spellDamage <= 0 && healing <= 0)
+                return -1.0f;
+            if (casterSlot && !healer && healing > 0 && spellDamage <= 0)
+                return -1.0f;
+            if ((kind == TwoHand || kind == MeleeMain || kind == MeleeOff) && (spellDamage > 0 || healing > 0) && strength <= 0 && agility <= 0)
+                return -1.0f;
+            float value = item->ItemLevel;
+            if (casterSlot || (caster && kind == Shield))
+                value += intellect * 2 + (healer ? healing * 8 + spellDamage : spellDamage * 8);
+            else
+            {
+                value += strength * 2 + agility * (cls == CLASS_HUNTER || cls == CLASS_ROGUE || feral ? 4 : 1) + stamina;
+                if (item->Class == ITEM_CLASS_WEAPON && !feral)
+                {
+                    float damage = 0;
+                    for (auto const& d : item->Damage)
+                        damage += (d.DamageMin + d.DamageMax) * 0.5f;
+                    if (item->Delay)
+                        value += damage * 1000 / item->Delay * (cls == CLASS_HUNTER && kind != HunterRanged ? 1 : 10);
+                    if (cls == CLASS_ROGUE)
+                        value += (kind == MeleeOff ? -1 : 1) * float(item->Delay) / 100;
+                }
+            }
+            if (item->Class == ITEM_CLASS_WEAPON)
+                for (auto const& known : player->GetSpellMap())
+                    if (player->HasSpell(known.first))
+                        if (SpellEntry const* spell = sSpellMgr.GetSpellEntry(known.first))
+                            if (spell->IsPassiveSpell() && spell->EquippedItemClass == ITEM_CLASS_WEAPON && spell->EquippedItemSubClassMask && (uint32(spell->EquippedItemSubClassMask) & (1u << item->SubClass)) && (!spell->EquippedItemInventoryTypeMask || (uint32(spell->EquippedItemInventoryTypeMask) & (1u << item->InventoryType))))
+                                value += 500;
+            if (kind == Relic && preferredRelics.count(item->ItemId))
+                value += 5000;
+            if (BotMatchDetail::PvpTeamMask(item) && item->RequiredHonorRank)
+                value += 10000;
+            return value;
+        };
+        auto pick = [&](uint8 slot, Kind kind)
+        {
+            ItemPrototype const* best = nullptr;
+            float bestScore = -1;
+            for (auto const& pair : sObjectMgr.GetItemPrototypeMap())
+            {
+                auto const* item = &pair.second;
+                if (!kindMatches(item, kind) || !Eligible(player, item, true) || item->Quality < 2 || item->Quality > 4)
+                    continue;
+                uint8 slots[4];
+                item->GetAllowedEquipSlots(slots, cls, player->CanDualWield());
+                if (std::find(slots, slots + 4, slot) == slots + 4)
+                    continue;
+                bool duplicate = false;
+                for (auto const& chosen : plan)
+                    if (chosen.second->ItemId == item->ItemId && item->MaxCount == 1)
+                        duplicate = true;
+                if (duplicate)
+                    continue;
+                Item* existing = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+                if (!existing || existing->GetEntry() != item->ItemId)
+                {
+                    uint16 dest;
+                    InventoryResult equip = player->CanEquipItem(slot, dest, item, nullptr, true);
+                    bool offAfterTwoHand = slot == EQUIPMENT_SLOT_OFFHAND && plan.count(EQUIPMENT_SLOT_MAINHAND) && plan.at(EQUIPMENT_SLOT_MAINHAND)->InventoryType != INVTYPE_2HWEAPON;
+                    if (equip != EQUIP_ERR_OK && equip != EQUIP_ERR_CANT_EQUIP_RANK && !(equip == EQUIP_ERR_CANT_EQUIP_WITH_TWOHANDED && offAfterTwoHand))
+                        continue;
+                }
+                float value = score(item, kind);
+                if (value > bestScore)
+                {
+                    best = item;
+                    bestScore = value;
+                }
+            }
+            if (best)
+                plan[slot] = best;
+            return best != nullptr;
+        };
+        bool complete = false;
+        if (caster)
+        {
+            complete = pick(EQUIPMENT_SLOT_MAINHAND, CastMain);
+            bool shield = (cls == CLASS_PALADIN || cls == CLASS_SHAMAN);
+            complete = (shield ? pick(EQUIPMENT_SLOT_OFFHAND, Shield) : pick(EQUIPMENT_SLOT_OFFHAND, Holdable)) && complete;
+            if (cls == CLASS_MAGE || cls == CLASS_PRIEST || cls == CLASS_WARLOCK)
+                complete = pick(EQUIPMENT_SLOT_RANGED, Wand) && complete;
+            else
+                complete = pick(EQUIPMENT_SLOT_RANGED, Relic) && complete;
+        }
+        else if (tank)
+        {
+            complete = pick(EQUIPMENT_SLOT_MAINHAND, MeleeMain) && pick(EQUIPMENT_SLOT_OFFHAND, Shield);
+            if (cls == CLASS_WARRIOR)
+                pick(EQUIPMENT_SLOT_RANGED, PhysicalRanged);
+            else
+                pick(EQUIPMENT_SLOT_RANGED, Relic);
+        }
+        else if (cls == CLASS_ROGUE || (cls == CLASS_WARRIOR && player->HasSpell(23881) && player->CanDualWield()))
+        {
+            complete = pick(EQUIPMENT_SLOT_MAINHAND, MeleeMain) && pick(EQUIPMENT_SLOT_OFFHAND, MeleeOff);
+            pick(EQUIPMENT_SLOT_RANGED, PhysicalRanged);
+        }
+        else
+        {
+            complete = pick(EQUIPMENT_SLOT_MAINHAND, TwoHand);
+            if (!complete && cls == CLASS_HUNTER)
+            {
+                complete = pick(EQUIPMENT_SLOT_MAINHAND, MeleeMain);
+                if (player->CanDualWield())
+                    complete = pick(EQUIPMENT_SLOT_OFFHAND, MeleeOff) && complete;
+            }
+            if (cls == CLASS_HUNTER)
+                complete = pick(EQUIPMENT_SLOT_RANGED, HunterRanged) && complete;
+            else if (cls == CLASS_WARRIOR)
+                pick(EQUIPMENT_SLOT_RANGED, PhysicalRanged);
+            else
+                pick(EQUIPMENT_SLOT_RANGED, Relic);
+        }
+        if (!complete)
+        {
+            result = "No legal complete weapon plan for current class/level/learned skills; nothing changed.";
+            return false;
+        }
+        std::set<uint8> clear;
+        if (!plan.count(EQUIPMENT_SLOT_OFFHAND) && player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
+            clear.insert(EQUIPMENT_SLOT_OFFHAND);
+        for (uint8 slot : {uint8(EQUIPMENT_SLOT_MAINHAND), uint8(EQUIPMENT_SLOT_OFFHAND), uint8(EQUIPMENT_SLOT_RANGED)})
+            if (!plan.count(slot))
+                if (Item* old = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                    if (!Eligible(player, old->GetProto(), true))
+                        clear.insert(slot);
+        uint32 newItems = 0;
+        for (auto const& pair : plan)
+        {
+            Item* old = player->GetItemByPos(INVENTORY_SLOT_BAG_0, pair.first);
+            if (!old || old->GetEntry() != pair.second->ItemId)
+            {
+                ++newItems;
+                if (old && player->CanUnequipItem(old->GetPos(), true) != EQUIP_ERR_OK)
+                {
+                    result = "Current weapon cannot be safely moved; nothing changed.";
+                    return false;
+                }
+            }
+        }
+        for (uint8 slot : clear)
+            if (player->CanUnequipItem(uint16(INVENTORY_SLOT_BAG_0) << 8 | slot, true) != EQUIP_ERR_OK)
+            {
+                result = "Current weapon slot cannot be safely moved; nothing changed.";
+                return false;
+            }
+        if (OrdinaryFreeSlots(player) < newItems + clear.size())
+        {
+            result = "Free ordinary bag slots for replacement weapons and old offhand first; nothing changed.";
+            return false;
+        }
+        uint32 level = player->GetLevel();
+        uint8 rank = player->GetHonorMgr().GetHighestRank().visualRank;
+        for (uint8 slot : clear)
+        {
+            Item* old = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+            ItemPosCountVec destinations;
+            uint8 bagSlot = 0;
+            if (player->CanStoreItem(NULL_BAG, NULL_SLOT, destinations, old, bagSlot, false) != EQUIP_ERR_OK || destinations.empty())
+            {
+                result = "Could not preserve old weapon; it remains equipped.";
+                return false;
+            }
+            player->SwapItem(old->GetPos(), destinations.front().pos);
+            if (player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            {
+                result = "Old weapon was retained; configuration stopped.";
+                return false;
+            }
+        }
+        for (auto const& pair : plan)
+            HonorForItem(player, pair.second);
+        for (auto const& pair : plan)
+        {
+            Item* old = player->GetItemByPos(INVENTORY_SLOT_BAG_0, pair.first);
+            if (old && old->GetEntry() == pair.second->ItemId)
+                continue;
+            Item* item = player->StoreNewItemInInventorySlot(pair.second->ItemId, 1);
+            if (!item)
+            {
+                result = "Weapon creation stopped; original items were preserved.";
+                return false;
+            }
+            player->SwapItem(item->GetPos(), uint16(INVENTORY_SLOT_BAG_0) << 8 | pair.first);
+            if (player->GetItemByPos(INVENTORY_SLOT_BAG_0, pair.first) != item)
+            {
+                result = "Weapon equip rejected; original gear preserved and new item remains in inventory.";
+                return false;
+            }
+        }
+        if (player->GetLevel() != level)
+        {
+            result = "Weapon configuration level invariant failed.";
+            return false;
+        }
+        auto equippedId = [&](uint8 slot)
+        {
+            Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+            return item ? item->GetEntry() : 0;
+        };
+        result = "Weapons configured; main=" + std::to_string(equippedId(EQUIPMENT_SLOT_MAINHAND)) + " off=" + std::to_string(equippedId(EQUIPMENT_SLOT_OFFHAND)) + " ranged=" + std::to_string(equippedId(EQUIPMENT_SLOT_RANGED)) + "; old equipment in inventory; level unchanged; highest rank " + std::to_string(rank) + "->" + std::to_string(player->GetHonorMgr().GetHighestRank().visualRank);
+        return true;
+    }
+
     bool EquipPvpTestPieces(Player* player, uint32 count, std::string& result, uint32 quality)
     {
         if (!player || player->IsBot() || !player->IsAlive() || player->IsInCombat() || player->InBattleGround())

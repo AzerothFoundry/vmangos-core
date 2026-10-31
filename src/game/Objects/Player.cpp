@@ -16190,6 +16190,21 @@ bool Player::SaveNewPlayer(WorldSession* session, uint32 guidlow, std::string co
         return false;
     }
 
+    // Each successful creation receives one package. Prepare every attachment
+    // before opening the creation transaction, so allocation/prototype failure
+    // cannot leave a character with a partial package.
+    ObjectGuid const newPlayerGuid(HIGHGUID_PLAYER, guidlow);
+    std::vector<std::unique_ptr<Item>> starterBags;
+    ItemPrototype const* starterBag = sObjectMgr.GetItemPrototype(4500);
+    if (!starterBag || starterBag->ContainerSlots != 16 || starterBag->GetMaxStackSize() != 1)
+        return false;
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        std::unique_ptr<Item> bag(Item::CreateItem(4500, 1, newPlayerGuid));
+        if (!bag) return false;
+        starterBags.push_back(std::move(bag));
+    }
+
     CharacterDatabase.BeginTransaction(guidlow);
 
     static SqlStatementID insChar;
@@ -16309,10 +16324,28 @@ bool Player::SaveNewPlayer(WorldSession* session, uint32 guidlow, std::string co
     uberInsert.addUInt64(uint64(time(nullptr))); // logout time (for rested xp)
     uberInsert.Execute();
 
-    sObjectMgr.SetPlayerWorldMask(guidlow, WORLD_DEFAULT_CHAR);
     session->SaveTutorialsData(); // changed only while character in game
 
-    CharacterDatabase.CommitTransaction();
+    // Keep character, attachments and all four envelopes in the existing
+    // creation transaction. Money remains in mail until claimed.
+    std::vector<std::function<void(bool)>> mailCompletion;
+    for (unsigned i = 0; i < starterBags.size(); ++i)
+    {
+        Item* bag = starterBags[i].get();
+        bag->SaveToDB();
+        MailDraft draft("新手补给 " + std::to_string(i + 1) + "/4：16格背包" +
+                        (i == 0 ? "，另附100金币" : ""));
+        draft.AddItem(starterBags[i].release());
+        if (i == 0) draft.SetMoney(1000000);
+        draft.SendMailTo(MailReceiver(newPlayerGuid),
+                         MailSender(MAIL_NORMAL, uint32(0), MAIL_STATIONERY_GM),
+                         MAIL_CHECK_MASK_NONE, 0, 0, false, &mailCompletion);
+    }
+
+    bool const creationCommitted = CharacterDatabase.CommitTransactionDirect();
+    for (auto& complete : mailCompletion) complete(creationCommitted);
+    if (!creationCommitted) return false;
+    sObjectMgr.SetPlayerWorldMask(guidlow, WORLD_DEFAULT_CHAR);
 
     uint32 zoneId = 0;
     uint32 areaId = 0;

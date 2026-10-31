@@ -67,6 +67,7 @@
 #include "LFGMgr.h"
 #include "AutoBroadCastMgr.h"
 #include "AuctionHouseBotMgr.h"
+#include "MaterialSupply.h"
 #include "Transports/TransportMgr.h"
 #include "PlayerBotMgr.h"
 #include "ZoneScriptMgr.h"
@@ -2008,6 +2009,7 @@ void World::Update(uint32 diff)
         sAuctionHouseBotMgr.Update();
         // Handle expired auctions
         sAuctionMgr.Update();
+        MaterialSupply::Update();
     }
 
     {

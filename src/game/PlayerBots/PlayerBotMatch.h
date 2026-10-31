@@ -36,6 +36,7 @@ namespace BotMatch
     bool Cancel(ObjectGuid owner, std::string& result);
     std::string Status(ObjectGuid owner);
     std::vector<std::string> TeamStatus(ObjectGuid owner);
+    bool EquipWeapons(Player* player, std::string& result);
     bool EquipPvpTestPieces(Player* player, uint32 count, std::string& result, uint32 quality = 3);
     uint32 AutoMatchAfterSeconds();
     std::string AutoStatus(ObjectGuid owner);

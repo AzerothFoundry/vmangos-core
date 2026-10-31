@@ -1,0 +1,107 @@
+#include "BattleBotTactics.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <set>
+namespace BattleBotTactics
+{
+unsigned DistanceBucket(float distance)
+{
+    return std::isfinite(distance) ? unsigned(std::max(0.0f,distance)/5.0f) : std::numeric_limits<unsigned>::max();
+}
+bool Better(Rank const& a,Rank const& b)
+{
+    if(a.tier!=b.tier)return a.tier<b.tier;
+    if(a.distanceBucket!=b.distanceBucket)return a.distanceBucket<b.distanceBucket;
+    if(a.healer!=b.healer)return a.healer;
+    if(a.damage!=b.damage)return a.damage>b.damage;
+    return a.guid<b.guid;
+}
+bool ShouldSwitch(Rank const& candidate,Rank const& current,std::uint64_t heldMs)
+{
+    if(candidate.guid==current.guid)return false;
+    if(!Better(candidate,current))return false;
+    return candidate.tier<current.tier || heldMs>=2000;
+}
+bool InGuardLeash(float distanceToNode) { return std::isfinite(distanceToNode) && distanceToNode<=30.0f; }
+Assignments AssignGuards(std::array<bool,5> const& occupied,Assignments previous,std::vector<GuardCandidate> const& candidates)
+{
+    std::set<Guid> used;
+    for(unsigned node=0;node<5;++node)
+    {
+        auto candidate=std::find_if(candidates.begin(),candidates.end(),[&](GuardCandidate const& c){return c.guid==previous[node] && c.alive;});
+        if(!occupied[node] || candidate==candidates.end() || !used.insert(previous[node]).second)previous[node]=0;
+    }
+    for(unsigned node=0;node<5;++node)
+    {
+        if(!occupied[node] || previous[node])continue;
+        GuardCandidate const* best=nullptr;
+        for(auto const& c:candidates)
+        {
+            if(!c.alive || used.count(c.guid) || !std::isfinite(c.distance[node]))continue;
+            if(!best || (best->healer && !c.healer) || (best->healer==c.healer && (c.distance[node]<best->distance[node] || (c.distance[node]==best->distance[node] && c.guid<best->guid))))best=&c;
+        }
+        if(best){previous[node]=best->guid;used.insert(best->guid);}
+    }
+    return previous;
+}
+void RollingDamage::Prune(std::uint64_t now)
+{
+    for(auto it=rows.begin();it!=rows.end();)
+    {
+        while(!it->second.empty() && now>=it->second.front().time && now-it->second.front().time>=15000)it->second.pop_front();
+        if(it->second.empty())it=rows.erase(it);else ++it;
+    }
+}
+void RollingDamage::Add(std::uint32_t instance,Guid attacker,std::uint32_t damage,std::uint64_t now)
+{
+    if(!damage || !attacker)return;
+    Prune(now);
+    auto key=std::make_pair(instance,attacker);
+    if(!rows.count(key) && rows.size()>=4096)return;
+    auto& list=rows[key];
+    list.push_back({now,damage});
+    if(list.size()>4096)list.pop_front();
+}
+std::uint64_t RollingDamage::Get(std::uint32_t instance,Guid attacker,std::uint64_t now)
+{
+    Prune(now);auto it=rows.find(std::make_pair(instance,attacker));std::uint64_t total=0;
+    if(it!=rows.end())for(auto const& e:it->second)total+=e.damage;
+    return total;
+}
+}
+#ifndef BATTLEBOT_TACTICS_POLICY_ONLY
+#include "Unit.h"
+#include "Player.h"
+#include "BattleGround.h"
+#include <mutex>
+#include <chrono>
+namespace BattleBotTactics
+{
+namespace { std::mutex damageMutex;RollingDamage damageWindow;
+std::uint64_t Now(){return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();} }
+void RecordDamage(Unit const* attacker,Unit const* victim,std::uint32_t amount)
+{
+    try
+    {
+        if(!attacker || !victim || !amount)return;
+        Player* source=attacker->GetAffectingPlayer();
+        Player const* target=victim->IsPlayer() ? victim->ToPlayer() : nullptr;
+        if(!source || !target || source==target)return;
+        BattleGround* bg=source->GetBattleGround();
+        if(!bg || bg->GetTypeID()!=BATTLEGROUND_AB || bg->GetStatus()!=STATUS_IN_PROGRESS || target->GetBattleGround()!=bg || source->GetBGTeam()==target->GetBGTeam())return;
+        std::lock_guard<std::mutex> guard(damageMutex);
+        damageWindow.Add(bg->GetInstanceID(),source->GetObjectGuid().GetRawValue(),amount,Now());
+    }
+    catch(...) { /* Observability must not alter an already-settled combat result. */ }
+}
+std::uint64_t Damage15(Unit const* attacker)
+{
+    if(!attacker)return 0;
+    Player* player=attacker->GetAffectingPlayer();
+    if(!player || !player->GetBattleGround() || player->GetBattleGround()->GetTypeID()!=BATTLEGROUND_AB)return 0;
+    std::lock_guard<std::mutex> guard(damageMutex);
+    return damageWindow.Get(player->GetBattleGround()->GetInstanceID(),player->GetObjectGuid().GetRawValue(),Now());
+}
+}
+#endif
