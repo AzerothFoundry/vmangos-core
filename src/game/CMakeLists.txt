@@ -82,6 +82,7 @@ set (game_SRCS
     Chat/MasterPlayerChat.cpp
     Commands/AccountCommands.cpp
     Commands/CharacterCommands.cpp
+    Commands/GmUiCommands.cpp
     Commands/CreatureCommands.cpp
     Commands/DebugCommands.cpp
     Commands/LookupCommands.cpp
@@ -195,6 +196,7 @@ set (game_SRCS
     PlayerBots/BattleBotWaypoints.cpp
     PlayerBots/PlayerBotAI.cpp
     PlayerBots/PlayerBotMgr.cpp
+    PlayerBots/PlayerBotMatch.cpp
     Server/Protocol/Opcodes.cpp
     Server/Packets/Battleground.cpp
     Server/Packets/AuctionHouse.cpp

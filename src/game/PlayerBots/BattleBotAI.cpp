@@ -653,6 +653,9 @@ void BattleBotAI::UpdateAI(uint32 const diff)
     if (!me->IsInWorld() || me->IsBeingTeleported() || m_doingGraveyardJump)
         return;
 
+    if (m_matchProfile && !BotMatch::Active(m_matchProfile->requestId))
+    { botEntry->requestRemoval = true; return; }
+
     if (!m_initialized)
     {
         if (m_level && m_level != me->GetLevel())
@@ -667,7 +670,17 @@ void BattleBotAI::UpdateAI(uint32 const diff)
         if (m_role == ROLE_INVALID)
             AutoAssignRole();
 
-        AutoEquipGear(sWorld.getConfig(CONFIG_UINT32_BATTLE_BOT_AUTO_EQUIP));
+        if (m_matchProfile)
+        {
+            LearnArmorProficiencies();
+            me->UpdateSkillsToMaxSkillsForLevel();
+            std::string report;
+            BotMatch::EquipMatched(me, m_role, *m_matchProfile, report);
+            BotMatch::Report(m_matchProfile->requestId, report);
+            UpdateVisualHonorRankBasedOnItems();
+        }
+        else
+            AutoEquipGear(sWorld.getConfig(CONFIG_UINT32_BATTLE_BOT_AUTO_EQUIP));
         ResetSpellData();
         PopulateSpellData();
         AddAllSpellReagents();
@@ -702,6 +715,8 @@ void BattleBotAI::UpdateAI(uint32 const diff)
 
         if (m_receivedBgInvite)
         {
+            if (m_matchProfile && !BotMatch::CanAcceptInvite(m_matchProfile->requestId, me))
+                return;
             SendBattlefieldPortPacket();
             m_receivedBgInvite = false;
             return;
@@ -735,7 +750,7 @@ void BattleBotAI::UpdateAI(uint32 const diff)
                 return;
             }
 
-            SendBattlemasterJoinPacket(m_battlegroundId);
+            SendBattlemasterJoinPacket(m_battlegroundId, m_matchProfile ? BotMatch::DesiredInstance(m_matchProfile->requestId) : 0);
             return;
         }
 

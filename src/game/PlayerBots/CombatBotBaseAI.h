@@ -83,7 +83,7 @@ public:
 
     virtual void OnPacketReceived(WorldPacket const* packet) override;
     void SendBattlefieldPortPacket();
-    void SendBattlemasterJoinPacket(uint8 battlegroundId);
+    void SendBattlemasterJoinPacket(uint8 battlegroundId, uint32 instanceId = 0);
     void SendAreaTriggerPacket(uint32 areaTriggerId);
     void ActivateNearbyAreaTrigger();
 

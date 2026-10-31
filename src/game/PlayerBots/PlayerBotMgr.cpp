@@ -12,6 +12,7 @@
 #include "PlayerBotAI.h"
 #include "PartyBotAI.h"
 #include "BattleBotAI.h"
+#include "PlayerBotMatch.h"
 #include "BattleBotWaypoints.h"
 #include "BattleGroundMgr.h"
 #include "MapManager.h"
@@ -189,6 +190,7 @@ void PlayerBotMgr::OnPlayerInWorld(Player* player)
 
 void PlayerBotMgr::Update(uint32 diff)
 {
+    BotMatch::Tick(diff);
     // Temporary bots.
     std::map<uint32, uint32>::iterator it;
     for (it = m_tempBots.begin(); it != m_tempBots.end(); ++it)
@@ -335,6 +337,8 @@ void PlayerBotMgr::Update(uint32 diff)
 
             for (uint32 bracketId = BG_BRACKET_ID_FIRST; bracketId < MAX_BATTLEGROUND_BRACKETS; ++bracketId)
             {
+                if (BotMatch::OwnsQueue(BattleGroundQueueTypeId(queueType), BattleGroundBracketId(bracketId)))
+                    continue;
                 if (!hasPlayerInQueue[bracketId])
                     continue;
 

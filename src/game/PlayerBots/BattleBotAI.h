@@ -19,6 +19,7 @@
 
 #include "CombatBotBaseAI.h"
 #include "BattleBotWaypoints.h"
+#include "PlayerBotMatch.h"
 
 enum BattleBotWsgWaitSpot
 {
@@ -89,6 +90,7 @@ public:
     void UpdateInCombatAI_Druid() final;
     void UpdateOutOfCombatAI_Druid() final;
 
+    std::shared_ptr<BotMatch::Profile const> m_matchProfile;
     uint8 m_battlegroundId = 0;
     ShortTimeTracker m_updateTimer;
     uint8 m_race = 0;

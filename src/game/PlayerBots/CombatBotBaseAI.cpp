@@ -3271,9 +3271,8 @@ void CombatBotBaseAI::SendBattlefieldPortPacket()
     }
 }
 
-void CombatBotBaseAI::SendBattlemasterJoinPacket(uint8 battlegroundId)
+void CombatBotBaseAI::SendBattlemasterJoinPacket(uint8 battlegroundId, uint32 instanceId)
 {
-    uint32 instanceId = 0; // first available
     uint32 mapId;
     switch (battlegroundId)
     {

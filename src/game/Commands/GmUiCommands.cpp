@@ -1,0 +1,276 @@
+// Local administrator panel: typed self-only actions, never an arbitrary command proxy.
+#include "Chat.h"
+#include "Player.h"
+#include "Bag.h"
+#include "WorldSession.h"
+#include "World.h"
+#include "ObjectMgr.h"
+#include "SpellMgr.h"
+#include "PlayerBotMatch.h"
+#include <cerrno>
+#include <cstdlib>
+#include <cmath>
+#include <sstream>
+#include <vector>
+#include <algorithm>
+
+extern bool RegisterPlayerToBG(WorldSession*, BattleGroundTypeId);
+namespace {
+bool Integer(std::string const& text, long lo, long hi, long& out)
+{
+    if (text.empty()) return false;
+    char* end = nullptr; errno = 0;
+    out = std::strtol(text.c_str(), &end, 10);
+    return !errno && end && !*end && out >= lo && out <= hi;
+}
+bool Factor(std::string const& text, float& out)
+{
+    char* end = nullptr; errno = 0;
+    out = std::strtof(text.c_str(), &end);
+    return !errno && end && end != text.c_str() && !*end && std::isfinite(out) && out >= 0.25f && out <= 3.0f;
+}
+struct SelfSelection {
+    Player* player; ObjectGuid previous;
+    explicit SelfSelection(Player* p) : player(p), previous(p->GetSelectionGuid()) { p->SetSelectionGuid(p->GetObjectGuid()); }
+    ~SelfSelection() { player->SetSelectionGuid(previous); }
+};
+uint32 FreeGeneralSlots(Player* p)
+{
+    uint32 slots = 0;
+    for (uint8 i = INVENTORY_SLOT_ITEM_START; i < INVENTORY_SLOT_ITEM_END; ++i)
+        if (!p->GetItemByPos(INVENTORY_SLOT_BAG_0, i)) ++slots;
+    for (uint8 i = INVENTORY_SLOT_BAG_START; i < INVENTORY_SLOT_BAG_END; ++i)
+        if (Bag* bag = dynamic_cast<Bag*>(p->GetItemByPos(INVENTORY_SLOT_BAG_0, i)))
+            if (bag->GetProto()->BagFamily == 0) slots += bag->GetFreeSlots();
+    return slots;
+}
+std::string SafeField(std::string s)
+{
+    for (char& c : s) if (c == '|' || c == '\n' || c == '\r') c = ' ';
+    if (s.size() > 90) s.resize(90);
+    return s;
+}
+}
+
+bool ChatHandler::HandleGmUiCommand(char* args)
+{
+    auto error = [this](char const* message) { SendSysMessage((std::string("GMUI|ERROR|") + message).c_str()); SetSentErrorMessage(true); return false; };
+    auto ok = [this](char const* message) { SendSysMessage((std::string("GMUI|OK|") + message).c_str()); return true; };
+    if (!m_session || m_session->GetSecurity() < SEC_ADMINISTRATOR || !m_session->GetPlayer())
+        return error("Administrator session required");
+    Player* self = m_session->GetPlayer();
+    std::vector<std::string> words; std::istringstream input(args ? args : ""); std::string word;
+    while (input >> word) words.push_back(word);
+    if (words.empty()) return error("Action required");
+    auto invoke = [this, self, &error, &ok](bool (ChatHandler::*method)(char*), std::string value) {
+        SelfSelection selection(self);
+        std::vector<char> text(value.begin(), value.end()); text.push_back(0);
+        if (!(this->*method)(text.data())) return error("Action rejected; see server response");
+        return ok("Action completed");
+    };
+    long n = 0, count = 0;
+    if (words[0] == "status" && words.size() == 1)
+    {
+        std::ostringstream out;
+        out << "GMUI|STATUS|level=" << unsigned(self->GetLevel()) << "|class=" << unsigned(self->GetClass())
+            << "|team=" << uint32(self->GetTeam()) << "|gm=" << (self->IsGameMaster() ? 1 : 0)
+            << "|security=" << unsigned(m_session->GetSecurity()) << "|maxLevel=" << std::min<uint32>(60, sWorld.getConfig(CONFIG_UINT32_MAX_PLAYER_LEVEL))
+            << "|inBG=" << (self->InBattleGround() ? 1 : 0)
+            << "|visible=" << (self->IsGMVisible() ? 1 : 0) << "|god=" << (self->GetInvincibilityHpThreshold() > 0 ? 1 : 0) << "|fly=" << (self->HasCheatOption(PLAYER_CHEAT_FLY) ? 1 : 0)
+            << "|score=" << BotMatch::GearScore(self) << "|pvpPieces=" << BotMatch::CountPvpSetPieces(self);
+        SendSysMessage(out.str().c_str());
+        std::string match = "GMUI|MATCH|" + BotMatch::Status(self->GetObjectGuid());
+        SendSysMessage(match.substr(0, 230).c_str()); return true;
+    }
+    if (words[0] == "level" && words.size() == 2)
+    {
+        if (!Integer(words[1], 1, std::min<uint32>(60, sWorld.getConfig(CONFIG_UINT32_MAX_PLAYER_LEVEL)), n)) return error("Level must be between 1 and server maximum (at most 60)");
+        if (self->IsInCombat() || self->InBattleGround() || self->InBattleGroundQueue()) return error("Leave combat, battleground and battleground queue before changing level");
+        return invoke(&ChatHandler::HandleCharacterLevelCommand, self->GetName() + std::string(" ") + std::to_string(n));
+    }
+    if (words[0] == "money" && words.size() == 2)
+    {
+        if (!Integer(words[1], -1000, 1000, n)) return error("Gold delta must be -1000 to 1000");
+        return invoke(&ChatHandler::HandleModifyMoneyCommand, std::to_string(n * 10000));
+    }
+    if (words[0] == "item" && words.size() == 3)
+    {
+        if (!Integer(words[1], 1, 1000000, n) || !Integer(words[2], 1, 20, count)) return error("Expected positive item id and count 1 to 20");
+        if (!sObjectMgr.GetItemPrototype(uint32(n))) return error("Item unavailable in current content patch");
+        return invoke(&ChatHandler::HandleAddItemCommand, std::to_string(n) + " " + std::to_string(count));
+    }
+    if (words[0] == "spell" && (words.size() == 2 || (words.size() == 3 && words[2] == "all")))
+    {
+        if (!Integer(words[1], 1, 1000000, n) || !sSpellMgr.GetSpellEntry(uint32(n))) return error("Unknown spell");
+        return invoke(&ChatHandler::HandleLearnCommand, words[1] + (words.size() == 3 ? " all" : ""));
+    }
+    if (words[0] == "classspells" && words.size() == 1)
+    {
+        if (!invoke(&ChatHandler::HandleLearnAllMySpellsCommand, "")) return false;
+        // Equipment proficiency is an explicit part of the skill action, never gear equip.
+        if (self->GetLevel() >= 40)
+        {
+            uint32 armor = (self->GetClass() == CLASS_WARRIOR || self->GetClass() == CLASS_PALADIN) ? 750 :
+                (self->GetClass() == CLASS_HUNTER || self->GetClass() == CLASS_SHAMAN) ? 8737 : 0;
+            if (armor && !self->HasSpell(armor)) self->LearnSpell(armor, false, false);
+        }
+        return true;
+    }
+    if (words[0] == "tele" && words.size() == 2)
+    {
+        if (self->IsInCombat() || self->InBattleGround() || self->IsBeingTeleported()) return error("Leave combat/battleground before teleporting");
+        uint32 id = words[1] == "stormwind" ? 246 : words[1] == "orgrimmar" ? 118 : words[1] == "ironforge" ? 67 : words[1] == "naxx" ? 270 : 0;
+        if (!id || !sObjectMgr.GetGameTele(id)) return error("Unknown teleport key");
+        return invoke(&ChatHandler::HandleTeleCommand, std::to_string(id));
+    }
+    if (words[0] == "gear" && words.size() >= 2)
+    {
+        if (words[1] == "list" && words.size() == 2)
+        {
+            std::vector<uint32> entries;
+            for (auto const& entry : sObjectMgr.GetPlayerPremadeGearTemplates()) if (entry.second.requiredClass == self->GetClass()) entries.push_back(entry.first);
+            std::sort(entries.begin(), entries.end());
+            for (uint32 id : entries)
+            {
+                auto const& t = sObjectMgr.GetPlayerPremadeGearTemplates().at(id);
+                std::ostringstream out; out << "GMUI|GEAR|id=" << id << "|level=" << unsigned(t.level) << "|role=" << unsigned(t.role) << "|name=" << SafeField(t.name);
+                SendSysMessage(out.str().c_str());
+            }
+            SendSysMessage("GMUI|DONE|gear"); return true;
+        }
+        if (words[1] == "pvp" && (words.size() == 3 || words.size() == 4))
+        {
+            if (!Integer(words[2], 0, 6, count)) return error("PvP set pieces must be 0 to 6");
+            uint32 quality = 3;
+            if (words.size() == 4) { if (words[3] == "epic") quality = 4; else if (words[3] != "blue") return error("Quality must be blue or epic"); }
+            std::string message;
+            if (!BotMatch::EquipPvpTestPieces(self, uint32(count), message, quality)) return error(SafeField(message).c_str());
+            return ok(SafeField(message).c_str());
+        }
+        if ((words[1] == "give" || words[1] == "equip") && words.size() == 3)
+        {
+            if (self->IsInCombat() || self->InBattleGround()) return error("Leave combat/battleground before changing gear");
+            if (!Integer(words[2], 1, 1000000, n)) return error("Invalid template id");
+            auto const& templates = sObjectMgr.GetPlayerPremadeGearTemplates(); auto it = templates.find(uint32(n));
+            if (it == templates.end() || it->second.requiredClass != self->GetClass()) return error("Template not available for this class");
+            auto const& t = it->second;
+            if (self->GetLevel() < t.level) return error("Player level is below template level; use level action explicitly");
+            std::vector<PlayerPremadeItem> items;
+            for (auto const& item : t.items) if (!item.requiredTeam || item.requiredTeam == uint32(self->GetTeam())) items.push_back(item);
+            if (items.empty()) return error("Template has no items for this faction");
+            uint32 requiredSlots = uint32(items.size());
+            if (words[1] == "equip")
+            {
+                uint32 equipped = 0;
+                for (uint8 i = EQUIPMENT_SLOT_START; i < EQUIPMENT_SLOT_END; ++i) if (self->GetItemByPos(INVENTORY_SLOT_BAG_0, i)) ++equipped;
+                requiredSlots = std::max(requiredSlots, equipped);
+            }
+            if (FreeGeneralSlots(self) < requiredSlots) return error("Free more general bag slots before applying template");
+            for (auto const& item : items)
+            {
+                ItemPrototype const* proto = sObjectMgr.GetItemPrototype(item.itemId);
+                if (!proto) return error("Template references unavailable item");
+                if (words[1] == "equip" && self->CanUseItem(proto, true) != EQUIP_ERR_OK) return error("Item requirements not met; level, rank, reputation and skills are not raised automatically");
+                ItemPosCountVec dest;
+                if (self->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, item.itemId, 1) != EQUIP_ERR_OK) return error("Template item cannot be stored (unique item or inventory restriction)");
+            }
+            // Choose slots through ordinary eligibility, never through the premade
+            // applicator (which grants Dual Wield and satisfies item requirements).
+            std::vector<uint8> plannedSlots(items.size(), NULL_SLOT);
+            std::vector<uint8> occupiedSlots;
+            bool plannedTwoHand = false;
+            if (words[1] == "equip")
+            {
+                if (FreeGeneralSlots(self) < items.size() + 1)
+                    return error("Free one additional general bag slot for safe weapon swaps");
+                for (size_t i = 0; i < items.size(); ++i)
+                {
+                    ItemPrototype const* proto = sObjectMgr.GetItemPrototype(items[i].itemId);
+                    uint8 slots[4];
+                    proto->GetAllowedEquipSlots(slots, self->GetClass(), self->CanDualWield());
+                    for (uint8 slot : slots)
+                    {
+                        if (slot >= EQUIPMENT_SLOT_END || std::find(occupiedSlots.begin(), occupiedSlots.end(), slot) != occupiedSlots.end()) continue;
+                        if (slot == EQUIPMENT_SLOT_OFFHAND && plannedTwoHand) continue;
+                        if (proto->InventoryType == INVTYPE_2HWEAPON && std::find(occupiedSlots.begin(), occupiedSlots.end(), EQUIPMENT_SLOT_OFFHAND) != occupiedSlots.end()) continue;
+                        uint16 destination;
+                        if (self->CanEquipItem(slot, destination, proto, nullptr, true, true) != EQUIP_ERR_OK) continue;
+                        if (Item* old = self->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                            if (self->CanUnequipItem(old->GetPos(), true) != EQUIP_ERR_OK) continue;
+                        plannedSlots[i] = slot;
+                        occupiedSlots.push_back(slot);
+                        if (proto->InventoryType == INVTYPE_2HWEAPON) plannedTwoHand = true;
+                        break;
+                    }
+                }
+            }
+            std::vector<Item*> granted;
+            for (auto const& item : items)
+            {
+                ItemPosCountVec dest;
+                if (self->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, item.itemId, 1) != EQUIP_ERR_OK) return error("Inventory changed; remaining items not granted");
+                Item* created = self->StoreNewItem(dest, item.itemId, true, Item::GenerateItemRandomPropertyId(item.itemId));
+                if (!created) return error("Item creation failed; inspect bag before retrying");
+                if (item.enchantId) created->SetEnchantment(PERM_ENCHANTMENT_SLOT, item.enchantId, 0, 0);
+                granted.push_back(created);
+            }
+            if (words[1] == "equip")
+            {
+                for (size_t i = 0; i < granted.size(); ++i)
+                {
+                    if (plannedSlots[i] == NULL_SLOT) continue;
+                    uint16 destination;
+                    if (self->CanEquipItem(plannedSlots[i], destination, granted[i], true, true) == EQUIP_ERR_OK)
+                        self->SwapItem(granted[i]->GetPos(), destination);
+                }
+                uint32 equipped = 0;
+                for (size_t i = 0; i < granted.size(); ++i)
+                    if (plannedSlots[i] != NULL_SLOT && self->GetItemByPos(INVENTORY_SLOT_BAG_0, plannedSlots[i]) == granted[i]) ++equipped;
+                std::string result = "Template granted: " + std::to_string(equipped) + " equipped, " + std::to_string(granted.size() - equipped) + " bag-only (alternatives or unmet equip rules). No level, rank, reputation or skills changed.";
+                return ok(result.c_str());
+            }
+            return ok("Template items placed in bags; existing equipment unchanged");
+        }
+        return error("Unknown gear action");
+    }
+    if (words[0] == "bg" && words.size() >= 2)
+    {
+        if (words[1] == "cancel" && words.size() == 2)
+        {
+            std::string message; if (!BotMatch::Cancel(self->GetObjectGuid(), message)) return error(SafeField(message).c_str()); return ok(SafeField(message).c_str());
+        }
+        if (words[1] == "status" && words.size() == 2)
+        { SendSysMessage(("GMUI|MATCH|" + BotMatch::Status(self->GetObjectGuid())).substr(0,230).c_str()); return true; }
+        if (words.size() < 3) return error("Battleground key required");
+        BattleGroundTypeId bg = words[2] == "warsong" ? BATTLEGROUND_WS : words[2] == "arathi" ? BATTLEGROUND_AB : words[2] == "alterac" ? BATTLEGROUND_AV : BATTLEGROUND_TYPE_NONE;
+        if (bg == BATTLEGROUND_TYPE_NONE) return error("Unknown battleground");
+        if (words[1] == "open" && words.size() == 3)
+        { if (!RegisterPlayerToBG(m_session, bg)) return error("Battleground access rejected; check level or current battleground"); return ok("Choose queue in the battleground window, then enable matching"); }
+        if (words[1] == "match" && (words.size() == 4 || words.size() == 6 || words.size() == 8))
+        {
+            if (!Integer(words[3], 10, 60, n) || n != self->GetLevel()) return error("Match level must equal your current level");
+            BotMatch::Options options;
+            if (words.size() >= 6)
+            {
+                if (!Factor(words[4], options.minFactor) || !Factor(words[5], options.maxFactor) || options.minFactor > options.maxFactor) return error("Invalid score factor range");
+            }
+            if (words.size() == 8)
+            {
+                long minPieces, maxPieces;
+                if (!Integer(words[6],0,6,minPieces) || !Integer(words[7],0,6,maxPieces) || minPieces > maxPieces) return error("Invalid PvP-piece range");
+                options.minPvpPieces = int(minPieces); options.maxPvpPieces = int(maxPieces);
+            }
+            BattleGroundQueueTypeId queue = bg == BATTLEGROUND_WS ? BATTLEGROUND_QUEUE_WS : bg == BATTLEGROUND_AB ? BATTLEGROUND_QUEUE_AB : BATTLEGROUND_QUEUE_AV;
+            std::string message; if (!BotMatch::Begin(self, queue, options, message)) return error(SafeField(message).c_str()); return ok(SafeField(message).c_str());
+        }
+        return error("Unknown battleground action");
+    }
+    if (words[0] == "toggles" && words.size() == 3 && (words[2] == "on" || words[2] == "off"))
+    {
+        if (words[1] == "gm") return invoke(&ChatHandler::HandleGMCommand, words[2]);
+        if (words[1] == "visible") return invoke(&ChatHandler::HandleGMVisibleCommand, words[2]);
+        if (words[1] == "god") return invoke(&ChatHandler::HandleCheatGodCommand, words[2]);
+        if (words[1] == "fly") return invoke(&ChatHandler::HandleCheatFlyCommand, words[2]);
+    }
+    return error("Unknown action or invalid arguments");
+}
