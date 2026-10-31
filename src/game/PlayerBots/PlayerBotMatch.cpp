@@ -26,6 +26,14 @@ namespace BotMatch
 {
     namespace
     {
+        bool IsHealingPlayer(Player const* player)
+        {
+            uint8 cls = player->GetClass();
+            return (cls == CLASS_PRIEST && !player->HasSpell(15473))
+                || (cls == CLASS_DRUID && !player->HasSpell(24858) && !player->HasSpell(17007))
+                || (cls == CLASS_PALADIN && !player->HasSpell(20218) && !player->HasSpell(20925))
+                || (cls == CLASS_SHAMAN && !player->HasSpell(17364) && !player->HasSpell(16166));
+        }
         struct Spawn
         {
             uint32 guid;
@@ -322,7 +330,7 @@ namespace BotMatch
             result = "Unsupported battleground.";
             return false;
         }
-        if (!(options.minFactor > 0 && options.minFactor <= options.maxFactor && options.maxFactor <= 3) || options.minPvpPieces < -1 || options.maxPvpPieces < -1 || options.minPvpPieces > 6 || options.maxPvpPieces > 6 || options.healersPerTeam > 40)
+        if (!(options.minFactor > 0 && options.minFactor <= options.maxFactor && options.maxFactor <= 3) || options.minPvpPieces < -1 || options.maxPvpPieces < -1 || options.minPvpPieces > 6 || options.maxPvpPieces > 6)
         {
             result = "Invalid match limits.";
             return false;
@@ -403,56 +411,56 @@ namespace BotMatch
             result = "Minimum PvP pieces exceeds maximum.";
             return false;
         }
-        uint32 const target = std::max<uint32>(bg->GetMinPlayersPerTeam(), humans.size());
-        if (target > bg->GetMaxPlayersPerTeam())
+        uint32 const target = bg->GetMaxPlayersPerTeam();
+        // A full match includes the real cohort; minimum start size is not the fill target.
+        if (!target || humans.size() > target)
         {
             result = "Real-player cohort exceeds battleground team capacity.";
             return false;
         }
-        uint32 const healers = options.healersPerTeam ? std::min(options.healersPerTeam, target) : std::max<uint32>(1, (target + 4) / 5);
+        uint32 const healers = std::max<uint32>(1, (target + 4) / 5);
+        profile.targetPerTeam = target;
+        profile.healersPerTeam = healers;
         // New bots get a per-request immutable snapshot; no global mode is changed.
         requests.emplace(profile.owner, request);
         Request& stored = requests.at(profile.owner);
         for (Team team : {ALLIANCE, HORDE})
         {
             uint32 count = owner->GetTeam() == team ? uint32(humans.size()) : 0;
-            std::map<uint8, uint32> classes;
-            for (auto const& human : humans)
-                if (Player* member = sObjectAccessor.FindPlayer(human.first))
-                    if (member->GetTeam() == team)
-                        ++classes[member->GetClass()];
             for (; count < target; ++count)
             {
-                uint32 healerCount = 0, meleeCount = 0, rangedCount = 0;
+                uint32 healerCount = 0;
                 for (auto const& human : humans)
                     if (Player* member = sObjectAccessor.FindPlayer(human.first))
                         if (member->GetTeam() == team)
                         {
-                            uint8 ownerClass = member->GetClass();
-                            if ((ownerClass == CLASS_PRIEST && !member->HasSpell(15473)) || (ownerClass == CLASS_DRUID && !member->HasSpell(24858) && !member->HasSpell(17007)) || (ownerClass == CLASS_PALADIN && !member->HasSpell(20218) && !member->HasSpell(20925)) || (ownerClass == CLASS_SHAMAN && !member->HasSpell(17364) && !member->HasSpell(16166)))
+                            if (IsHealingPlayer(member))
                                 ++healerCount;
-                            else if (ownerClass == CLASS_WARRIOR || ownerClass == CLASS_ROGUE || ownerClass == CLASS_PALADIN)
-                                ++meleeCount;
-                            else
-                                ++rangedCount;
                         }
                 for (auto const& bot : stored.bots)
                     if (bot.team == team)
                     {
                         if (bot.role == ROLE_HEALER)
                             ++healerCount;
-                        else if (bot.role == ROLE_MELEE_DPS)
-                            ++meleeCount;
-                        else
-                            ++rangedCount;
                     }
-                CombatBotRoles role = healerCount < healers ? ROLE_HEALER : (meleeCount <= rangedCount ? ROLE_MELEE_DPS : ROLE_RANGE_DPS);
-                std::vector<uint8> choices = role == ROLE_HEALER ? std::vector<uint8>{CLASS_PRIEST, CLASS_DRUID, uint8(team == ALLIANCE ? CLASS_PALADIN : CLASS_SHAMAN)} : role == ROLE_MELEE_DPS ? std::vector<uint8>{CLASS_WARRIOR, CLASS_ROGUE, CLASS_DRUID, uint8(team == ALLIANCE ? CLASS_PALADIN : CLASS_SHAMAN)} : std::vector<uint8>{CLASS_HUNTER, CLASS_MAGE, CLASS_WARLOCK, CLASS_PRIEST, CLASS_DRUID};
-                uint32 least = UINT32_MAX;
-                for (uint8 cls : choices)
-                    least = std::min(least, classes[cls]);
-                choices.erase(std::remove_if(choices.begin(), choices.end(), [&](uint8 cls) { return classes[cls] != least; }), choices.end());
-                uint8 cls = SelectRandomContainerElement(choices), race = SelectRandomRaceForClass(cls, team);
+                CombatBotRoles role;
+                uint8 cls;
+                if (healerCount < healers)
+                {
+                    std::vector<uint8> choices{CLASS_PRIEST, CLASS_DRUID, uint8(team == ALLIANCE ? CLASS_PALADIN : CLASS_SHAMAN)};
+                    cls = SelectRandomContainerElement(choices);
+                    role = ROLE_HEALER;
+                }
+                else
+                {
+                    // After reserving healing slots, sample every faction-legal DPS class.
+                    std::vector<uint8> choices{CLASS_WARRIOR, CLASS_ROGUE, CLASS_HUNTER, CLASS_MAGE, CLASS_WARLOCK, CLASS_PRIEST, CLASS_DRUID, uint8(team == ALLIANCE ? CLASS_PALADIN : CLASS_SHAMAN)};
+                    cls = SelectRandomContainerElement(choices);
+                    role = cls == CLASS_WARRIOR || cls == CLASS_ROGUE || cls == CLASS_PALADIN ? ROLE_MELEE_DPS : ROLE_RANGE_DPS;
+                    if (cls == CLASS_DRUID || cls == CLASS_SHAMAN)
+                        role = urand(0, 1) ? ROLE_MELEE_DPS : ROLE_RANGE_DPS;
+                }
+                uint8 race = SelectRandomRaceForClass(cls, team);
                 uint32 instance = sMapMgr.GetContinentInstanceId(1, 16224.356f, 16284.763f);
                 auto ai = new BattleBotAI(race, cls, profile.level, 1, instance, 16224.356f, 16284.763f, 13.175f, 4.56f, queue, true);
                 ai->m_role = role;
@@ -471,7 +479,6 @@ namespace BotMatch
                     return false;
                 }
                 stored.bots.push_back({uint32(ai->botEntry->playerGUID), team, cls, role});
-                ++classes[cls];
             }
         }
         lastResults.erase(owner->GetObjectGuid());
@@ -545,6 +552,43 @@ namespace BotMatch
         if (r.limited)
             out << " unmet=legal gear pool constraints";
         return out.str();
+    }
+    std::vector<std::string> TeamStatus(ObjectGuid owner)
+    {
+        std::lock_guard<std::recursive_mutex> guard(requestMutex);
+        Request* r = HumanRequest(owner);
+        if (!r) return {};
+        std::vector<std::string> lines;
+        for (Team team : {ALLIANCE, HORDE})
+        {
+            uint32 humans = 0, humanHealers = 0, bots = 0, healers = 0, ready = 0, readyHealers = 0;
+            for (auto const& human : r->humans)
+                if (Player* player = sObjectAccessor.FindPlayer(human.first))
+                    if (player->GetTeam() == team) { ++humans; if (IsHealingPlayer(player)) ++humanHealers; }
+            for (auto const& bot : r->bots)
+                if (bot.team == team)
+                {
+                    ++bots;
+                    if (bot.role == ROLE_HEALER) ++healers;
+                    // FindPlayer only returns a loaded avatar; never inspect pending AI state.
+                    if (Player* player = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, bot.guid)))
+                        if (player->IsBot() && player->AI())
+                        {
+                            if (auto ai = dynamic_cast<BattleBotAI*>(player->AI()))
+                                if (ai->m_initialized && ai->m_matchProfile && ai->m_matchProfile->requestId == r->profile->requestId)
+                                {
+                                    ++ready;
+                                    if (ai->GetRole() == ROLE_HEALER) ++readyHealers;
+                                }
+                        }
+                }
+            std::ostringstream out;
+            out << "GMUI|BGTEAM|team=" << uint32(team) << "|target=" << r->profile->targetPerTeam
+                << "|humans=" << humans << "|humanHealers=" << humanHealers << "|bots=" << bots << "|healerTarget=" << r->profile->healersPerTeam
+                << "|botHealers=" << healers << "|ready=" << ready << "|readyHealers=" << readyHealers;
+            lines.push_back(out.str());
+        }
+        return lines;
     }
     bool HumansPendingArrival(uint64 id, uint32 instanceId)
     {

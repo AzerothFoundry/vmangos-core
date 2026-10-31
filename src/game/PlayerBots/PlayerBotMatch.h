@@ -3,6 +3,7 @@
 #define MANGOS_PLAYERBOT_MATCH_H
 #include <memory>
 #include <string>
+#include <vector>
 #include "BattleGroundDefines.h"
 #include "Common.h"
 #include "ObjectGuid.h"
@@ -14,7 +15,6 @@ namespace BotMatch
     {
         float minFactor = 0.85f, maxFactor = 1.15f;
         int minPvpPieces = -1, maxPvpPieces = -1;
-        uint32 healersPerTeam = 0;
         bool allowSameFactionCohort = false;
     };
     struct Profile
@@ -24,6 +24,7 @@ namespace BotMatch
         BattleGroundQueueTypeId queue = BATTLEGROUND_QUEUE_NONE;
         BattleGroundBracketId bracket = BG_BRACKET_ID_NONE;
         uint32 level = 0;
+        uint32 targetPerTeam = 0, healersPerTeam = 0;
         float score = 0;
         uint32 pvpPieces = 0;
         uint8 honorRank = 0;
@@ -34,6 +35,7 @@ namespace BotMatch
     bool Begin(Player* owner, BattleGroundQueueTypeId queue, Options const& options, std::string& result);
     bool Cancel(ObjectGuid owner, std::string& result);
     std::string Status(ObjectGuid owner);
+    std::vector<std::string> TeamStatus(ObjectGuid owner);
     bool EquipPvpTestPieces(Player* player, uint32 count, std::string& result, uint32 quality = 3);
     uint32 AutoMatchAfterSeconds();
     std::string AutoStatus(ObjectGuid owner);

@@ -105,6 +105,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         SendSysMessage(out.str().c_str());
         std::string match = "GMUI|MATCH|" + BotMatch::Status(self->GetObjectGuid());
         SendSysMessage(match.substr(0, 230).c_str());
+        for (auto const& line : BotMatch::TeamStatus(self->GetObjectGuid())) SendSysMessage(line.c_str());
         SendSysMessage(("GMUI|AUTO|" + BotMatch::AutoStatus(self->GetObjectGuid())).substr(0,230).c_str());
         return true;
     }
@@ -401,7 +402,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             std::string message; if (!BotMatch::Cancel(self->GetObjectGuid(), message)) return error(SafeField(message).c_str()); return ok(SafeField(message).c_str());
         }
         if (words[1] == "status" && words.size() == 2)
-        { SendSysMessage(("GMUI|MATCH|" + BotMatch::Status(self->GetObjectGuid())).substr(0,230).c_str()); SendSysMessage(("GMUI|AUTO|" + BotMatch::AutoStatus(self->GetObjectGuid())).substr(0,230).c_str()); return true; }
+        { SendSysMessage(("GMUI|MATCH|" + BotMatch::Status(self->GetObjectGuid())).substr(0,230).c_str()); for (auto const& line : BotMatch::TeamStatus(self->GetObjectGuid())) SendSysMessage(line.c_str()); SendSysMessage(("GMUI|AUTO|" + BotMatch::AutoStatus(self->GetObjectGuid())).substr(0,230).c_str()); return true; }
         if (words.size() < 3) return error("Battleground key required");
         BattleGroundTypeId bg = words[2] == "warsong" ? BATTLEGROUND_WS : words[2] == "arathi" ? BATTLEGROUND_AB : words[2] == "alterac" ? BATTLEGROUND_AV : BATTLEGROUND_TYPE_NONE;
         if (bg == BATTLEGROUND_TYPE_NONE) return error("Unknown battleground");
