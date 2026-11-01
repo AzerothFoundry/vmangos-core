@@ -10,12 +10,15 @@
 #include "Pet.h"
 #include "Player.h"
 #include "RaidCoordinationPolicy.h"
+#include "Server/Packets/Group.h"
 #include "Spell.h"
 #include "Timer.h"
 #include "WorldPacket.h"
+#include "WorldSession.h"
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <tuple>
 namespace RaidCoordination
@@ -28,7 +31,9 @@ struct State
     bool enabled = true;
     uint64 pull = 0;
     uint32 pullAt = 0;
+    std::string pullReason = "尚未开始";
     std::map<uint64, unsigned> ready;
+    std::set<uint64> botReplies;
     uint32 touched = 0;
     uint32 massTauntAt = 0;
     std::map<uint64, uint64> owners;
@@ -97,8 +102,13 @@ void SetEnabled(Player *p, bool on)
     std::lock_guard<std::recursive_mutex> lock(stateMutex);
     if (p && p->GetGroup())
     {
-        State& state=Get(p);state.enabled=on;
-        if(!on){state.pull=0;state.ready.clear();}
+        State &state = Get(p);
+        state.enabled = on;
+        if (!on)
+        {
+            state.pull = 0;
+            state.ready.clear();
+        }
     }
 }
 void Reset(Player *p)
@@ -269,6 +279,8 @@ std::string BeginPull(Player *p, Unit *target)
     state.pull = target->GetGUID();
     state.pullAt = WorldTimer::getMSTime();
     state.ready.clear();
+    state.botReplies.clear();
+    state.pullReason = "等待全员就位";
     for (GroupReference *r = p->GetGroup()->GetFirstMember(); r; r = r->next())
         if (Player *q = r->getSource())
             state.ready[q->GetGUID()] = q->IsBot() ? 1 : 2;
@@ -318,8 +330,21 @@ bool UpdatePull(PartyBotAI &ai)
             cancel();
             return false;
         }
-        if (state.ready[q->GetGUID()] != 1 || q->GetDistance(ai.me) > 50 || q->IsNonMeleeSpellCasted() ||
-            q->GetHealthPercent() < 90 || (q->GetPowerType() == POWER_MANA && q->GetPowerPercent(POWER_MANA) < 70))
+        bool recovered = q->GetDistance(ai.me) <= 50 && !q->IsNonMeleeSpellCasted() && q->GetHealthPercent() >= 90 &&
+                         (q->GetPowerType() != POWER_MANA || q->GetPowerPercent(POWER_MANA) >= 70);
+        if (auto *actor = dynamic_cast<PartyBotAI *>(q->AI()))
+        {
+            recovered = recovered && !actor->m_isBuffing;
+            if (q->GetClass() == CLASS_HUNTER)
+                recovered = recovered && q->GetUInt32Value(PLAYER_AMMO_ID) && q->GetPet() && q->GetPet()->IsAlive();
+            if (recovered && state.botReplies.insert(q->GetGUID()).second)
+            {
+                WorldPackets::Group::RaidReadyCheckFromClient answer;
+                answer.state = uint8(1);
+                q->GetSession()->HandleRaidReadyCheckOpcode(answer);
+            }
+        }
+        if (state.ready[q->GetGUID()] != 1 || !recovered)
             ready = false;
     }
     if (members != state.ready.size())
@@ -339,23 +364,49 @@ bool UpdatePull(PartyBotAI &ai)
     if (tanks.empty() || tanks.front() != ai.me)
         return false;
     if (!Reach(ai.me, target))
+    {
+        state.pullReason = "等待：主坦距离或视线不满足";
         return false;
+    }
     PathInfo path(ai.me);
     path.calculate(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
     if (path.getPathType() != PATHFIND_NORMAL)
-        return false;
-    // Reject a corridor containing any unrelated hostile, not only its endpoint.
-    for (auto const &point : path.getPath())
     {
-        std::list<Unit *> near;
-        ai.me->GetEnemyListInRadiusAround(ai.me, 60, near);
-        for (Unit *other : near)
-            if (other != target && !other->IsInCombat() && other->IsAlive() &&
-                other->GetDistance(point.x, point.y, point.z) < 25)
-                return false;
+        state.pullReason = "等待：未找到完整导航路径";
+        return false;
     }
+    AssignedTank(ai.me, target);
+    std::list<Unit *> nearby;
+    ai.me->GetEnemyListInRadiusAround(target, 100, nearby);
+    std::set<uint64> pack{target->GetGUID()};
+    for (Unit *enemy : nearby)
+        if (enemy->IsAlive() && !enemy->IsInCombat())
+        {
+            if (RaidCoordinationPolicy::AuthorizedPack(target->GetEntry(), enemy->GetEntry(),
+                                                       enemy->GetDistance(target)))
+                pack.insert(enemy->GetGUID());
+        }
+    if (tanks.size() < pack.size())
+    {
+        state.pullReason = "等待：可用坦克不足以接住授权怪物包";
+        return false;
+    }
+    for (Unit *enemy : nearby)
+        if (pack.count(enemy->GetGUID()) && !AssignedTank(ai.me, enemy))
+        {
+            state.pullReason = "等待：授权怪物无可达坦克";
+            return false;
+        }
+    for (auto const &point : path.getPath())
+        for (Unit *other : nearby)
+            if (!pack.count(other->GetGUID()) && !other->IsInCombat() && other->IsAlive() &&
+                other->GetDistance(point.x, point.y, point.z) < 25)
+            {
+                state.pullReason = "等待：拉怪路径可能引到额外怪物";
+                return false;
+            }
     cancel();
-    ai.AttackStart(target);
+    state.pullReason = ai.AttackStart(target) ? "拉怪已发起" : "拉怪未发起：原生攻击检查拒绝";
     return true;
 }
 bool TryMassTaunt(PartyBotAI &ai)
@@ -405,6 +456,28 @@ bool TryMassTaunt(PartyBotAI &ai)
         return false;
     }
     return false;
+}
+Player *HealingTank(PartyBotAI const &ai)
+{
+    std::lock_guard<std::recursive_mutex> lock(stateMutex);
+    if (!Enabled(ai.me))
+        return nullptr;
+    auto tanks = Tanks(ai.me);
+    if (tanks.empty())
+        return nullptr;
+    std::vector<Player *> healers;
+    for (GroupReference *r = ai.me->GetGroup()->GetFirstMember(); r; r = r->next())
+        if (Player *p = r->getSource())
+        {
+            auto *other = dynamic_cast<PartyBotAI *>(p->AI());
+            if (other && other->GetRole() == ROLE_HEALER && p->GetMap() == ai.me->GetMap() && p->IsAlive())
+                healers.push_back(p);
+        }
+    std::sort(healers.begin(), healers.end(), [](Player *a, Player *b) { return a->GetGUID() < b->GetGUID(); });
+    for (unsigned n = 0; n < healers.size(); ++n)
+        if (healers[n] == ai.me)
+            return tanks[n % tanks.size()];
+    return nullptr;
 }
 Unit *HealTarget(PartyBotAI const &ai, float self, float group)
 {
@@ -457,7 +530,7 @@ std::string Status(Player *p)
     std::ostringstream o;
     o << "团队协调=" << (Enabled(p) ? "开启" : "关闭/非副本") << " 地图=" << p->GetMapId()
       << " 实例=" << p->GetInstanceId() << " 目标分配=" << s.owners.size() << " 可用坦克=" << Tanks(p).size()
-      << " 待开怪=" << s.pull << " 就位人数=" << s.ready.size();
+      << " 待开怪=" << s.pull << " 就位人数=" << s.ready.size() << " 开怪状态=" << s.pullReason;
     for (auto row : s.owners)
         o << " [目标=" << row.first << " 坦克=" << row.second << "]";
     for (auto row : s.throttled)

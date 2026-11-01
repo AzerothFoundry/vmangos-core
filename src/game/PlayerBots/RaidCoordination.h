@@ -17,6 +17,7 @@ void SetEnabled(Player *, bool);
 void Reset(Player *);
 Player *AssignedTank(Player *, Unit const *);
 Unit *TankTarget(PartyBotAI const &);
+Player *HealingTank(PartyBotAI const &);
 Unit *HealTarget(PartyBotAI const &, float, float);
 bool AllowDamage(PartyBotAI const &, Unit const *, SpellEntry const *);
 std::string Status(Player *);

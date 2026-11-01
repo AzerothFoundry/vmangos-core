@@ -4,6 +4,13 @@
 int main()
 {
     using RaidCoordinationPolicy::HoldDamage;
+    using RaidCoordinationPolicy::AuthorizedPack;
+    assert(AuthorizedPack(11671,11671,15));
+    assert(!AuthorizedPack(11671,11671,15.1f));
+    assert(AuthorizedPack(11988,11672,80));
+    assert(!AuthorizedPack(11988,11672,80.1f));
+    assert(!AuthorizedPack(12056,11671,1));
+    assert(!AuthorizedPack(11671,11672,1));
     assert(HoldDamage(0, 0, true, false));
     assert(!HoldDamage(94, 100, true, false));
     assert(HoldDamage(96, 100, true, false));

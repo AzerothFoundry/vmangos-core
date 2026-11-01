@@ -3,6 +3,14 @@
 #include <cmath>
 namespace RaidCoordinationPolicy
 {
+inline bool AuthorizedPack(unsigned target, unsigned other, float distance)
+{
+    if (!std::isfinite(distance) || distance < 0)
+        return false;
+    return (target == 11671 && other == 11671 && distance <= 15) ||
+           (target == 11988 && other == 11672 && distance <= 80);
+}
+
 // Hysteresis is relative to the responsible tank, not the highest unrelated tank.
 inline bool HoldDamage(float damageThreat, float tankThreat, bool melee, bool held)
 {

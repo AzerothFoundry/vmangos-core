@@ -1026,6 +1026,11 @@ void PartyBotAI::UpdateInCombatAI()
         if (m_role == ROLE_TANK)
         {
             Unit* pVictim = me->GetVictim();
+            if(RaidCoordination::Enabled(me)){
+                Unit* assigned=RaidCoordination::TankTarget(*this);
+                if(pVictim && RaidCoordination::AssignedTank(me,pVictim)!=me){me->AttackStop();pVictim=nullptr;}
+                if(assigned && assigned!=pVictim){AttackStart(assigned);pVictim=me->GetVictim();}
+            }
 
             // Defend party members.
             if (!pVictim || pVictim->GetVictim() == me)
@@ -1661,7 +1666,7 @@ void PartyBotAI::UpdateInCombatAI_Hunter()
         }
 
         if (m_spells.hunter.pVolley &&
-           (RaidCoordination::Enabled(me) ? McBotTactics::WantsAoe(*this,pVictim) : me->GetEnemyCountInRadiusAround(pVictim,10.0f)>2) &&
+           ((RaidCoordination::Enabled(me) && me->GetMapId()==409) ? McBotTactics::WantsAoe(*this,pVictim) : me->GetEnemyCountInRadiusAround(pVictim,10.0f)>2) &&
             CanTryToCastSpell(pVictim, m_spells.hunter.pVolley))
         {
             if (DoCastSpell(pVictim, m_spells.hunter.pVolley) == SPELL_CAST_OK)
@@ -1960,7 +1965,7 @@ void PartyBotAI::UpdateInCombatAI_Mage()
         }
 
         if (m_spells.mage.pBlizzard &&
-           (RaidCoordination::Enabled(me) ? McBotTactics::WantsAoe(*this,pVictim) : me->GetEnemyCountInRadiusAround(pVictim,10.0f)>2) &&
+           ((RaidCoordination::Enabled(me) && me->GetMapId()==409) ? McBotTactics::WantsAoe(*this,pVictim) : me->GetEnemyCountInRadiusAround(pVictim,10.0f)>2) &&
             CanTryToCastSpell(pVictim, m_spells.mage.pBlizzard))
         {
             if (DoCastSpell(pVictim, m_spells.mage.pBlizzard) == SPELL_CAST_OK)
