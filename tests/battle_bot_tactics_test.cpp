@@ -86,6 +86,24 @@ int main()
     assert(WsgNeedsRegroup(WsgTask::Recover,31));
     assert(!WsgNeedsRegroup(WsgTask::Escort,30));
     assert(!WsgNeedsRegroup(WsgTask::Midfield,100));
+    std::array<AbState,5> nodes;nodes.fill(AbState::Neutral);
+    std::array<float,5> costs{{50,30,20,100,70}};
+    assert(AbAdvanceNode(true,nodes,costs,4)==0);
+    assert(AbAdvanceNode(false,nodes,costs,4)==2);
+    nodes[0]=AbState::FriendlyContested;assert(AbAdvanceNode(true,nodes,costs,4)==1);
+    nodes[1]=AbState::FriendlyOccupied;assert(AbChooseSide(nodes,costs,-1)==4);
+    assert(AbAdvanceNode(true,nodes,costs,4)==4);
+    costs[3]=1;assert(AbChooseSide(nodes,costs,4)==4); // shared sticky third point
+    costs[4]=INFINITY;assert(AbChooseSide(nodes,costs,4)==3);costs[4]=70;
+    nodes[3]=AbState::FriendlyContested;assert(AbChooseSide(nodes,costs,-1)==3);
+    assert(AbAdvanceNode(true,nodes,costs,3)==2); // wood secured: enemy home before neutral mine
+    nodes[3]=AbState::EnemyContested;assert(AbAdvanceNode(true,nodes,costs,3)==3); // retake chosen third
+    nodes[0]=AbState::EnemyContested;assert(AbAdvanceNode(true,nodes,costs,3)==0);
+    nodes[0]=AbState::FriendlyOccupied;nodes[1]=AbState::EnemyOccupied;assert(AbAdvanceNode(true,nodes,costs,3)==1);
+    nodes[1]=nodes[2]=nodes[3]=AbState::FriendlyOccupied;assert(AbAdvanceNode(true,nodes,costs,3)==4);
+    nodes.fill(AbState::FriendlyOccupied);assert(AbAdvanceNode(true,nodes,costs,3)==-1);
+    assert(AbSecured(AbState::FriendlyContested));assert(!AbSecured(AbState::EnemyContested));
+    assert(AbAdvanceAttackAllowed(55,false));assert(!AbAdvanceAttackAllowed(56,false));assert(AbAdvanceAttackAllowed(99,true));
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);

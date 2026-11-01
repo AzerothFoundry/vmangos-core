@@ -33,6 +33,7 @@
 #include "Utilities/Random.h"
 #include "TargetedMovementGenerator.h"
 #include "BattleGroundAB.h"
+#include "PathFinder.h"
 #include "BattleGroundWS.h"
 #include "BattleGroundMgr.h"
 #include "GameObject.h"
@@ -297,7 +298,7 @@ bool HealingSignal(Player* player)
         if(Spell* spell=player->GetCurrentSpell(type))if(spell->m_spellInfo->IsHealSpell())return true;
     return false;
 }
-struct ArathiGuardState { BattleBotTactics::Assignments assignments{};std::uint64_t touched=0; };
+struct ArathiGuardState { int side=-1;uint64 sideAt=0; BattleBotTactics::Assignments assignments{};std::uint64_t touched=0; };
 std::mutex arathiGuardMutex;
 std::map<std::pair<uint32,uint32>,ArathiGuardState> arathiGuards;
 }
@@ -447,8 +448,9 @@ void BattleBotAI::RefreshArathiGuardAssignment()
     uint8 state=BG_AB_NODE_TYPE_OCCUPIED+BattleGround::GetTeamIndexByTeamId(me->GetBGTeam());
     for(unsigned node=0;node<5;++node)
     {
-        if(!bg->IsActiveEvent(node,state))continue;
-        ObjectGuid guid=bg->GetSingleGameObjectGuid(node,state);
+        uint8 active=bg->IsActiveEvent(node,state) ? state : uint8(BG_AB_NODE_TYPE_CONTESTED+BattleGround::GetTeamIndexByTeamId(me->GetBGTeam()));
+        if(!bg->IsActiveEvent(node,active))continue;
+        ObjectGuid guid=bg->GetSingleGameObjectGuid(node,active);
         if(guid.IsEmpty())continue;
         if(GameObject* go=me->GetMap()->GetGameObject(guid)) { anchors[node]=go->GetPosition();occupied[node]=true; }
         else if(GameObjectData const* data=sObjectMgr.GetGOData(guid.GetCounter())) { anchors[node]=data->position;occupied[node]=true; }
@@ -495,6 +497,75 @@ bool BattleBotAI::UpdateArathiGuardMovement()
     if(!me->GetVictim() && !me->IsInCombat()) { ClearPath();StopMoving();me->GetMotionMaster()->MoveIdle(); }
     return false;
 }
+bool BattleBotAI::UpdateArathiAdvanceMovement()
+{
+    using namespace BattleBotTactics;
+    BattleGround* bg=me->GetBattleGround();
+    if(!bg || bg->GetTypeID()!=BATTLEGROUND_AB || bg->GetStatus()!=STATUS_IN_PROGRESS)return false;
+    // Assigned defenders never enter the old follow/random-route fallback.
+    if(m_arathiGuardAnchorValid)return true;
+    if(me->IsNonMeleeSpellCasted() || me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE))return true;
+    static Position const authored[5]={{1169.52f,1198.71f,-56.2742f,0},{978.122f,1043.87f,-44.4682f,0},{803.826f,874.909f,-55.2547f,0},{857.674f,1146.16f,11.529f,0},{1145.14f,849.895f,-110.523f,0}};
+    std::array<AbState,5> states;std::array<Position,5> goals;std::array<ObjectGuid,5> flags;
+    unsigned friendly=BattleGround::GetTeamIndexByTeamId(me->GetBGTeam());
+    for(unsigned n=0;n<5;++n){
+        goals[n]=authored[n];states[n]=AbState::Neutral;
+        for(unsigned st=0;st<=4;++st)if(bg->IsActiveEvent(n,st)){
+            states[n]=st==0?AbState::Neutral:st==1+friendly?AbState::FriendlyContested:st==3+friendly?AbState::FriendlyOccupied:st<3?AbState::EnemyContested:AbState::EnemyOccupied;
+            flags[n]=bg->GetSingleGameObjectGuid(n,st);
+            if(GameObject* go=me->GetMap()->GetGameObject(flags[n]))goals[n]=go->GetPosition();
+        }
+    }
+    auto now=TacticalNow();
+    if(now>=m_arathiPlanAt || (m_arathiAdvanceNode>=0 && AbSecured(states[m_arathiAdvanceNode]))){
+        std::array<float,5> costs;costs.fill(std::numeric_limits<float>::infinity());
+        for(unsigned n=0;n<5;++n){
+            PathInfo path(me);path.calculate(goals[n].x,goals[n].y,goals[n].z);
+            if(path.getPathType()==PATHFIND_NORMAL)costs[n]=path.Length();
+        }
+        int side;
+        {std::lock_guard<std::mutex> lock(arathiGuardMutex);
+         auto& shared=arathiGuards[{bg->GetInstanceID(),uint32(me->GetBGTeam())}];
+         if(shared.side<0 || (now>=shared.sideAt && !std::isfinite(costs[shared.side]))){
+             shared.side=AbChooseSide(states,costs,shared.side);shared.sideAt=now+15000;
+         }
+         shared.touched=now;side=shared.side;
+        }
+        int next=AbAdvanceNode(me->GetBGTeam()==ALLIANCE,states,costs,side);
+        if(next!=m_arathiAdvanceNode){ClearPath();StopMoving();m_arathiMoveAt=0;}
+        m_arathiAdvanceNode=next;m_arathiAdvanceValid=true;
+        // All five secured: a central reserve still responds to nearby combat.
+        m_arathiAdvanceGoal=next>=0?goals[next]:authored[1];m_arathiPlanAt=now+5000;
+    }
+    if(!m_arathiAdvanceValid)return true;
+    if(Unit* target=SelectTacticalTarget()){if(me->GetVictim()!=target)AttackStart(target);return true;}
+    if(me->GetVictim())StopTacticalAttack(me);
+    float distance=me->GetDistance(m_arathiAdvanceGoal);
+    if(m_arathiAdvanceNode>=0 && distance<=INTERACTION_DISTANCE){
+        ClearPath();StopMoving();
+        GameObject* flag=me->GetMap()->GetGameObject(flags[m_arathiAdvanceNode]);
+        if(flag && flag->isSpawned() && me->GetReactionTo(flag)>=REP_NEUTRAL){
+            Player* friend_=me->FindNearestFriendlyPlayer(INTERACTION_DISTANCE);
+            Spell* cast=friend_?friend_->GetCurrentSpell(CURRENT_GENERIC_SPELL):nullptr;
+            if(!cast || cast->m_spellInfo->Id!=21651){
+                me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
+                if(me->IsInDisallowedMountForm())me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
+                me->CastSpell(flag,21651,false);
+            }
+        }
+        return true;
+    }
+    if(m_arathiAdvanceNode<0 && distance<=20){ClearPath();StopMoving();return true;}
+    if(distance>25 && UseMount())return true;
+    if(!me->IsMoving() || now>=m_arathiMoveAt){
+        PathInfo path(me);path.calculate(m_arathiAdvanceGoal.x,m_arathiAdvanceGoal.y,m_arathiAdvanceGoal.z);
+        if(path.getPathType()==PATHFIND_NORMAL){
+            ClearPath();StopMoving();me->GetMotionMaster()->MovePoint(0,m_arathiAdvanceGoal.x,m_arathiAdvanceGoal.y,m_arathiAdvanceGoal.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);
+        }
+        m_arathiMoveAt=now+5000;
+    }
+    return true;
+}
 bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
 {
     if(!IsTacticalBattleGround() || !target || target==me || !target->IsAlive() || target->GetMap()!=me->GetMap())return false;
@@ -533,6 +604,7 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
     }
     if(bg->GetTypeID()==BATTLEGROUND_WS && m_wsgGoalValid &&
         !BattleBotTactics::WsgObjectiveCombatAllowed(m_wsgTask,target->GetDistance(m_wsgGoal),me->GetDistance(m_wsgGoal),Threatens(target,me)))return false;
+    if(bg->GetTypeID()==BATTLEGROUND_AB && !m_arathiGuardAnchorValid && m_arathiAdvanceValid && !BattleBotTactics::AbAdvanceAttackAllowed(target->GetDistance(m_arathiAdvanceGoal),Threatens(target,me)))return false;
     rank.guid=target->GetObjectGuid().GetRawValue();
     rank.tier=bg->GetTypeID()==BATTLEGROUND_AB ? (capper ? 0 : humanThreat ? 1 : 2) : BattleBotTactics::WsgPriority(enemyCarrier,carrierThreat,humanThreat);
     rank.distanceBucket=BattleBotTactics::DistanceBucket(me->GetDistance(target));
@@ -981,6 +1053,7 @@ void BattleBotAI::OnEnterBattleGround()
 
 void BattleBotAI::OnLeaveBattleGround()
 {
+    m_arathiAdvanceNode=-1;m_arathiAdvanceValid=false;m_arathiPlanAt=0;m_arathiMoveAt=0;
     m_arathiGuardNode=-1;m_arathiGuardAnchorValid=false;
     m_wsgGoalValid=false;m_wsgTravel=false;m_wsgCarrier.Clear();
     ClearPath();
@@ -1293,6 +1366,8 @@ void BattleBotAI::UpdateAI(uint32 const diff)
         if (me->IsNonMeleeSpellCasted())
             return;
 
+        if(UpdateArathiAdvanceMovement())return;
+
         if (!pVictim || !IsValidHostileTarget(pVictim))
         {
             if (pVictim = SelectAttackTarget(pVictim))
@@ -1328,6 +1403,8 @@ void BattleBotAI::UpdateAI(uint32 const diff)
         }
         return;
     }
+
+    if(me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AB && !SelectTacticalTarget() && UpdateArathiAdvanceMovement())return;
 
     if (ShouldIgnoreCombat())
     {

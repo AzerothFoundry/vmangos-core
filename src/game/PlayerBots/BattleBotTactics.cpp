@@ -65,6 +65,29 @@ WsgTask PlanWsgTask(WsgSquad squad,bool carrying,bool friendlyCarrier,bool ownFl
     return WsgTask::Capture;
 }
 
+bool AbSecured(AbState state){return state==AbState::FriendlyOccupied || state==AbState::FriendlyContested;}
+int AbChooseSide(std::array<AbState,5> const& states,std::array<float,5> const& costs,int previousSide)
+{
+    auto reachable=[&](unsigned n){return std::isfinite(costs[n]);};
+    if((previousSide==3||previousSide==4)&&reachable(previousSide))return previousSide;
+    if(AbSecured(states[3])&&reachable(3))return 3;
+    if(AbSecured(states[4])&&reachable(4))return 4;
+    if(reachable(3)&&(!reachable(4)||costs[3]<=costs[4]))return 3;
+    return reachable(4)?4:-1;
+}
+int AbAdvanceNode(bool alliance,std::array<AbState,5> const& states,std::array<float,5> const& costs,int selectedSide)
+{
+    unsigned home=alliance?0:2,enemy=alliance?2:0;
+    auto usable=[&](unsigned n){return !AbSecured(states[n]) && std::isfinite(costs[n]);};
+    if(usable(home))return int(home);
+    if(usable(1))return 1;
+    if((selectedSide==3||selectedSide==4)&&usable(selectedSide))return selectedSide;
+    if(usable(enemy))return int(enemy);
+    unsigned remaining=selectedSide==3?4:3;
+    return usable(remaining)?int(remaining):-1;
+}
+bool AbAdvanceAttackAllowed(float targetToGoal,bool threatensSelf)
+{return threatensSelf || (std::isfinite(targetToGoal)&&targetToGoal<=55.0f);}
 unsigned DistanceBucket(float distance)
 {
     return std::isfinite(distance) ? unsigned(std::max(0.0f,distance)/5.0f) : std::numeric_limits<unsigned>::max();

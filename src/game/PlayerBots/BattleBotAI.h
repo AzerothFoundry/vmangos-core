@@ -71,6 +71,7 @@ public:
     bool UpdateWarsongMovement();
     bool StartWarsongObjective();
     void RefreshArathiGuardAssignment();
+    bool UpdateArathiAdvanceMovement();
     bool UpdateArathiGuardMovement();
     bool FindAndHealInjuredAlly(float selfHealPercent = 100.0f, float groupHealPercent = 100.0f);
 
@@ -122,6 +123,10 @@ public:
     bool m_arathiGuardAnchorValid = false;
     bool m_arathiGuardChanged = false;
     Position m_arathiGuardAnchor;
+    int32 m_arathiAdvanceNode=-1;
+    bool m_arathiAdvanceValid=false;
+    Position m_arathiAdvanceGoal;
+    uint64 m_arathiPlanAt=0,m_arathiMoveAt=0;
     uint64 m_lastTacticalSwitch = 0;
     BattleBotTactics::WsgSquad m_wsgSquad = BattleBotTactics::WsgSquad::Midfield;
     BattleBotTactics::WsgTask m_wsgTask = BattleBotTactics::WsgTask::Midfield;
