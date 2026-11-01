@@ -713,6 +713,9 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         ResetSpellData();
         PopulateSpellData();
         AddAllSpellReagents();
+        // A ready check must not require the first failed ranged attack to
+        // initialize ammo. Only newly generated quick-raid companions use this.
+        if(m_quickRaid && m_race && m_class && me->GetClass()==CLASS_HUNTER)AddHunterAmmo();
         me->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_SPAWNING);
         SummonPetIfNeeded();
         me->SetHealthPercent(100.0f);

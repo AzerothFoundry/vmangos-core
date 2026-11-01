@@ -479,6 +479,7 @@ bool UpdatePull(PartyBotAI &ai)
     }
     unsigned members = 0;
     bool ready = true;
+    std::string blocked;
     for (GroupReference *r = ai.me->GetGroup()->GetFirstMember(); r; r = r->next())
     {
         ++members;
@@ -510,7 +511,19 @@ bool UpdatePull(PartyBotAI &ai)
             }
         }
         if (state.ready[q->GetGUID()] != 1 || !recovered)
+        {
             ready = false;
+            if(blocked.empty())
+            {
+                std::ostringstream reason;
+                reason<<"等待就位："<<q->GetName()<<" 确认="<<state.ready[q->GetGUID()]
+                      <<" 血="<<q->GetHealthPercent()<<" 蓝="<<q->GetPowerPercent(POWER_MANA)
+                      <<" 距离="<<q->GetDistance(ai.me)<<" 施法="<<q->IsNonMeleeSpellCasted();
+                if(auto* actor=dynamic_cast<PartyBotAI*>(q->AI()))reason<<" 增益中="<<actor->m_isBuffing;
+                if(q->GetClass()==CLASS_HUNTER)reason<<" 弹药="<<q->GetUInt32Value(PLAYER_AMMO_ID)<<" 活宠物="<<(q->GetPet()&&q->GetPet()->IsAlive());
+                blocked=reason.str();
+            }
+        }
     }
     if (members != state.ready.size() || members != ai.me->GetGroup()->GetMembersCount())
     {
@@ -523,6 +536,7 @@ bool UpdatePull(PartyBotAI &ai)
         unsafe("拉怪停止：目标已失效或进入额外战斗");
         return false;
     }
+    if(!ready)state.pullReason=blocked;
     if (!ready || ai.GetRole() != ROLE_TANK)
         return false;
     auto tanks = Tanks(ai.me);
