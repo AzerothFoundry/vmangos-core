@@ -1,3 +1,4 @@
+#include "RaidCoordination.h"
 /*
  * Copyright (C) 2005-2011 MaNGOS <http://getmangos.com/>
  * Copyright (C) 2009-2011 MaNGOSZero <https://github.com/mangos/zero>
@@ -580,6 +581,7 @@ void WorldSession::HandleRaidReadyCheckOpcode(WorldPackets::Group::RaidReadyChec
     }
     else // answer
     {
+        RaidCoordination::ReadyResponse(GetPlayer(),packet.state.value());
         Group* group = GetPlayer()->GetGroup();
         if (!group)
             return;

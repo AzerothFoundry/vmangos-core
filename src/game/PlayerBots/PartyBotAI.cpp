@@ -15,6 +15,8 @@
 */
 
 #include "PartyBotAI.h"
+#include "RaidCoordination.h"
+#include "McBotTactics.h"
 #include "PartyBotPreset.h"
 #include "RaidBotPlanner.h"
 #include "Timer.h"
@@ -273,13 +275,14 @@ bool PartyBotAI::ShouldAutoRevive() const
 
 bool PartyBotAI::CanTryToCastSpell(Unit const* pTarget, SpellEntry const* pSpellEntry) const
 {
+    if (!McBotTactics::AllowSpell(*this,pTarget,pSpellEntry) || !RaidCoordination::AllowDamage(*this,pTarget,pSpellEntry)) return false;
     if (!CombatBotBaseAI::CanTryToCastSpell(pTarget, pSpellEntry))
         return false;
 
     if (pSpellEntry->IsAreaOfEffectSpell() && !pSpellEntry->IsPositiveSpell() && !IsInDuel())
     {
-        if (!m_marksToCC.empty())
-            return false;
+        for(auto mark:m_marksToCC)if(Unit* controlled=GetMarkedTarget(mark))
+            if(controlled->IsAlive() && pTarget && controlled->IsWithinDistInMap(pTarget,30.0f))return false;
 
         // do not cast aoe if it will pull aggro
         if (m_role != ROLE_TANK)
@@ -339,6 +342,9 @@ bool PartyBotAI::CanUseCrowdControl(SpellEntry const* pSpellEntry, Unit* pTarget
 
 bool PartyBotAI::AttackStart(Unit* pVictim)
 {
+    if(RaidCoordination::PullPending(me))return false;
+    if (!McBotTactics::AllowAttack(*this,pVictim) || !RaidCoordination::AllowDamage(*this,pVictim,nullptr)) return false;
+    if(RaidCoordination::Enabled(me) && m_role==ROLE_TANK && pVictim && RaidCoordination::AssignedTank(me,pVictim)!=me)return false;
     m_isBuffing = false;
 
     if (me->IsMounted())
@@ -419,6 +425,7 @@ Unit* PartyBotAI::SelectAttackTarget(Player* pLeader) const
 
 Unit* PartyBotAI::SelectPartyAttackTarget() const
 {
+    if(RaidCoordination::Enabled(me) && m_role==ROLE_TANK)return RaidCoordination::TankTarget(*this);
     Group* pGroup = me->GetGroup();
     for (GroupReference* itr = pGroup->GetFirstMember(); itr != nullptr; itr = itr->next())
     {
@@ -795,6 +802,12 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         return;
     }
 
+    if(RaidCoordination::UpdatePull(*this))return;
+    if(McBotTactics::Update(*this))return;
+    if(me->GetVictim() && !RaidCoordination::AllowDamage(*this,me->GetVictim(),nullptr)){
+        me->AttackStop();
+        if(Pet* pet=me->GetPet()){pet->AttackStop();pet->GetMotionMaster()->MoveFollow(me,2.0f,0.0f);}
+    }
     if(me->GetTradeData())m_isBuffing=false;
     if(PartyBotServices::Update(*this))return;
 
@@ -1007,6 +1020,7 @@ void PartyBotAI::UpdateOutOfCombatAI()
 
 void PartyBotAI::UpdateInCombatAI()
 {
+    if(RaidCoordination::TryMassTaunt(*this))return;
     if (!IsInDuel())
     {
         if (m_role == ROLE_TANK)
@@ -1647,7 +1661,7 @@ void PartyBotAI::UpdateInCombatAI_Hunter()
         }
 
         if (m_spells.hunter.pVolley &&
-           (me->GetEnemyCountInRadiusAround(pVictim, 10.0f) > 2) &&
+           (RaidCoordination::Enabled(me) ? McBotTactics::WantsAoe(*this,pVictim) : me->GetEnemyCountInRadiusAround(pVictim,10.0f)>2) &&
             CanTryToCastSpell(pVictim, m_spells.hunter.pVolley))
         {
             if (DoCastSpell(pVictim, m_spells.hunter.pVolley) == SPELL_CAST_OK)
@@ -1946,7 +1960,7 @@ void PartyBotAI::UpdateInCombatAI_Mage()
         }
 
         if (m_spells.mage.pBlizzard &&
-           (me->GetEnemyCountInRadiusAround(pVictim, 10.0f) > 2) &&
+           (RaidCoordination::Enabled(me) ? McBotTactics::WantsAoe(*this,pVictim) : me->GetEnemyCountInRadiusAround(pVictim,10.0f)>2) &&
             CanTryToCastSpell(pVictim, m_spells.mage.pBlizzard))
         {
             if (DoCastSpell(pVictim, m_spells.mage.pBlizzard) == SPELL_CAST_OK)

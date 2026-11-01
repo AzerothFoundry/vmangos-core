@@ -1,3 +1,6 @@
+#include "RaidCoordination.h"
+#include "PartyBotAI.h"
+#include "McBotTactics.h"
 // Local administrator panel: typed self-only actions, never an arbitrary command proxy.
 #include "Chat.h"
 #include "Player.h"
@@ -113,6 +116,8 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         if(!target || !target->IsInWorld())return error("Character must be online for live inspection");
         std::vector<std::string> lines;GmSkillTools::Inspect(target,lines);
         for(auto const& line:lines)SendSysMessage(line.c_str());
+        SendSysMessage(RaidCoordination::Status(target).c_str());
+        if(target->GetGroup())for(GroupReference* ref=target->GetGroup()->GetFirstMember();ref;ref=ref->next())if(Player* m=ref->getSource())if(auto* ai=dynamic_cast<PartyBotAI*>(m->AI()))SendSysMessage((std::string(m->GetName())+" "+McBotTactics::Status(*ai)).c_str());
         return true;
     }
     if (!m_session || m_session->GetSecurity() < SEC_ADMINISTRATOR || !m_session->GetPlayer())
@@ -125,6 +130,16 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         if (!(this->*method)(text.data())) return error("Action rejected; see server response");
         return ok("Action completed");
     };
+    if(words.size()==2 && words[0]=="raidai"){
+        if(words[1]=="pull"){SendSysMessage(RaidCoordination::BeginPull(self,GetSelectedUnit()).c_str());return true;}
+        if(words[1]=="cancel"){RaidCoordination::Reset(self);return true;}
+        if(words[1]=="on")RaidCoordination::SetEnabled(self,true);
+        else if(words[1]=="off")RaidCoordination::SetEnabled(self,false);
+        else if(words[1]=="reset")RaidCoordination::Reset(self);
+        else if(words[1]!="status")return error("raidai status/on/off/reset");
+        SendSysMessage(RaidCoordination::Status(self).c_str());
+        if(self->GetGroup())for(GroupReference* ref=self->GetGroup()->GetFirstMember();ref;ref=ref->next())if(Player* member=ref->getSource())if(auto* ai=dynamic_cast<PartyBotAI*>(member->AI()))SendSysMessage((std::string(member->GetName())+" "+McBotTactics::Status(*ai)).c_str());return true;
+    }
     long n = 0, count = 0;
     if(words.size()==2 && words[0]=="auras" && words[1]=="status"){
         Unit* target=GetSelectedUnit();if(!target)target=self;

@@ -1,5 +1,7 @@
 #include "World.h"
 #include "CombatBotBaseAI.h"
+#include "PartyBotAI.h"
+#include "RaidCoordination.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "Group.h"
@@ -1874,7 +1876,9 @@ bool CombatBotBaseAI::AreOthersOnSameTarget(ObjectGuid guid, bool checkMelee, bo
 
 bool CombatBotBaseAI::FindAndHealInjuredAlly(float selfHealPercent, float groupHealPercent)
 {
-    Unit* pTarget = SelectHealTarget(selfHealPercent, groupHealPercent);
+    Unit* pTarget = nullptr;
+    if(auto* party=dynamic_cast<PartyBotAI*>(this))pTarget=RaidCoordination::HealTarget(*party,selfHealPercent,groupHealPercent);
+    if(!pTarget)pTarget = SelectHealTarget(selfHealPercent, groupHealPercent);
     if (!pTarget)
         return false;
 
