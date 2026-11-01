@@ -235,7 +235,10 @@ bool Move(PartyBotAI &ai, State &s, Point center, float radius, std::vector<Poin
     {
         ai.me->StopMoving();
         if (!s.goalValid && ai.me->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE)
+        {
             ai.me->GetMotionMaster()->Clear(false, true);
+            ai.me->GetMotionMaster()->MoveIdle();
+        }
         // A healer at a safe destination may continue lawful healing; returning
         // true still prevents generic follow/chase from overriding that position.
         if (s.goalValid && ai.GetRole() == ROLE_HEALER && !ai.me->IsNonMeleeSpellCasted())
@@ -347,7 +350,10 @@ bool Update(PartyBotAI &ai)
     }
     if (previous && previous != mechanic &&
         ai.me->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE)
+    {
         ai.me->GetMotionMaster()->Clear(false, true);
+        ai.me->GetMotionMaster()->MoveIdle();
+    }
     bool occupied = false;
     if (mechanic)
     {
@@ -393,7 +399,10 @@ bool Update(PartyBotAI &ai)
     else
     {
         if (s.goalValid && ai.me->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE)
+        {
             ai.me->GetMotionMaster()->Clear(false, true);
+            ai.me->GetMotionMaster()->MoveIdle();
+        }
         s.goalValid = false;
         s.reason = "常规战斗";
         if (ai.GetRole() != ROLE_HEALER && ai.GetRole() != ROLE_TANK && ai.me->IsInCombat())
