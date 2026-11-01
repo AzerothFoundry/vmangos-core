@@ -2314,24 +2314,76 @@ Player* CombatBotBaseAI::SelectBuffTarget(SpellEntry const* pSingleSpellEntry, S
 
 Player* CombatBotBaseAI::SelectDispelTarget(SpellEntry const* pSpellEntry) const
 {
-    Group* pGroup = me->GetGroup();
-    if (pGroup)
-    {
-        for (GroupReference* itr = pGroup->GetFirstMember(); itr != nullptr; itr = itr->next())
+    if (!pSpellEntry)
+        return nullptr;
+
+    Player* best = nullptr;
+    unsigned bestUrgency = 0;
+    float bestHealth = 101.0f;
+    float bestDistance = 0.0f;
+    uint32 dispelMask = 0;
+    for (uint8 i = 0; i < MAX_EFFECT_INDEX; ++i)
+        if (pSpellEntry->Effect[i] == SPELL_EFFECT_DISPEL)
+            dispelMask |= Spells::GetDispellMask(DispelType(pSpellEntry->EffectMiscValue[i]));
+
+    if (Group* group = me->GetGroup())
+        for (GroupReference* itr = group->GetFirstMember(); itr; itr = itr->next())
         {
-            if (Player* pMember = itr->getSource())
+            Player* member = itr->getSource();
+            // Do not let an uncastable first member (for example one already
+            // carrying Abolish Poison) starve every later member of a dispel.
+            // Group support also applies to an explicitly friendly GM member.
+            if (!member || !member->IsAlive() || member->GetMap() != me->GetMap() ||
+                !me->IsValidHelpfulTarget(member) ||
+                !IsValidDispelTarget(member, pSpellEntry) ||
+                !me->IsWithinLOSInMap(member) ||
+                !pSpellEntry->IsTargetInRange(me, member) ||
+                !CanTryToCastSpell(member, pSpellEntry))
+                continue;
+
+            unsigned urgency = 0;
+            for (auto const& entry : member->GetSpellAuraHolderMap())
             {
-                if (me->IsValidHelpfulTarget(pMember) &&
-                   !pMember->IsGameMaster() &&
-                    IsValidDispelTarget(pMember, pSpellEntry) &&
-                    me->IsWithinLOSInMap(pMember) &&
-                    me->IsWithinDist(pMember, 30.0f))
-                    return pMember;
+                SpellAuraHolder const* holder = entry.second;
+                SpellEntry const* aura = holder->GetSpellProto();
+                if (holder->IsPositive() || !(Spells::GetDispellMask(DispelType(aura->Dispel)) & dispelMask))
+                    continue;
+                unsigned current = 1;
+                for (uint8 i = 0; i < MAX_EFFECT_INDEX; ++i)
+                    switch (aura->EffectApplyAuraName[i])
+                    {
+                        case SPELL_AURA_MOD_CHARM:
+                        case SPELL_AURA_MOD_CONFUSE:
+                        case SPELL_AURA_MOD_FEAR:
+                        case SPELL_AURA_MOD_STUN:
+                        case SPELL_AURA_MOD_ROOT:
+                        case SPELL_AURA_MOD_SILENCE:
+                        case SPELL_AURA_MOD_PACIFY:
+                        case SPELL_AURA_MOD_PACIFY_SILENCE:
+                            current = 3;
+                            break;
+                        case SPELL_AURA_PERIODIC_DAMAGE:
+                        case SPELL_AURA_PERIODIC_DAMAGE_PERCENT:
+                        case SPELL_AURA_PERIODIC_LEECH:
+                            if (current < 2) current = 2;
+                            break;
+                    }
+                if (current > urgency) urgency = current;
+            }
+            float const health = member->GetHealthPercent();
+            float const distance = me->GetDistance(member);
+            if (!best || urgency > bestUrgency ||
+                (urgency == bestUrgency && (health < bestHealth ||
+                 (health == bestHealth && (distance < bestDistance ||
+                  (distance == bestDistance && member->GetGUID() < best->GetGUID()))))))
+            {
+                best = member;
+                bestUrgency = urgency;
+                bestHealth = health;
+                bestDistance = distance;
             }
         }
-    }
-
-    return nullptr;
+    return best;
 }
 
 void CombatBotBaseAI::SummonPetIfNeeded()
