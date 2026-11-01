@@ -147,37 +147,35 @@ uint32 BattleBotAI::GetMountSpellId() const
 
 bool BattleBotAI::UseMount()
 {
-    if (me->IsMounted())
-        return false;
-
-    if (me->IsMoving())
-        return false;
-
-    if (me->GetDisplayId() != me->GetNativeDisplayId())
-        return false;
-
-    if (me->GetClass() == CLASS_ROGUE)
-        return false;
-
-    if (BattleGround* bg = me->GetBattleGround())
-        if (bg->GetStatus() == STATUS_WAIT_JOIN)
-            return false;
-
-    if (me->HasAura(AURA_WARSONG_FLAG) ||
-        me->HasAura(AURA_SILVERWING_FLAG))
-        return false;
-
-    if (me->HasAura(SPELL_AURA_MOD_STEALTH))
-        return false;
-
-    uint32 spellId = GetMountSpellId();
-    if (!spellId)
-        return false;
-
-    if (me->CastSpell(me, spellId, false) == SPELL_CAST_OK)
-        return true;
-
-    return false;
+    if(me->IsMounted() || me->IsInCombat() || me->IsNonMeleeSpellCasted() || me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL|UNIT_STATE_CAN_NOT_MOVE) || me->HasAuraType(SPELL_AURA_MOD_STEALTH))return false;
+    BattleGround* bg=me->GetBattleGround();
+    if(!bg || bg->GetStatus()!=STATUS_IN_PROGRESS || me->HasAura(AURA_WARSONG_FLAG) || me->HasAura(AURA_SILVERWING_FLAG))return false;
+    if(!me->GetTerrain()->IsOutdoors(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()))return false;
+    std::list<Unit*> close;me->GetEnemyListInRadiusAround(me,20.0f,close);
+    for(Unit* enemy:close)if(enemy->IsAlive() && me->IsValidAttackTarget(enemy) && me->IsWithinLOSInMap(enemy))return false;
+    Position goal;
+    if(bg->GetTypeID()==BATTLEGROUND_WS && m_wsgGoalValid)goal=m_wsgGoal;
+    else if(bg->GetTypeID()==BATTLEGROUND_AB && m_arathiGuardAnchorValid)goal=m_arathiGuardAnchor;
+    else if(bg->GetTypeID()==BATTLEGROUND_AB && m_arathiAdvanceValid)goal=m_arathiAdvanceGoal;
+    else if(m_currentPath && !m_currentPath->empty()){
+        auto const& end=m_movingInReverse?m_currentPath->front():m_currentPath->back();goal=Position{end.x,end.y,end.z,0};
+    }else return false; // No known route: do not invent a travel distance.
+    PathInfo route(me);route.calculate(goal.x,goal.y,goal.z);
+    if(route.getPathType()!=PATHFIND_NORMAL)return false;
+    SpellEntry const* spell=sSpellMgr.GetSpellEntry(GetMountSpellId());if(!spell)return false;
+    float increase=0;
+    for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));
+    if(increase<=0)return false;
+    float bonus=std::max(me->GetTotalAuraMultiplier(SPELL_AURA_MOD_MOUNTED_SPEED_ALWAYS),(100.0f+me->GetMaxPositiveAuraModifier(SPELL_AURA_MOD_MOUNTED_SPEED_NOT_STACK))/100.0f);
+    float base=me->GetSpeed(MOVE_RUN)/std::max(0.01f,me->GetSpeedRate(MOVE_RUN));
+    float mounted=base*bonus*(100.0f+increase)/100.0f;
+    if(int32 cap=me->GetMaxPositiveAuraModifier(SPELL_AURA_USE_NORMAL_MOVEMENT_SPEED))mounted=std::min(mounted,float(cap));
+    mounted*=(100.0f+me->GetMaxNegativeAuraModifier(SPELL_AURA_MOD_DECREASE_SPEED))/100.0f;
+    if(!BattleBotTactics::MountSavesTime(route.Length(),me->GetSpeed(MOVE_RUN),mounted,spell->GetCastTime(me)/1000.0f))return false;
+    // Stop a healthy movement stream only for a worthwhile legal mount cast.
+    StopMoving();
+    if(me->IsInDisallowedMountForm())me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
+    return me->CastSpell(me,spell->Id,false)==SPELL_CAST_OK;
 }
 
 bool BattleBotAI::DrinkAndEat()
@@ -370,6 +368,7 @@ bool BattleBotAI::StartWarsongObjective()
     if(!m_wsgGoalValid)return false;
     if((m_wsgTask==WsgTask::Midfield || m_wsgTask==WsgTask::Escort || m_wsgTask==WsgTask::Recover) && me->GetDistance(m_wsgGoal)<WsgStandOff(m_wsgTask,GetRole()==ROLE_HEALER,m_wsgCarrier.IsEmpty()))
     {ClearPath();StopMoving();return true;}
+    if(UseMount())return true;
     m_wsgPathGoal=m_wsgGoal;m_wsgRepathAt=TacticalNow()+3000;
     m_wsgProgressPosition=me->GetPosition();m_wsgProgressAt=TacticalNow();
     // The authored endpoint heuristic is not a shortest-path algorithm. Objective
@@ -413,7 +412,10 @@ bool BattleBotAI::UpdateWarsongMovement()
         if(ws->GetFlagState(ours)!=BG_WS_FLAG_STATE_ON_BASE && me->GetDistance(m_wsgGoal)<=3.0f){
             ClearPath();StopMoving();return true;
         }
-        if(!me->IsMoving() || TacticalNow()>=m_wsgRepathAt){ClearPath();StartWarsongObjective();}return true;
+        auto now=TacticalNow();
+        bool refresh=BattleBotTactics::RouteNeedsRefresh(me->IsMoving(),me->GetDistance(m_wsgProgressPosition),m_wsgProgressAt?now-m_wsgProgressAt:0);
+        if(m_wsgProgressAt && now-m_wsgProgressAt>=6000){m_wsgProgressPosition=me->GetPosition();m_wsgProgressAt=now;}
+        if(refresh){ClearPath();StartWarsongObjective();}return true;
     }
     if(m_wsgTask!=WsgTask::Recover && m_wsgTask!=WsgTask::Escort && m_wsgTask!=WsgTask::Midfield){m_wsgTravel=false;return false;}
     if(me->IsNonMeleeSpellCasted(false,false,true) || me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE)){m_wsgProgressAt=0;return false;}
@@ -584,10 +586,13 @@ bool BattleBotAI::UpdateArathiAdvanceMovement()
     }
     if(m_arathiAdvanceNode<0 && distance<=20){ClearPath();StopMoving();return true;}
     if(distance>25 && UseMount())return true;
-    if(!me->IsMoving() || now>=m_arathiMoveAt){
+    bool refresh=BattleBotTactics::RouteNeedsRefresh(me->IsMoving(),me->GetDistance(m_arathiProgress),m_arathiProgressAt?now-m_arathiProgressAt:0);
+    if(m_arathiProgressAt && now-m_arathiProgressAt>=6000){m_arathiProgress=me->GetPosition();m_arathiProgressAt=now;}
+    if(refresh && now>=m_arathiMoveAt){
         PathInfo path(me);path.calculate(m_arathiAdvanceGoal.x,m_arathiAdvanceGoal.y,m_arathiAdvanceGoal.z);
         if(path.getPathType()==PATHFIND_NORMAL){
             ClearPath();StopMoving();me->GetMotionMaster()->MovePoint(0,m_arathiAdvanceGoal.x,m_arathiAdvanceGoal.y,m_arathiAdvanceGoal.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);
+            m_arathiProgress=me->GetPosition();m_arathiProgressAt=now;
         }
         m_arathiMoveAt=now+5000;
     }
@@ -610,7 +615,7 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
     if(!me->IsWithinDistInMap(target,range) || me->GetDistanceZ(target)>10.0f || !me->IsWithinLOSInMap(target))return false;
     if(m_arathiGuardAnchorValid && !BattleBotTactics::InGuardLeash(target->GetDistance(m_arathiGuardAnchor)))return false;
     bool humanThreat=false,carrierThreat=false,capper=false;
-    std::list<Player*> nearby;me->GetAlivePlayerListInRange(me,nearby,50.0f);
+    std::list<Player*> nearby;me->GetAlivePlayerListInRange(me,nearby,80.0f);
     for(Player* friendly:nearby)
     {
         if(friendly->GetBattleGround()!=bg || friendly->GetBGTeam()!=me->GetBGTeam() || friendly->IsGameMaster())continue;
@@ -1094,7 +1099,7 @@ void BattleBotAI::OnEnterBattleGround()
 
 void BattleBotAI::OnLeaveBattleGround()
 {
-    m_arathiAdvanceNode=-1;m_arathiAdvanceValid=false;m_arathiPlanAt=0;m_arathiMoveAt=0;
+    m_arathiAdvanceNode=-1;m_arathiAdvanceValid=false;m_arathiPlanAt=0;m_arathiMoveAt=0;m_arathiProgressAt=0;
     m_arathiGuardNode=-1;m_arathiGuardAnchorValid=false;
     m_wsgGoalValid=false;m_wsgTravel=false;m_wsgCarrier.Clear();
     ClearPath();

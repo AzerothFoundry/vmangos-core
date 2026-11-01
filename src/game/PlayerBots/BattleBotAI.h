@@ -127,7 +127,8 @@ public:
     int32 m_arathiAdvanceNode=-1;
     bool m_arathiAdvanceValid=false;
     Position m_arathiAdvanceGoal;
-    uint64 m_arathiPlanAt=0,m_arathiMoveAt=0;
+    uint64 m_arathiPlanAt=0,m_arathiMoveAt=0,m_arathiProgressAt=0;
+    Position m_arathiProgress{};
     uint64 m_lastTacticalSwitch = 0;
     BattleBotTactics::WsgSquad m_wsgSquad = BattleBotTactics::WsgSquad::Midfield;
     BattleBotTactics::WsgTask m_wsgTask = BattleBotTactics::WsgTask::Midfield;
@@ -136,7 +137,7 @@ public:
     Position m_wsgGoal;
     Position m_wsgPathGoal;
     uint64 m_wsgRepathAt = 0;
-    Position m_wsgProgressPosition;
+    Position m_wsgProgressPosition{};
     uint64 m_wsgProgressAt = 0;
     ObjectGuid m_wsgCarrier;
 

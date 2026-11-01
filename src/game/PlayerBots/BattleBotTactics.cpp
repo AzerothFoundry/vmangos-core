@@ -91,6 +91,13 @@ int AbAdvanceNode(bool alliance,std::array<AbState,5> const& states,std::array<f
 }
 bool AbAdvanceAttackAllowed(float targetToGoal,bool threatensSelf)
 {return threatensSelf || (std::isfinite(targetToGoal)&&targetToGoal<=55.0f);}
+bool RouteNeedsRefresh(bool moving,float progress,std::uint64_t elapsedMs)
+{return !moving || (elapsedMs>=6000 && (!std::isfinite(progress)||progress<1.0f));}
+bool MountSavesTime(float pathLength,float currentSpeed,float mountedSpeed,float castSeconds)
+{
+    return std::isfinite(pathLength)&&std::isfinite(currentSpeed)&&std::isfinite(mountedSpeed)&&std::isfinite(castSeconds)&&pathLength>3.0f&&currentSpeed>0&&mountedSpeed>currentSpeed&&castSeconds>=0&&
+        pathLength/currentSpeed-(castSeconds+pathLength/mountedSpeed)>1.0f;
+}
 unsigned DistanceBucket(float distance)
 {
     return std::isfinite(distance) ? unsigned(std::max(0.0f,distance)/5.0f) : std::numeric_limits<unsigned>::max();

@@ -109,6 +109,12 @@ int main()
     Rank body{500,3,15,false,0},pet{501,0,0,false,99999};pet.playerBody=false;
     assert(Better(body,pet));assert(!Better(pet,body));assert(ShouldSwitch(body,pet,0));
     assert(!WsgObjectiveCombatAllowed(WsgTask::Midfield,81,10,false));
+    assert(!MountSavesTime(3,7,14,0));assert(!MountSavesTime(20,7,14,3));
+    assert(MountSavesTime(100,7,14,3));assert(!MountSavesTime(100,14,14,0));
+    assert(!MountSavesTime(100,20,14,3));assert(!MountSavesTime(NAN,7,14,3));
+    assert(MountSavesTime(100,7,14,0));assert(!MountSavesTime(100,7,14,10));
+    assert(!RouteNeedsRefresh(true,10,6000));assert(!RouteNeedsRefresh(true,0,5999));
+    assert(RouteNeedsRefresh(true,0.9f,6000));assert(RouteNeedsRefresh(false,10,0));
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);

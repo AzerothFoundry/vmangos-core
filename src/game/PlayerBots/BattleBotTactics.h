@@ -34,6 +34,8 @@ bool AbSecured(AbState state);
 int AbChooseSide(std::array<AbState,5> const& states,std::array<float,5> const& costs,int previousSide);
 int AbAdvanceNode(bool alliance,std::array<AbState,5> const& states,std::array<float,5> const& costs,int previous);
 bool AbAdvanceAttackAllowed(float targetToGoal,bool threatensSelf);
+bool RouteNeedsRefresh(bool moving,float progress,std::uint64_t elapsedMs);
+bool MountSavesTime(float pathLength,float currentSpeed,float mountedSpeed,float castSeconds);
 unsigned DistanceBucket(float distance);
 bool Better(Rank const& a,Rank const& b);
 bool ShouldSwitch(Rank const& candidate,Rank const& current,std::uint64_t heldMs);
