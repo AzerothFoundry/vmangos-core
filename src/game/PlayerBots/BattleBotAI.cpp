@@ -500,8 +500,6 @@ bool BattleBotAI::UpdateArathiGuardMovement()
     if(!me->GetVictim() && !me->IsInCombat()) { ClearPath();StopMoving();me->GetMotionMaster()->MoveIdle(); }
     return false;
 }
-extern std::vector<uint32> const vFlagsAB;
-extern std::vector<uint32> const vFlagsAV;
 bool BattleBotAI::TryCaptureNearbyBattleFlag()
 {
     BattleGround* bg=me->GetBattleGround();
@@ -922,33 +920,17 @@ Unit* BattleBotAI::SelectFollowTarget() const
 
 void BattleBotAI::DoGraveyardJump()
 {
-    BattleGround* bg = me->GetBattleGround();
-    if (!bg || bg->GetTypeID() != BATTLEGROUND_WS)
-        return;
-
-    m_doingGraveyardJump = true;
-    uint32 timeOffset = 0;
-    std::vector<RecordedMovementPacket>* pPath = me->GetTeam() == HORDE ? &vHordeGraveyardJumpPath : &vAllianceGraveyardJumpPath;
-    for (uint32 i = 0; i < (*pPath).size(); i++)
-    {
-        RecordedMovementPacket* point = &((*pPath)[i]);
-        Player* pBot = me;
-        BattleBotAI* pAI = this;
-        bool isLast = i == (*pPath).size() - 1;
-        timeOffset += point->timeDiff;
-        me->m_Events.AddLambdaEventAtOffset([pBot, pAI, point, isLast]
-        {
-            if (!pBot->HasUnitState(UNIT_STATE_NO_FREE_MOVE))
-            {
-                pBot->SetUnitMovementFlags(point->moveFlags);
-                pBot->Relocate(point->position.x, point->position.y, point->position.z, point->position.o);
-                pBot->SendMovementPacket(point->opcode, false);
-            }
-
-            if (isLast)
-                pAI->m_doingGraveyardJump = false;
-        }, timeOffset);
-    }
+    // Recorded absolute poses bypassed slows and retained raw actor/AI pointers
+    // in delayed callbacks. Leave resurrection through ordinary navigation.
+    m_doingGraveyardJump=false;
+    BattleGround* bg=me->GetBattleGround();
+    if(!bg || bg->GetTypeID()!=BATTLEGROUND_WS || bg->GetStatus()!=STATUS_IN_PROGRESS || !me->IsAlive() || me->IsInCombat() || HasWsgFlag(me) || me->HasUnitState(UNIT_STATE_NO_FREE_MOVE))return;
+    RefreshWarsongTask();
+    if(!m_wsgGoalValid)return;
+    PathInfo route(me);route.calculate(m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z);
+    if(route.getPathType()!=PATHFIND_NORMAL)return;
+    m_wsgOpeningDone=true;
+    ClearPath();StopMoving();StartWarsongObjective();
 }
 
 void BattleBotAI::StopMoving()
@@ -1113,38 +1095,20 @@ void BattleBotAI::OnLeaveBattleGround()
 
 bool BattleBotAI::CheckForUnreachableTarget()
 {
-    if (me->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE &&
-       !me->GetMotionMaster()->GetCurrent()->IsReachable())
-    {
-        if (Unit* pTarget = static_cast<ChaseMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent())->GetTarget())
-        {
-            if (!me->CanReachWithMeleeAutoAttack(pTarget))
-            {
-                if (!me->IsWithinDist(pTarget, VISIBILITY_DISTANCE_NORMAL))
-                {
-                    me->AttackStop(false);
-                    StopMoving();
-                    return true;
-                }
-
-                if (pTarget->IsCreature() && !me->IsMoving())
-                {
-                    // Cheating to prevent getting stuck because of bad mmaps.
-                    me->NearTeleportTo(pTarget->GetPosition());
-                    return true;
-                }
-
-                if (me->GetDistanceZ(pTarget) > 10.0f)
-                {
-                    me->AttackStop(false);
-                    StopMoving();
-                    return true;
-                }
-            }
-        }
+    if(me->IsNonMeleeSpellCasted() || me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE))return false;
+    if(me->GetMotionMaster()->GetCurrentMovementGeneratorType()!=CHASE_MOTION_TYPE || me->GetMotionMaster()->GetCurrent()->IsReachable())return false;
+    Unit* target=static_cast<ChaseMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent())->GetTarget();
+    if(!target || !target->IsAlive() || target->GetMap()!=me->GetMap() || !IsValidHostileTarget(target) || !me->IsWithinDist(target,VISIBILITY_DISTANCE_NORMAL) || me->GetDistanceZ(target)>10.0f){
+        StopTacticalAttack(me);ClearPath();StopMoving();return true;
     }
-
-    return false;
+    if(me->CanReachWithMeleeAutoAttack(target))return false;
+    auto now=TacticalNow();if(now<m_unreachableRetryAt)return true;
+    m_unreachableRetryAt=now+2000;
+    PathInfo route(me);route.calculate(target->GetPositionX(),target->GetPositionY(),target->GetPositionZ());
+    ClearPath();StopMoving();
+    if(route.getPathType()==PATHFIND_NORMAL)BeginChasing(target);
+    else StopTacticalAttack(me); // Includes pets: never blink to a creature to repair pathing.
+    return true;
 }
 
 void BattleBotAI::UpdateAI(uint32 const diff)
@@ -1346,6 +1310,7 @@ void BattleBotAI::UpdateAI(uint32 const diff)
 
     if(UpdateWarsongMovement())return;
     if(UpdateTacticalTarget())return;
+    if(me->IsInCombat() && CheckForUnreachableTarget())return;
 
     if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
     {

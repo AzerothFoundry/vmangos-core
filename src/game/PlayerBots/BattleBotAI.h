@@ -153,6 +153,7 @@ public:
     void ClearPath();
     void StopMoving();
     bool m_doingGraveyardJump = false;
+    uint64 m_unreachableRetryAt=0;
     bool m_movingInReverse = false;
     uint32 m_currentPoint = 0;
     BattleBotPath* m_currentPath = nullptr;
