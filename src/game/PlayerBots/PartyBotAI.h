@@ -63,6 +63,11 @@ public:
     bool CanUseCrowdControl(SpellEntry const* pSpellEntry, Unit* pTarget) const;
     bool DrinkAndEat();
     bool TryResurrectParty();
+    bool OwnsResurrectionApproach() const;
+    void StopResurrectionApproach();
+    void PrepareRecoveryCast(bool stopMoving);
+    bool TryEmergencyHeal();
+    bool TryRecoveryDispel(Unit* target, SpellEntry const* spell);
     bool BuffRaidBlessings();
     void ConfigureRaidSupport();
     bool ShouldAutoRevive() const;
@@ -127,6 +132,9 @@ public:
     PartyBotServiceState m_service;
     bool m_quickRaid = false;
     bool m_resetSpellData = false;
+    ObjectGuid m_resurrectionApproachTarget;
+    uint32 m_resurrectionApproachStarted = 0;
+    std::map<uint64, uint32> m_failedResurrectionTargets;
 };
 
 #endif

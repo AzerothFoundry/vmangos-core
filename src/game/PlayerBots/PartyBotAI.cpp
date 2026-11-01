@@ -15,6 +15,11 @@
 */
 
 #include "PartyBotAI.h"
+#include "PartyBotRecoveryPolicy.h"
+#include "PathFinder.h"
+#include "PointMovementGenerator.h"
+#include "MoveSpline.h"
+#include "Creature.h"
 #include "RaidCoordination.h"
 #include "McBotTactics.h"
 #include "BotDamagePolicy.h"
@@ -450,48 +455,323 @@ Unit* PartyBotAI::SelectPartyAttackTarget() const
 }
 
 namespace {
-struct ResurrectionReservation { ObjectGuid caster; uint32 created; uint32 castTime; };
-std::map<uint64,ResurrectionReservation> resurrectionReservations;
-bool ReservedCorpse(Player* corpse) {
-    auto it=resurrectionReservations.find(corpse->GetGUID());if(it==resurrectionReservations.end())return false;
-    Player* caster=ObjectAccessor::FindPlayer(it->second.caster);
-    uint32 age=WorldTimer::getMSTime()-it->second.created;
-    bool active=caster && caster->IsAlive() && caster->GetGroup()==corpse->GetGroup() && caster->GetMap()==corpse->GetMap() && !caster->IsInCombat();
-    if(!active || age>it->second.castTime+30000 || (age>it->second.castTime+2000 && !corpse->IsRessurectRequested())){resurrectionReservations.erase(it);return false;}
+struct ResurrectionReservation
+{
+    ObjectGuid caster;
+    uint32 created;
+    uint32 castTime;
+    uint32 spellId;
+};
+std::map<uint64, ResurrectionReservation> resurrectionReservations;
+bool ReservedCorpse(Player* corpse)
+{
+    auto it = resurrectionReservations.find(corpse->GetGUID());
+    if (it == resurrectionReservations.end())
+        return false;
+    Player* caster = ObjectAccessor::FindPlayer(it->second.caster);
+    bool const valid = caster && caster->IsAlive() && caster->IsInWorld() &&
+        !caster->IsBeingTeleported() && corpse->GetGroup() && caster->GetGroup() == corpse->GetGroup() &&
+        caster->GetMap() == corpse->GetMap() && !caster->IsInCombat() && !corpse->IsAlive();
+    Spell* cast = valid ? caster->GetCurrentSpell(CURRENT_GENERIC_SPELL) : nullptr;
+    bool const casting = cast && cast->getState() != SPELL_STATE_FINISHED &&
+        cast->m_spellInfo->Id == it->second.spellId && cast->m_targets.getUnitTarget() == corpse;
+    if (!PartyBotRecoveryPolicy::KeepReservation(valid, casting, corpse->IsRessurectRequested(),
+            WorldTimer::getMSTime() - it->second.created, it->second.castTime))
+    {
+        resurrectionReservations.erase(it);
+        return false;
+    }
     return true;
 }
 }
+
 Player* PartyBotAI::SelectResurrectionTarget() const
 {
-    if(IsInDuel() || !m_resurrectionSpell || me->GetClass()==CLASS_DRUID || !me->GetGroup())return nullptr;
-    Player* best=nullptr;unsigned bestPriority=100;float bestDistance=0;
-    for(GroupReference* itr=me->GetGroup()->GetFirstMember();itr;itr=itr->next()){
-        Player* p=itr->getSource();
-        if(!p || p==me || p->GetDeathState()!=CORPSE || p->IsRessurectRequested() || p->GetMap()!=me->GetMap() || ReservedCorpse(p))continue;
-        if(!me->IsWithinLOSInMap(p) || !m_resurrectionSpell->IsTargetInRange(me,p))continue;
-        unsigned role=0;
-        if(p->IsBot())for(auto const* ai:sPlayerBotMgr.GetOwnedPartyBots(m_leaderGuid))if(ai->botEntry && ai->botEntry->playerGUID==p->GetGUID() && ai->m_initialized){role=unsigned(ai->GetRole());break;}
-        unsigned priority=RaidBotPlanner::ResurrectionPriority(p->IsBot(),role,p->GetClass());
-        // Within real players, the summoning player has first priority.
-        priority=priority*2+(!p->IsBot() && p->GetObjectGuid()!=m_leaderGuid?1:0);
-        float distance=me->GetDistance(p);
-        if(!best || priority<bestPriority || (priority==bestPriority && (distance<bestDistance || (distance==bestDistance && p->GetGUID()<best->GetGUID())))){best=p;bestPriority=priority;bestDistance=distance;}
+    if (IsInDuel() || !m_resurrectionSpell || me->GetClass() == CLASS_DRUID || !me->GetGroup())
+        return nullptr;
+    Player* best = nullptr;
+    unsigned bestPriority = 100;
+    float bestDistance = 0;
+    uint32 const now = WorldTimer::getMSTime();
+    for (GroupReference* itr = me->GetGroup()->GetFirstMember(); itr; itr = itr->next())
+    {
+        Player* p = itr->getSource();
+        if (!p || p == me || !p->IsInWorld() || p->IsBeingTeleported() || p->GetDeathState() != CORPSE ||
+            p->IsRessurectRequested() || !me->IsWithinDistInMap(p, PartyBotRecoveryPolicy::SearchDistance) || ReservedCorpse(p))
+            continue;
+        auto const failure = m_failedResurrectionTargets.find(p->GetGUID());
+        if (failure != m_failedResurrectionTargets.end() && PartyBotRecoveryPolicy::RetryBlocked(now, failure->second))
+            continue;
+        unsigned role = 0;
+        if (p->IsBot())
+            if (auto const* ai = dynamic_cast<PartyBotAI const*>(p->AI()))
+                if (ai->m_initialized)
+                    role = unsigned(ai->GetRole());
+        unsigned priority = RaidBotPlanner::ResurrectionPriority(p->IsBot(), role, p->GetClass());
+        priority = priority * 2 + (!p->IsBot() && p->GetObjectGuid() != m_leaderGuid ? 1 : 0);
+        float distance = me->GetDistance(p);
+        if (!best || priority < bestPriority || (priority == bestPriority &&
+            (distance < bestDistance || (distance == bestDistance && p->GetGUID() < best->GetGUID()))))
+        { best = p; bestPriority = priority; bestDistance = distance; }
     }
     return best;
 }
+
+void PartyBotAI::PrepareRecoveryCast(bool stopMoving)
+{
+    me->RemoveAurasDueToSpell(PB_SPELL_FOOD);
+    me->RemoveAurasDueToSpell(PB_SPELL_DRINK);
+    me->SetStandState(UNIT_STAND_STATE_STAND);
+    if (stopMoving)
+    {
+        me->StopMoving();
+        me->GetMotionMaster()->Clear(false, true);
+        me->GetMotionMaster()->MoveIdle();
+    }
+}
+
+bool PartyBotAI::TryEmergencyHeal()
+{
+    if (m_role != ROLE_HEALER || me->IsNonMeleeSpellCasted(false, false, true))
+        return false;
+    Unit* target = SelectHealTarget(25.0f, 25.0f);
+    if (!target || target->GetTypeId() != TYPEID_PLAYER)
+        return false;
+    // Check affordability/form before interrupting a drink. The native selector still chooses
+    // the efficient direct heal, without redirecting a critical player to a raid assignment.
+    for (SpellEntry const* spell : m_spellListDirectHeal)
+        if (CanTryToCastSpell(target, spell))
+        {
+            PrepareRecoveryCast(true);
+            return HealInjuredTargetDirect(target);
+        }
+    return false;
+}
+
+bool PartyBotAI::TryRecoveryDispel(Unit* target, SpellEntry const* spell)
+{
+    // Keep native control, power, cooldown and spell-specific shapeshift checks. Do not leave
+    // cat/bear/shadow form just to dispel, or cancel a cast already in progress.
+    if (me->IsNonMeleeSpellCasted(false, false, true) || !CanTryToCastSpell(target, spell))
+        return false;
+    PrepareRecoveryCast(spell->GetCastTime(me) > 0);
+    return DoCastSpell(target, spell) == SPELL_CAST_OK;
+}
+
+namespace
+{
+bool SafeResurrectionApproach(Player* actor, Player* corpse, SpellEntry const* spell, float& x, float& y, float& z)
+{
+    SpellRangeEntry const* range = sSpellRangeStore.LookupEntry(spell->rangeIndex);
+    if (!range || Spells::GetSpellMaxRange(range) <= 2)
+        return false;
+    float const castRange = Spells::GetSpellMaxRange(range) - 2.0f;
+    PathFinder path(actor);
+    path.ExcludeSteepSlopes();
+    path.setPathLengthLimit(PartyBotRecoveryPolicy::MaxPathLength + 1);
+    if (!path.calculate(corpse->GetPositionX(), corpse->GetPositionY(), corpse->GetPositionZ()) ||
+        path.getPathType() != PATHFIND_NORMAL || path.Length() > PartyBotRecoveryPolicy::MaxPathLength)
+        return false;
+    // Stop at the first point on the route with range/LOS, not in the middle of the corpse pack.
+    bool found = false;
+    auto const& route = path.getPath();
+    for (size_t i = 1; i < route.size() && !found; ++i)
+    {
+        auto const from = route[i-1];
+        auto const to = route[i];
+        unsigned const samples = std::max(1u, unsigned(std::ceil((to-from).length() / 2.0f)));
+        for (unsigned n = 1; n <= samples; ++n)
+        {
+            auto const point = from + (to-from) * (float(n) / samples);
+            if (corpse->IsWithinDist3d(point.x, point.y, point.z, castRange) &&
+                corpse->IsWithinLOS(point.x, point.y, point.z))
+            { x = point.x; y = point.y; z = point.z; found = true; break; }
+        }
+    }
+    if (!found || !path.calculate(x, y, z) || path.getPathType() != PATHFIND_NORMAL ||
+        path.Length() > PartyBotRecoveryPolicy::MaxPathLength)
+        return false;
+    // Native aggro distance includes level difference, detection auras and server aggro rate.
+    // Reject conservatively even if a wall might hide the creature: a healer must not pull.
+    std::list<Unit*> enemies;
+    actor->GetEnemyListInRadiusAround(actor, PartyBotRecoveryPolicy::MaxPathLength + 100.0f, enemies);
+    auto const& points = path.getPath();
+    for (Unit* enemy : enemies)
+    {
+        if (!enemy || !enemy->IsAlive())
+            continue;
+        float const aggro = enemy->GetTypeId() == TYPEID_UNIT ?
+            static_cast<Creature*>(enemy)->GetAttackDistance(actor) : 40.0f;
+        float const radius = std::max(5.0f, aggro) + enemy->GetCombatReach() + actor->GetCombatReach() + 3.0f;
+        for (size_t i = 1; i < points.size(); ++i)
+            if (!PartyBotRecoveryPolicy::ClearSegment(
+                {points[i-1].x, points[i-1].y, points[i-1].z}, {points[i].x, points[i].y, points[i].z},
+                {enemy->GetPositionX(), enemy->GetPositionY(), enemy->GetPositionZ()}, radius))
+                return false;
+    }
+    return true;
+}
+}
+
+namespace
+{
+bool SafeResurrectionMotion(Player* actor)
+{
+    if (!actor->movespline->Initialized() || actor->movespline->Finalized())
+        return true;
+    std::list<Unit*> enemies;
+    actor->GetEnemyListInRadiusAround(actor, PartyBotRecoveryPolicy::MaxPathLength + 100.0f, enemies);
+    auto from = actor->movespline->ComputePosition();
+    for (int32 i = actor->movespline->_currentSplineIdx() + 1; i <= int32(actor->movespline->CountSplinePoints()); ++i)
+    {
+        auto const to = actor->movespline->GetPoint(i);
+        for (Unit* enemy : enemies)
+        {
+            if (!enemy || !enemy->IsAlive()) continue;
+            float const aggro = enemy->GetTypeId() == TYPEID_UNIT ?
+                static_cast<Creature*>(enemy)->GetAttackDistance(actor) : 40.0f;
+            float const radius = std::max(5.0f, aggro) + enemy->GetCombatReach() + actor->GetCombatReach() + 3.0f;
+            if (!PartyBotRecoveryPolicy::ClearSegment({from.x, from.y, from.z}, {to.x, to.y, to.z},
+                {enemy->GetPositionX(), enemy->GetPositionY(), enemy->GetPositionZ()}, radius))
+                return false;
+        }
+        from.x = to.x; from.y = to.y; from.z = to.z;
+    }
+    return true;
+}
+}
+
+bool PartyBotAI::OwnsResurrectionApproach() const
+{
+    if (!me || m_resurrectionApproachTarget.IsEmpty()) return false;
+    auto const* point = dynamic_cast<PointMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent());
+    return point && point->GetId() == 0x5253;
+}
+
+void PartyBotAI::StopResurrectionApproach()
+{
+    // Pop only our own point. A new MC escape, fear, chase or player-issued point wins.
+    if (me && me->IsInWorld() && OwnsResurrectionApproach())
+    {
+        me->StopMoving();
+        me->GetMotionMaster()->MovementExpired(false);
+        me->GetMotionMaster()->MoveIdle();
+    }
+    m_resurrectionApproachTarget.Clear();
+}
+
 bool PartyBotAI::TryResurrectParty()
 {
-    if(!me->IsAlive() || me->IsInCombat() || me->InBattleGround() || IsInDuel() || me->GetClass()==CLASS_DRUID || !me->GetGroup() || !m_resurrectionSpell)return false;
-    for(GroupReference* itr=me->GetGroup()->GetFirstMember();itr;itr=itr->next())if(Player* p=itr->getSource())if(p->GetMap()==me->GetMap() && (p->IsInCombat() || (p->GetPet() && p->GetPet()->IsInCombat())))return false;
-    // Keep only live corpse leases: no pointers survive a map/session lifecycle.
-    for(auto it=resurrectionReservations.begin();it!=resurrectionReservations.end();){Player* p=ObjectAccessor::FindPlayer(ObjectGuid(it->first));if(!p || p->IsAlive() || uint32(WorldTimer::getMSTime()-it->second.created)>60000)it=resurrectionReservations.erase(it);else ++it;}
-    Player* target=SelectResurrectionTarget();if(!target)return false;
-    if(!CanTryToCastSpell(target,m_resurrectionSpell))return false;
-    me->RemoveAurasDueToSpell(PB_SPELL_FOOD);me->RemoveAurasDueToSpell(PB_SPELL_DRINK);me->SetStandState(UNIT_STAND_STATE_STAND);
-    me->StopMoving();
-    resurrectionReservations[target->GetGUID()]={me->GetObjectGuid(),WorldTimer::getMSTime(),m_resurrectionSpell->GetCastTime(me)};
-    if(DoCastSpell(target,m_resurrectionSpell)==SPELL_CAST_OK)return true;
-    resurrectionReservations.erase(target->GetGUID());return false;
+    if (!me || !me->IsInWorld() || me->IsBeingTeleported() || m_preventCasting || !me->IsAlive() || me->IsInCombat() || me->InBattleGround() || IsInDuel() ||
+        me->GetClass() == CLASS_DRUID || !me->GetGroup() || !m_resurrectionSpell ||
+        me->IsNonMeleeSpellCasted(false, false, true))
+    {
+        StopResurrectionApproach();
+        return false;
+    }
+    if (!m_resurrectionApproachTarget.IsEmpty() && !OwnsResurrectionApproach())
+    {
+        StopResurrectionApproach(); // metadata only; never cancel a replacement movement
+        return false;
+    }
+    if (OwnsResurrectionApproach() && !SafeResurrectionMotion(me))
+    {
+        m_failedResurrectionTargets[m_resurrectionApproachTarget.GetRawValue()] = WorldTimer::getMSTime();
+        StopResurrectionApproach();
+        return false;
+    }
+    auto const motion = me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+    if (!OwnsResurrectionApproach() && motion != IDLE_MOTION_TYPE && motion != FOLLOW_MOTION_TYPE)
+        return false;
+    for (GroupReference* itr = me->GetGroup()->GetFirstMember(); itr; itr = itr->next())
+        if (Player* p = itr->getSource())
+            if (p->GetMap() == me->GetMap() && (p->IsInCombat() || (p->GetPet() && p->GetPet()->IsInCombat())))
+            {
+                StopResurrectionApproach();
+                return false;
+            }
+    for (auto it = resurrectionReservations.begin(); it != resurrectionReservations.end();)
+    {
+        auto current = it++;
+        Player* p = ObjectAccessor::FindPlayer(ObjectGuid(current->first));
+        if (!p)
+            resurrectionReservations.erase(current);
+        else
+            ReservedCorpse(p); // removes interrupted, completed and invalid-context casts now
+    }
+    uint32 const recoveryNow = WorldTimer::getMSTime();
+    for (auto it = m_failedResurrectionTargets.begin(); it != m_failedResurrectionTargets.end();)
+        if (!PartyBotRecoveryPolicy::RetryBlocked(recoveryNow, it->second))
+            it = m_failedResurrectionTargets.erase(it);
+        else
+            ++it;
+    Player* target = SelectResurrectionTarget();
+    if (!target)
+    {
+        StopResurrectionApproach();
+        return false;
+    }
+    Powers const powerType = Powers(m_resurrectionSpell->powerType);
+    bool const healthCost = powerType == POWER_HEALTH;
+    uint32 const available = healthCost ? me->GetHealth() : me->GetPower(powerType);
+    if (!PartyBotRecoveryPolicy::CanAfford(available, Spell::CalculatePowerCost(m_resurrectionSpell, me), healthCost) ||
+        !me->IsSpellReady(m_resurrectionSpell) || me->HasGCD(m_resurrectionSpell))
+    {
+        StopResurrectionApproach();
+        return false; // continue drinking only until one resurrection is affordable
+    }
+
+    if (!m_resurrectionSpell->IsTargetInRange(me, target) || !me->IsWithinLOSInMap(target))
+    {
+        uint32 const now = WorldTimer::getMSTime();
+        bool const changed = m_resurrectionApproachTarget != target->GetObjectGuid();
+        if (changed)
+        {
+            m_resurrectionApproachTarget = target->GetObjectGuid();
+            m_resurrectionApproachStarted = now;
+        }
+        if (PartyBotRecoveryPolicy::ApproachExpired(now, m_resurrectionApproachStarted))
+        {
+            m_failedResurrectionTargets[target->GetGUID()] = now;
+            StopResurrectionApproach();
+            return true; // next update can choose another corpse
+        }
+        float x = 0, y = 0, z = 0;
+        if (!SafeResurrectionApproach(me, target, m_resurrectionSpell, x, y, z))
+        {
+            m_failedResurrectionTargets[target->GetGUID()] = now;
+            StopResurrectionApproach();
+            return false;
+        }
+        if (changed || me->IsStopped() || me->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
+        {
+            PrepareRecoveryCast(false);
+            me->GetMotionMaster()->MovePoint(0x5253, x, y, z,
+                MOVE_PATHFINDING | MOVE_RUN_MODE | MOVE_EXCLUDE_STEEP_SLOPES);
+            // Validate what MovePoint actually issued, not just the earlier candidate route.
+            if (!SafeResurrectionMotion(me))
+            {
+                m_failedResurrectionTargets[target->GetGUID()] = now;
+                StopResurrectionApproach();
+                return false;
+            }
+        }
+        return true;
+    }
+    if (!CanTryToCastSpell(target, m_resurrectionSpell))
+    {
+        StopResurrectionApproach();
+        return false;
+    }
+    StopResurrectionApproach();
+    PrepareRecoveryCast(true);
+    m_resurrectionApproachTarget.Clear();
+    resurrectionReservations[target->GetGUID()] = {me->GetObjectGuid(), WorldTimer::getMSTime(),
+        m_resurrectionSpell->GetCastTime(me), m_resurrectionSpell->Id};
+    if (DoCastSpell(target, m_resurrectionSpell) == SPELL_CAST_OK)
+        return true;
+    resurrectionReservations.erase(target->GetGUID());
+    return false;
 }
 
 Player* PartyBotAI::SelectShieldTarget() const
@@ -638,7 +918,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 {
     // Removal is a registry request, including not-yet-initialized avatars.
     // Do not configure/join a group after an owner cancelled a pending bot.
-    if (botEntry && botEntry->requestRemoval) return;
+    if (botEntry && botEntry->requestRemoval) { StopResurrectionApproach(); return; }
     m_updateTimer.Update(diff);
     if (m_updateTimer.Passed())
         m_updateTimer.Reset(PB_UPDATE_INTERVAL);
@@ -646,7 +926,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         return;
 
     if (!me->IsInWorld() || me->IsBeingTeleported())
-        return;
+    { StopResurrectionApproach(); return; }
 
     if (!m_initialized)
     {
@@ -740,18 +1020,20 @@ void PartyBotAI::UpdateAI(uint32 const diff)
     Player* pLeader = GetPartyLeader();
     if (!pLeader)
     {
+        StopResurrectionApproach();
         botEntry->requestRemoval = true;
         return;
     }
 
     if (!pLeader->IsInWorld())
-        return;
+    { StopResurrectionApproach(); return; }
 
     if(m_quickRaid)PartyPreset::ArrangeRaid(pLeader);
 
     if (pLeader->InBattleGround() &&
         !me->InBattleGround())
     {
+        StopResurrectionApproach();
         if (m_receivedBgInvite)
         {
             SendBattlefieldPortPacket();
@@ -760,11 +1042,13 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         }
 
         // Remain idle until we can join battleground.
+        StopResurrectionApproach();
         return;
     }
 
     if (pLeader->IsTaxiFlying())
     {
+        StopResurrectionApproach();
         if (me->GetMotionMaster()->GetCurrentMovementGeneratorType())
         {
             me->GetMotionMaster()->Clear(false, true);
@@ -780,12 +1064,14 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
     if (me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))
     {
+        StopResurrectionApproach();
         BreakCrowdControlEffects();
         return;
     }
 
     if (me->IsDead())
     {
+        StopResurrectionApproach();
         if (me->InBattleGround())
         {
             if (me->GetDeathState() == CORPSE)
@@ -807,6 +1093,14 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         return;
     }
 
+    bool recoveryBlocked = me->IsInCombat() || !me->GetGroup() || m_preventCasting;
+    if (Group* group = me->GetGroup())
+        for (GroupReference* it = group->GetFirstMember(); it; it = it->next())
+            if (Player* member = it->getSource())
+                if (member->GetMap() == me->GetMap() && (member->IsInCombat() ||
+                    (member->GetPet() && member->GetPet()->IsInCombat())))
+                    recoveryBlocked = true;
+    if (recoveryBlocked) StopResurrectionApproach();
     if(RaidCoordination::UpdatePull(*this))return;
     if(McBotTactics::Update(*this))return;
     if(RaidCoordination::Enabled(me))
@@ -877,7 +1171,9 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
     if (!me->IsInCombat())
     {
-        if(TryResurrectParty())return;
+        if (TryEmergencyHeal()) return;
+        if (TryResurrectParty()) return;
+        if (CheckForDispelTargets()) return;
         if (DrinkAndEat())
         {
             if (!me->IsWithinDistInMap(pLeader, 100.0f))
@@ -1001,6 +1297,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
 void PartyBotAI::UpdateOutOfCombatAI()
 {
+    if (TryEmergencyHeal()) return;
     if (!IsInDuel())
     {
         if(TryResurrectParty())return;
@@ -1046,6 +1343,7 @@ void PartyBotAI::UpdateOutOfCombatAI()
 
 void PartyBotAI::UpdateInCombatAI()
 {
+    if (TryEmergencyHeal()) return;
     if(RaidCoordination::TryMassTaunt(*this))return;
     if (!IsInDuel())
     {
@@ -1128,8 +1426,8 @@ void PartyBotAI::UpdateInCombatAI()
 
 bool PartyBotAI::CheckForDispelTargets()
 {
-    if (me->GetShapeshiftForm() != FORM_NONE)
-        return false;
+    // Spell-specific native form restrictions decide; Shadowform can dispel magic, while
+    // a feral tank must not leave its form just to cast an illegal dispel.
 
     switch (me->GetClass())
     {
@@ -1141,7 +1439,7 @@ bool PartyBotAI::CheckForDispelTargets()
                 {
                     if (CanTryToCastSpell(pFriend, m_spells.paladin.pCleanse))
                     {
-                        if (DoCastSpell(pFriend, m_spells.paladin.pCleanse) == SPELL_CAST_OK)
+                        if (TryRecoveryDispel(pFriend, m_spells.paladin.pCleanse))
                             return true;
                     }
                 }
@@ -1156,7 +1454,7 @@ bool PartyBotAI::CheckForDispelTargets()
                 {
                     if (CanTryToCastSpell(pFriend, m_spells.shaman.pCureDisease))
                     {
-                        if (DoCastSpell(pFriend, m_spells.shaman.pCureDisease) == SPELL_CAST_OK)
+                        if (TryRecoveryDispel(pFriend, m_spells.shaman.pCureDisease))
                             return true;
                     }
                 }
@@ -1168,7 +1466,7 @@ bool PartyBotAI::CheckForDispelTargets()
                 {
                     if (CanTryToCastSpell(pFriend, m_spells.shaman.pCurePoison))
                     {
-                        if (DoCastSpell(pFriend, m_spells.shaman.pCurePoison) == SPELL_CAST_OK)
+                        if (TryRecoveryDispel(pFriend, m_spells.shaman.pCurePoison))
                             return true;
                     }
                 }
@@ -1183,7 +1481,7 @@ bool PartyBotAI::CheckForDispelTargets()
                 {
                     if (CanTryToCastSpell(pFriend, m_spells.mage.pRemoveLesserCurse))
                     {
-                        if (DoCastSpell(pFriend, m_spells.mage.pRemoveLesserCurse) == SPELL_CAST_OK)
+                        if (TryRecoveryDispel(pFriend, m_spells.mage.pRemoveLesserCurse))
                             return true;
                     }
                 }
@@ -1198,7 +1496,7 @@ bool PartyBotAI::CheckForDispelTargets()
                 {
                     if (CanTryToCastSpell(pFriend, m_spells.priest.pDispelMagic))
                     {
-                        if (DoCastSpell(pFriend, m_spells.priest.pDispelMagic) == SPELL_CAST_OK)
+                        if (TryRecoveryDispel(pFriend, m_spells.priest.pDispelMagic))
                             return true;
                     }
                 }
@@ -1209,7 +1507,7 @@ bool PartyBotAI::CheckForDispelTargets()
                 {
                     if (CanTryToCastSpell(pFriend, m_spells.priest.pAbolishDisease))
                     {
-                        if (DoCastSpell(pFriend, m_spells.priest.pAbolishDisease) == SPELL_CAST_OK)
+                        if (TryRecoveryDispel(pFriend, m_spells.priest.pAbolishDisease))
                             return true;
                     }
                 }
@@ -1228,7 +1526,7 @@ bool PartyBotAI::CheckForDispelTargets()
                 {
                     if (CanTryToCastSpell(pFriend, pDispelSpell))
                     {
-                        if (DoCastSpell(pFriend, pDispelSpell) == SPELL_CAST_OK)
+                        if (TryRecoveryDispel(pFriend, pDispelSpell))
                             return true;
                     }
                 }
@@ -1240,7 +1538,7 @@ bool PartyBotAI::CheckForDispelTargets()
                 {
                     if (CanTryToCastSpell(pFriend, m_spells.druid.pRemoveCurse))
                     {
-                        if (DoCastSpell(pFriend, m_spells.druid.pRemoveCurse) == SPELL_CAST_OK)
+                        if (TryRecoveryDispel(pFriend, m_spells.druid.pRemoveCurse))
                             return true;
                     }
                 }
