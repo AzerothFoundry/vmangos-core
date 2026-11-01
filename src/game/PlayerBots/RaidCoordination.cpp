@@ -76,12 +76,14 @@ std::vector<Player *> Tanks(Player *p)
             q->GetObjectGuid() == p->GetGroup()->GetMainTankGuid())
             v.push_back(q);
     }
-    std::sort(v.begin(), v.end(), [p](Player *a, Player *b) {
-        auto mt = p->GetGroup()->GetMainTankGuid();
-        if ((a->GetObjectGuid() == mt) != (b->GetObjectGuid() == mt))
-            return a->GetObjectGuid() == mt;
-        return a->GetObjectGuid() < b->GetObjectGuid();
-    });
+    std::sort(v.begin(), v.end(),
+              [p](Player *a, Player *b)
+              {
+                  auto mt = p->GetGroup()->GetMainTankGuid();
+                  if ((a->GetObjectGuid() == mt) != (b->GetObjectGuid() == mt))
+                      return a->GetObjectGuid() == mt;
+                  return a->GetObjectGuid() < b->GetObjectGuid();
+              });
     return v;
 }
 bool Reach(Player *p, Unit const *e)
@@ -203,10 +205,12 @@ Unit *TankTarget(PartyBotAI const &ai)
                     if (e->IsAlive() && e->IsInCombat() && e->IsValidAttackTarget(p) && Reach(p, e))
                         enemies.push_back(e);
             }
-    std::sort(enemies.begin(), enemies.end(), [](Unit *a, Unit *b) {
-        return a->GetMaxHealth() != b->GetMaxHealth() ? a->GetMaxHealth() > b->GetMaxHealth()
-                                                      : a->GetGUID() < b->GetGUID();
-    });
+    std::sort(enemies.begin(), enemies.end(),
+              [](Unit *a, Unit *b)
+              {
+                  return a->GetMaxHealth() != b->GetMaxHealth() ? a->GetMaxHealth() > b->GetMaxHealth()
+                                                                : a->GetGUID() < b->GetGUID();
+              });
     enemies.erase(std::unique(enemies.begin(), enemies.end()), enemies.end());
     auto &s = Get(p);
     for (auto i = s.owners.begin(); i != s.owners.end();)
@@ -364,7 +368,8 @@ bool UpdatePull(PartyBotAI &ai)
         unsigned members = 0;
         bool consent = true;
         bool combat = false;
-        auto stop = [&](char const *why) {
+        auto stop = [&](char const *why)
+        {
             state.autoPull = false;
             state.pull = 0;
             state.ready.clear();
@@ -446,12 +451,14 @@ bool UpdatePull(PartyBotAI &ai)
     }
     if (!state.pull)
         return false;
-    auto cancel = [&]() {
+    auto cancel = [&]()
+    {
         state.pull = 0;
         if (!state.autoPull)
             state.ready.clear();
     };
-    auto unsafe = [&](char const *why) {
+    auto unsafe = [&](char const *why)
+    {
         state.autoPull = false;
         cancel();
         state.pullReason = why;
