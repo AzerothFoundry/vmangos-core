@@ -10648,7 +10648,7 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
         if (HasPendingSplineDone() && !IsPlayer() && !GetPossessorGuid().IsPlayer())
             SetSplineDonePending(false);
     }
-    else if (!movespline->isCyclic() && movespline->getLastPointSent() >= 0 && movespline->getLastPointSent() < (movespline->currentPathIdx() + 3))
+    else if (!movespline->isCyclic() && movespline->getLastPointSent() >= 0 && movespline->getLastPointSent() < (movespline->_currentSplineIdx() + 3))
     {
         WorldPacket data(SMSG_MONSTER_MOVE, 64);
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_8_4
@@ -10656,7 +10656,7 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
 #else
         data << GetGUID();
 #endif
-        movespline->setLastPointSent(Movement::PacketBuilder::WriteMonsterMove(*movespline, data, movespline->getLastPointSent() + 1));
+        movespline->setLastPointSent(Movement::PacketBuilder::WriteMonsterMove(*movespline, data, movespline->_currentSplineIdx() + 1));
         SendMovementMessageToSet(std::move(data), true);
     }
 
