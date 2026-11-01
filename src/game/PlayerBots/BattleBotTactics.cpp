@@ -5,6 +5,8 @@
 #include <set>
 namespace BattleBotTactics
 {
+bool WsgSupportEligible(float distance,float carrierX)
+{return std::isfinite(distance)&&std::isfinite(carrierX)&&(distance<=100.0f||std::abs(carrierX-1233.88f)<=120.0f);}
 unsigned WsgPriority(bool enemyCarrier,bool carrierThreat,bool humanThreat)
 {
     return enemyCarrier ? 0 : carrierThreat ? 1 : humanThreat ? 2 : 3;
@@ -19,6 +21,7 @@ bool WsgObjectiveCombatAllowed(WsgTask task,float targetToGoal,float selfToGoal,
     if(task==WsgTask::Escort)
         return targetToGoal<=30.0f && (selfToGoal<=30.0f || threatensSelf);
     if(task==WsgTask::Recover)return targetToGoal<=45.0f;
+    if(task==WsgTask::Midfield)return targetToGoal<=80.0f || threatensSelf;
     return true;
 }
 bool WsgNeedsRegroup(WsgTask task,float distance)
@@ -94,6 +97,7 @@ unsigned DistanceBucket(float distance)
 }
 bool Better(Rank const& a,Rank const& b)
 {
+    if(a.playerBody!=b.playerBody)return a.playerBody;
     if(a.tier!=b.tier)return a.tier<b.tier;
     if(a.distanceBucket!=b.distanceBucket)return a.distanceBucket<b.distanceBucket;
     if(a.healer!=b.healer)return a.healer;
@@ -104,7 +108,7 @@ bool ShouldSwitch(Rank const& candidate,Rank const& current,std::uint64_t heldMs
 {
     if(candidate.guid==current.guid)return false;
     if(!Better(candidate,current))return false;
-    return candidate.tier<current.tier || heldMs>=2000;
+    return (candidate.playerBody&&!current.playerBody) || candidate.tier<current.tier || heldMs>=2000;
 }
 bool InGuardLeash(float distanceToNode) { return std::isfinite(distanceToNode) && distanceToNode<=30.0f; }
 Assignments AssignGuards(std::array<bool,5> const& occupied,Assignments previous,std::vector<GuardCandidate> const& candidates)

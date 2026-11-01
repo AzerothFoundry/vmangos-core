@@ -80,7 +80,7 @@ int main()
     assert(!WsgObjectiveCombatAllowed(WsgTask::Escort,10,31,false));
     assert(WsgObjectiveCombatAllowed(WsgTask::Escort,10,31,true));
     assert(!WsgObjectiveCombatAllowed(WsgTask::Recover,45.1f,10,true));
-    assert(WsgObjectiveCombatAllowed(WsgTask::Midfield,90,90,false));
+    assert(!WsgObjectiveCombatAllowed(WsgTask::Midfield,90,90,false));
     assert(!WsgObjectiveCombatAllowed(WsgTask::Escort,NAN,10,true));
     assert(WsgNeedsRegroup(WsgTask::Escort,30.1f));
     assert(WsgNeedsRegroup(WsgTask::Recover,31));
@@ -104,6 +104,11 @@ int main()
     nodes.fill(AbState::FriendlyOccupied);assert(AbAdvanceNode(true,nodes,costs,3)==-1);
     assert(AbSecured(AbState::FriendlyContested));assert(!AbSecured(AbState::EnemyContested));
     assert(AbAdvanceAttackAllowed(55,false));assert(!AbAdvanceAttackAllowed(56,false));assert(AbAdvanceAttackAllowed(99,true));
+    assert(WsgSupportEligible(100,1500));assert(!WsgSupportEligible(100.1f,1500));
+    assert(WsgSupportEligible(500,1233.88f));assert(!WsgSupportEligible(500,1450));
+    Rank body{500,3,15,false,0},pet{501,0,0,false,99999};pet.playerBody=false;
+    assert(Better(body,pet));assert(!Better(pet,body));assert(ShouldSwitch(body,pet,0));
+    assert(!WsgObjectiveCombatAllowed(WsgTask::Midfield,81,10,false));
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);

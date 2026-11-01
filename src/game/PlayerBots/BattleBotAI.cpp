@@ -336,6 +336,7 @@ void BattleBotAI::RefreshWarsongTask()
     unsigned flagIndex=0;
     for(auto const& entry:squads)if(entry.second==WsgSquad::Flag){if(entry.first==me->GetGUID())break;++flagIndex;}
     WsgTask task=PlanWsgTask(squad,HasWsgFlag(me),friendValid,ownAway,flagIndex);
+    if(task==WsgTask::Escort && !WsgSupportEligible(me->GetDistance(friendly),friendly->GetPositionX()))task=WsgTask::Midfield;
     Position goal;bool goalValid=true;ObjectGuid carrier;
     switch(task)
     {
@@ -497,6 +498,32 @@ bool BattleBotAI::UpdateArathiGuardMovement()
     if(!me->GetVictim() && !me->IsInCombat()) { ClearPath();StopMoving();me->GetMotionMaster()->MoveIdle(); }
     return false;
 }
+extern std::vector<uint32> const vFlagsAB;
+extern std::vector<uint32> const vFlagsAV;
+bool BattleBotAI::TryCaptureNearbyBattleFlag()
+{
+    BattleGround* bg=me->GetBattleGround();
+    if(!bg || bg->GetStatus()!=STATUS_IN_PROGRESS || me->IsInCombat() || me->IsNonMeleeSpellCasted() || me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))return false;
+    if(bg->GetTypeID()!=BATTLEGROUND_AB && bg->GetTypeID()!=BATTLEGROUND_AV)return false;
+    std::list<Player*> nearby;me->GetAlivePlayerListInRange(me,nearby,80.0f);
+    for(Player* enemy:nearby)if(enemy->GetBattleGround()==bg && enemy->GetBGTeam()!=me->GetBGTeam() && me->IsValidAttackTarget(enemy) && enemy->IsVisibleForOrDetect(me,me,false) && me->IsWithinLOSInMap(enemy))return false;
+    auto const& entries=bg->GetTypeID()==BATTLEGROUND_AB?vFlagsAB:vFlagsAV;
+    for(uint32 entry:entries)if(GameObject* flag=me->FindNearestGameObject(entry,INTERACTION_DISTANCE)){
+        if(!flag->isSpawned() || me->GetReactionTo(flag)<REP_NEUTRAL)continue;
+        if(bg->GetTypeID()==BATTLEGROUND_AB){
+            bool ours=false;unsigned team=BattleGround::GetTeamIndexByTeamId(me->GetBGTeam());
+            for(unsigned n=0;n<5;++n)for(unsigned st:{1+team,3+team})if(bg->IsActiveEvent(n,st)&&bg->GetSingleGameObjectGuid(n,st)==flag->GetObjectGuid())ours=true;
+            if(ours)continue;
+        }
+        Player* friend_=me->FindNearestFriendlyPlayer(INTERACTION_DISTANCE);
+        Spell* cast=friend_?friend_->GetCurrentSpell(CURRENT_GENERIC_SPELL):nullptr;
+        if(cast && cast->m_spellInfo->Id==21651)return true;
+        ClearPath();StopMoving();me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
+        if(me->IsInDisallowedMountForm())me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
+        return me->CastSpell(flag,21651,false)==SPELL_CAST_OK;
+    }
+    return false;
+}
 bool BattleBotAI::UpdateArathiAdvanceMovement()
 {
     using namespace BattleBotTactics;
@@ -568,15 +595,17 @@ bool BattleBotAI::UpdateArathiAdvanceMovement()
 }
 bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
 {
-    if(!IsTacticalBattleGround() || !target || target==me || !target->IsAlive() || target->GetMap()!=me->GetMap())return false;
+    if((!IsTacticalBattleGround() && (!me->GetBattleGround() || me->GetBattleGround()->GetTypeID()!=BATTLEGROUND_AV)) || !target || target==me || !target->IsAlive() || target->GetMap()!=me->GetMap())return false;
     BattleGround* bg=me->GetBattleGround();
+    if(bg->GetStatus()!=STATUS_IN_PROGRESS)return false;
     if(bg->GetTypeID()==BATTLEGROUND_WS && HasWsgFlag(me) && !me->IsRooted())return false;
     Player* enemy=target->GetAffectingPlayer();
+    if(bg->GetTypeID()==BATTLEGROUND_AV && !enemy)return false;
     if(enemy && (enemy->GetBattleGround()!=bg || enemy->GetBGTeam()==me->GetBGTeam()))return false;
     bool enemyCarrier=bg->GetTypeID()==BATTLEGROUND_WS && (me->GetBGTeam()==HORDE ? target->HasAura(AURA_WARSONG_FLAG) : target->HasAura(AURA_SILVERWING_FLAG));
     if(!me->IsValidAttackTarget(target) || !target->IsVisibleForOrDetect(me,me,false) || target->IsTotalImmune() || target->GetTransport()!=me->GetTransport() || (!enemyCarrier && target->HasBreakableByDamageCrowdControlAura()))return false;
     if(bg->GetTypeID()==BATTLEGROUND_WS && !BattleBotTactics::WsgAttackAllowed(GetRole()==ROLE_HEALER,Threatens(target,me),me->GetDistance(target)))return false;
-    float range=GetRole()==ROLE_MELEE_DPS || GetRole()==ROLE_TANK ? 50.0f : 30.0f;
+    float range=80.0f;
     if(m_arathiGuardAnchorValid)range=std::min(range,30.0f);
     if(!me->IsWithinDistInMap(target,range) || me->GetDistanceZ(target)>10.0f || !me->IsWithinLOSInMap(target))return false;
     if(m_arathiGuardAnchorValid && !BattleBotTactics::InGuardLeash(target->GetDistance(m_arathiGuardAnchor)))return false;
@@ -591,6 +620,8 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
             if(bg->GetTypeID()==BATTLEGROUND_WS && HasWsgFlag(friendly))carrierThreat=true;
         }
     }
+    if(bg->GetTypeID()==BATTLEGROUND_AV && target->IsPlayer())
+        for(CurrentSpellTypes type:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})if(Spell* spell=target->GetCurrentSpell(type))if(spell->m_spellInfo->Id==21651)capper=true;
     if(bg->GetTypeID()==BATTLEGROUND_AB && target->IsPlayer())
     {
         for(CurrentSpellTypes type:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})
@@ -606,7 +637,8 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
         !BattleBotTactics::WsgObjectiveCombatAllowed(m_wsgTask,target->GetDistance(m_wsgGoal),me->GetDistance(m_wsgGoal),Threatens(target,me)))return false;
     if(bg->GetTypeID()==BATTLEGROUND_AB && !m_arathiGuardAnchorValid && m_arathiAdvanceValid && !BattleBotTactics::AbAdvanceAttackAllowed(target->GetDistance(m_arathiAdvanceGoal),Threatens(target,me)))return false;
     rank.guid=target->GetObjectGuid().GetRawValue();
-    rank.tier=bg->GetTypeID()==BATTLEGROUND_AB ? (capper ? 0 : humanThreat ? 1 : 2) : BattleBotTactics::WsgPriority(enemyCarrier,carrierThreat,humanThreat);
+    rank.playerBody=target->IsPlayer();
+    rank.tier=bg->GetTypeID()!=BATTLEGROUND_WS ? (capper ? 0 : humanThreat ? 1 : 2) : BattleBotTactics::WsgPriority(enemyCarrier,carrierThreat,humanThreat);
     rank.distanceBucket=BattleBotTactics::DistanceBucket(me->GetDistance(target));
     rank.healer=enemy && HealingSignal(enemy);
     rank.damage=bg->GetTypeID()==BATTLEGROUND_AB ? BattleBotTactics::Damage15(target) : 0;
@@ -614,9 +646,9 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
 }
 Unit* BattleBotAI::SelectTacticalTarget(Unit* except) const
 {
-    if(!IsTacticalBattleGround())return nullptr;
+    if(!IsTacticalBattleGround() && (!me->GetBattleGround() || me->GetBattleGround()->GetTypeID()!=BATTLEGROUND_AV))return nullptr;
     std::map<uint64,Unit*> candidates;
-    std::list<Player*> players;me->GetAlivePlayerListInRange(me,players,50.0f);
+    std::list<Player*> players;me->GetAlivePlayerListInRange(me,players,80.0f);
     for(Player* player:players)
     {
         candidates[player->GetObjectGuid().GetRawValue()]=player;
@@ -636,8 +668,14 @@ Unit* BattleBotAI::SelectTacticalTarget(Unit* except) const
 }
 bool BattleBotAI::UpdateTacticalTarget()
 {
-    if(!IsTacticalBattleGround() || (me->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS && HasWsgFlag(me)))return false;
-    Unit* current=me->GetVictim();BattleBotTactics::Rank currentRank;
+    bool av=me->GetBattleGround() && me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AV && me->GetBattleGround()->GetStatus()==STATUS_IN_PROGRESS;
+    if((!IsTacticalBattleGround()&&!av) || (me->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS && HasWsgFlag(me)))return false;
+    Unit* current=me->GetVictim();
+    if(av && current && !current->GetAffectingPlayer()){
+        Unit* best=SelectTacticalTarget();BattleBotTactics::Rank rank;
+        // Do not abandon an AV NPC boss for unrelated PvP; an active capper is urgent.
+        if(!best || !TacticalRank(best,rank) || rank.tier!=0)return false;
+    }BattleBotTactics::Rank currentRank;
     bool currentValid=current && TacticalRank(current,currentRank);
     if(current && !currentValid)
     {
@@ -702,6 +740,9 @@ Unit* BattleBotAI::SelectAttackTarget(Unit* pExcept) const
         if(pExcept && pExcept==me->GetVictim() && TacticalRank(pExcept,current))excluded=nullptr;
         return SelectTacticalTarget(excluded);
     }
+
+    if(me->GetBattleGround() && me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AV)
+        if(Unit* playerTarget=SelectTacticalTarget(pExcept))return playerTarget;
 
     // Ignore attackers while carrying flag, just keep running.
     if (ShouldIgnoreCombat())
@@ -1287,6 +1328,7 @@ void BattleBotAI::UpdateAI(uint32 const diff)
         return;
     }
 
+    if(TryCaptureNearbyBattleFlag())return;
     RefreshWarsongTask();
     RefreshArathiGuardAssignment();
     if(UpdateArathiGuardMovement())return;

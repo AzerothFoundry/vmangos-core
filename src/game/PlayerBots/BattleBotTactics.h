@@ -16,10 +16,12 @@ struct Rank
     unsigned distanceBucket=0;
     bool healer=false;
     std::uint64_t damage=0;
+    bool playerBody=true;
 };
 enum class WsgSquad { Flag, Midfield };
 enum class WsgTask { Capture, Midfield, Recover, Escort, Return };
 struct WsgCandidate { Guid guid=0;unsigned playerClass=0;bool healer=false; };
+bool WsgSupportEligible(float distance,float carrierX);
 unsigned WsgPriority(bool enemyCarrier,bool carrierThreat,bool humanThreat);
 bool WsgAttackAllowed(bool healer,bool threatensSelf,float distance);
 bool WsgObjectiveCombatAllowed(WsgTask task,float targetToGoal,float selfToGoal,bool threatensSelf);

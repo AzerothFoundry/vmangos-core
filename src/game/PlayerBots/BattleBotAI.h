@@ -72,6 +72,7 @@ public:
     bool StartWarsongObjective();
     void RefreshArathiGuardAssignment();
     bool UpdateArathiAdvanceMovement();
+    bool TryCaptureNearbyBattleFlag();
     bool UpdateArathiGuardMovement();
     bool FindAndHealInjuredAlly(float selfHealPercent = 100.0f, float groupHealPercent = 100.0f);
 
