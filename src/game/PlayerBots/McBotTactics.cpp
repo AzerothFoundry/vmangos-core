@@ -23,7 +23,7 @@ namespace McBotTactics
 namespace
 {
 using McBotPolicy::Point;
-constexpr uint32 MapMc = 409, Geddon = 12056, Golemagg = 11988, Hound = 11671, Rager = 11672;
+constexpr uint32 MapMc = 409, Geddon = 12056, Golemagg = 11988, Hound = 11671, Rager = 11672, Garr = 12057, Majordomo = 12018;
 constexpr uint32 Bomb = 20475, Inferno = 19695;
 struct State
 {
@@ -266,7 +266,7 @@ bool WantsAoe(PartyBotAI const &ai, Unit const *target)
                                u->GetHealth() == 1 && u->GetStandState() == UNIT_STAND_STATE_DEAD});
         }
     bool forbidden =
-        Encounter(ai, 11982) || Encounter(ai, 12018) || Encounter(ai, Golemagg); // Garr, Majordomo, Golemagg
+        Encounter(ai, Garr) || Encounter(ai, Majordomo) || Encounter(ai, Golemagg);
     return McBotPolicy::Aoe(enemies, forbidden);
 }
 
@@ -304,7 +304,7 @@ bool AllowSpell(PartyBotAI const &ai, Unit const *target, SpellEntry const *spel
     }
     if (Damage(spell) && spell->IsAreaOfEffectSpell() && ai.GetRole() != ROLE_TANK)
     {
-        if (Encounter(ai, Golemagg) || Encounter(ai, 11982) || Encounter(ai, 12018))
+        if (Encounter(ai, Golemagg) || Encounter(ai, Garr) || Encounter(ai, Majordomo))
             return false;
         // The pack policy overrides generic "three enemies" for mixed packs.
         if (!WantsAoe(ai, target ? target : ai.me))
