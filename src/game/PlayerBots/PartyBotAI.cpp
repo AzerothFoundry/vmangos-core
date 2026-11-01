@@ -813,7 +813,17 @@ void PartyBotAI::UpdateAI(uint32 const diff)
                 {
                     Unit* target=current->m_targets.getUnitTarget();
                     if(!target)target=me->GetVictim();
-                    if(!McBotTactics::AllowSpell(*this,target,current->m_spellInfo) ||
+                    bool areaAllowed=true;
+                    if(current->m_spellInfo->IsAreaOfEffectSpell())
+                    {
+                        if(current->m_targets.m_targetMask & TARGET_FLAG_DEST_LOCATION)
+                        {
+                            float x,y,z;current->m_targets.getDestination(x,y,z);
+                            areaAllowed=RaidCoordination::AllowAreaDamage(*this,current->m_spellInfo,x,y,z);
+                        }
+                        else if(!target)areaAllowed=false;
+                    }
+                    if(!areaAllowed || !McBotTactics::AllowSpell(*this,target,current->m_spellInfo) ||
                        !RaidCoordination::AllowDamage(*this,target,current->m_spellInfo))
                         me->InterruptSpell(slot,true);
                 }

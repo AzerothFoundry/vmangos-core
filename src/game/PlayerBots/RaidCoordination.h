@@ -22,6 +22,7 @@ Unit *TankTarget(PartyBotAI const &);
 Player *HealingTank(PartyBotAI const &);
 Unit *HealTarget(PartyBotAI const &, float, float);
 bool AllowDamage(PartyBotAI const &, Unit const *, SpellEntry const *);
+bool AllowAreaDamage(PartyBotAI const &, SpellEntry const *,float,float,float);
 std::string Status(Player *);
 } // namespace RaidCoordination
 #endif

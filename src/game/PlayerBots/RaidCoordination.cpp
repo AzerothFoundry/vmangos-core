@@ -585,6 +585,23 @@ bool UpdatePull(PartyBotAI &ai)
         state.autoPull = false;
     return true;
 }
+bool AllowAreaDamage(PartyBotAI const &ai,SpellEntry const *spell,float x,float y,float z)
+{
+    std::lock_guard<std::recursive_mutex> lock(stateMutex);
+    if(!Enabled(ai.me) || !BotDamagePolicy::IsDamage(spell))return true;
+    if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z)||ai.me->GetDistance(x,y,z)>80)return false;
+    float radius=10.0f;
+    for(unsigned i=0;i<MAX_SPELL_EFFECTS;++i)
+        if(spell->EffectRadiusIndex[i])radius=std::max(radius,Spells::GetSpellRadius(sSpellRadiusStore.LookupEntry(spell->EffectRadiusIndex[i])));
+    // Scan around the caster, then filter at the original ground destination.
+    // No temporary world object or dummy is needed to represent that point.
+    std::list<Unit*> enemies;
+    ai.me->GetEnemyListInRadiusAround(ai.me,ai.me->GetDistance(x,y,z)+radius+5,enemies);
+    for(Unit* enemy:enemies)
+        if(enemy->IsWithinDist3d(x,y,z,radius+enemy->GetObjectBoundingRadius()) &&
+           (!enemy->IsInCombat() || !AllowOne(ai,enemy,spell)))return false;
+    return true;
+}
 bool TryMassTaunt(PartyBotAI &ai)
 {
     std::lock_guard<std::recursive_mutex> lock(stateMutex);
