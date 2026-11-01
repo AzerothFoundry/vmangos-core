@@ -1073,6 +1073,9 @@ void PartyBotAI::UpdateInCombatAI()
             {
                 for (const auto& pSpellEntry : m_spellListTaunt)
                 {
+                    // Coordinated area taunts are reserved by TryMassTaunt;
+                    // do not bypass that policy through the single-target loop.
+                    if(RaidCoordination::Enabled(me) && pSpellEntry->IsAreaOfEffectSpell())continue;
                     if (CanTryToCastSpell(pVictim, pSpellEntry))
                     {
                         if (DoCastSpell(pVictim, pSpellEntry) == SPELL_CAST_OK)
