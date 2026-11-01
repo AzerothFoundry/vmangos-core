@@ -470,6 +470,21 @@ bool UpdatePull(PartyBotAI &ai)
         }
         if (tanks.front() != ai.me)
             return false;
+        // Attack() returns false for an already active melee target. Do not
+        // select and issue that same pull again while the tank is walking in.
+        if(!state.pull)
+            if(Unit* approaching=ai.me->GetVictim())
+            {
+                auto planned=state.plannedOwners.find(approaching->GetGUID());
+                if(approaching->IsAlive() && !approaching->IsInCombat() && planned!=state.plannedOwners.end() &&
+                   uint32(WorldTimer::getMSTime()-planned->second)<20000)
+                {
+                    if(approaching->GetDistance(state.anchorX,state.anchorY,state.anchorZ)>45)
+                        stop("自主拉怪停止：既有接近目标离开授权区域");
+                    else state.pullReason="拉怪已发起：主坦正在接近目标";
+                    return false;
+                }
+            }
         if (!state.pull)
         {
             std::list<Unit *> candidates;
