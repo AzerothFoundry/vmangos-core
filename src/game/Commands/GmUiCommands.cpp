@@ -130,12 +130,16 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         if (!(this->*method)(text.data())) return error("Action rejected; see server response");
         return ok("Action completed");
     };
+    if(words.size()==3 && words[0]=="raidai" && words[1]=="autopull"){
+        if(words[2]!="on"&&words[2]!="off")return error("raidai autopull on/off");
+        SendSysMessage(RaidCoordination::AutoPull(self,words[2]=="on").c_str());return true;
+    }
     if(words.size()==2 && words[0]=="raidai"){
         if(words[1]=="pull"){SendSysMessage(RaidCoordination::BeginPull(self,GetSelectedUnit()).c_str());return true;}
-        if(words[1]=="cancel"){RaidCoordination::Reset(self);return true;}
+        if(words[1]=="cancel"){RaidCoordination::CancelPull(self);SendSysMessage(RaidCoordination::Status(self).c_str());return true;}
         if(words[1]=="on")RaidCoordination::SetEnabled(self,true);
         else if(words[1]=="off")RaidCoordination::SetEnabled(self,false);
-        else if(words[1]=="reset")RaidCoordination::Reset(self);
+        else if(words[1]=="reset"){if(!RaidCoordination::Reset(self))return error("团队职责重置需要全员与宠物脱战");}
         else if(words[1]!="status")return error("raidai status/on/off/reset");
         SendSysMessage(RaidCoordination::Status(self).c_str());
         if(self->GetGroup())for(GroupReference* ref=self->GetGroup()->GetFirstMember();ref;ref=ref->next())if(Player* member=ref->getSource())if(auto* ai=dynamic_cast<PartyBotAI*>(member->AI()))SendSysMessage((std::string(member->GetName())+" "+McBotTactics::Status(*ai)).c_str());return true;

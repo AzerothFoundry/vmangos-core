@@ -3,6 +3,12 @@
 #include <cmath>
 namespace RaidCoordinationPolicy
 {
+inline bool InsideAutoRegion(float anchorDistance, float tankDistance)
+{
+    return std::isfinite(anchorDistance) && std::isfinite(tankDistance) && anchorDistance >= 0 && tankDistance >= 0 &&
+           anchorDistance <= 45 && tankDistance <= 30;
+}
+
 inline bool AuthorizedPack(unsigned target, unsigned other, float distance)
 {
     if (!std::isfinite(distance) || distance < 0)

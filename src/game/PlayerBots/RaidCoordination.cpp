@@ -1,5 +1,6 @@
 // Copyright 2026. GPL-2.0-or-later. Shared assignments contain GUIDs, never actor pointers.
 #include "RaidCoordination.h"
+#include "BotDamagePolicy.h"
 #include "Creature.h"
 #include "Group.h"
 #include "Map.h"
@@ -29,6 +30,10 @@ using Key = std::tuple<uint32, uint32, uint64, uint32>;
 struct State
 {
     bool enabled = true;
+    bool autoPull = false;
+    bool autoAuthorized = false;
+    uint64 autoOwner = 0;
+    float anchorX = 0, anchorY = 0, anchorZ = 0;
     uint64 pull = 0;
     uint32 pullAt = 0;
     std::string pullReason = "尚未开始";
@@ -107,15 +112,33 @@ void SetEnabled(Player *p, bool on)
         if (!on)
         {
             state.pull = 0;
+            state.autoPull = false;
             state.ready.clear();
         }
     }
 }
-void Reset(Player *p)
+bool Reset(Player *p)
 {
     std::lock_guard<std::recursive_mutex> lock(stateMutex);
-    if (p && p->GetGroup())
-        states.erase(GetKey(p));
+    if (!p || !p->GetGroup())
+        return false;
+    for (GroupReference *r = p->GetGroup()->GetFirstMember(); r; r = r->next())
+        if (Player *q = r->getSource())
+            if (q->IsInCombat() || (q->GetPet() && q->GetPet()->IsInCombat()))
+                return false;
+    states.erase(GetKey(p));
+    return true;
+}
+void CancelPull(Player *p)
+{
+    std::lock_guard<std::recursive_mutex> lock(stateMutex);
+    if (!p || !p->GetGroup())
+        return;
+    State &state = Get(p);
+    state.pull = 0;
+    state.autoPull = false;
+    state.ready.clear();
+    state.pullReason = "拉怪已取消";
 }
 Player *AssignedTank(Player *p, Unit const *e)
 {
@@ -207,22 +230,8 @@ Unit *TankTarget(PartyBotAI const &ai)
 }
 static bool AllowOne(PartyBotAI const &ai, Unit const *e, SpellEntry const *spell)
 {
-    if (spell)
-    {
-        if (spell->IsPositiveSpell())
-            return true;
-        bool damage = false;
-        for (unsigned i = 0; i < 3; ++i)
-            if (spell->Effect[i] == SPELL_EFFECT_SCHOOL_DAMAGE || spell->Effect[i] == SPELL_EFFECT_WEAPON_DAMAGE ||
-                spell->Effect[i] == SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL ||
-                spell->Effect[i] == SPELL_EFFECT_NORMALIZED_WEAPON_DMG ||
-                spell->EffectApplyAuraName[i] == SPELL_AURA_PERIODIC_DAMAGE ||
-                spell->EffectApplyAuraName[i] == SPELL_AURA_PERIODIC_LEECH ||
-                spell->Effect[i] == SPELL_EFFECT_HEALTH_LEECH)
-                damage = true;
-        if (!damage)
-            return true;
-    }
+    if (spell && !BotDamagePolicy::IsDamage(spell))
+        return true;
     if (PullPending(ai.me))
         return false;
     Player *p = ai.me;
@@ -245,7 +254,8 @@ bool AllowDamage(PartyBotAI const &ai, Unit const *e, SpellEntry const *spell)
     std::lock_guard<std::recursive_mutex> lock(stateMutex);
     if (!AllowOne(ai, e, spell))
         return false;
-    if (Enabled(ai.me) && e && spell && !spell->IsPositiveSpell() && spell->IsAreaOfEffectSpell())
+    if (Enabled(ai.me) && e && spell && BotDamagePolicy::IsDamage(spell) && !spell->IsPositiveSpell() &&
+        spell->IsAreaOfEffectSpell())
     {
         float radius = 10.0f;
         for (unsigned i = 0; i < 3; ++i)
@@ -265,6 +275,50 @@ bool PullPending(Player *p)
     std::lock_guard<std::recursive_mutex> lock(stateMutex);
     return Enabled(p) && Get(p).pull;
 }
+std::string AutoPull(Player *p, bool on)
+{
+    std::lock_guard<std::recursive_mutex> lock(stateMutex);
+    if (!Enabled(p) || p->GetMapId() != 409 || !p->GetGroup()->IsLeader(p->GetObjectGuid()))
+        return "自主拉怪拒绝：需要MC快速编队的队长";
+    State &state = Get(p);
+    state.pull = 0;
+    state.autoPull = on;
+    state.autoAuthorized = false;
+    state.ready.clear();
+    state.botReplies.clear();
+    if (!on)
+    {
+        state.pullReason = "自主拉怪已关闭";
+        return state.pullReason;
+    }
+    state.autoOwner = p->GetGUID();
+    state.anchorX = p->GetPositionX();
+    state.anchorY = p->GetPositionY();
+    state.anchorZ = p->GetPositionZ();
+    state.pullAt = WorldTimer::getMSTime();
+    for (GroupReference *r = p->GetGroup()->GetFirstMember(); r; r = r->next())
+    {
+        Player *q = r->getSource();
+        if (!q || !q->IsInWorld() || q->IsBeingTeleported() || !q->IsAlive() || q->GetMap() != p->GetMap() ||
+            q->IsInCombat())
+        {
+            state.autoPull = false;
+            state.pullReason = "自主拉怪拒绝：成员离线/死亡/异图/战斗";
+            return state.pullReason;
+        }
+        state.ready[q->GetGUID()] = q->IsBot() ? 1 : 2;
+    }
+    if (state.ready.size() != p->GetGroup()->GetMembersCount())
+    {
+        state.autoPull = false;
+        state.pullReason = "自主拉怪拒绝：编队中存在离线成员";
+        return state.pullReason;
+    }
+    WorldPacket request(MSG_RAID_READY_CHECK, 0);
+    p->GetGroup()->BroadcastPacket(&request, false);
+    state.pullReason = "等待全体真人确认：固定45码区域内恶犬自主拉怪";
+    return state.pullReason;
+}
 std::string BeginPull(Player *p, Unit *target)
 {
     std::lock_guard<std::recursive_mutex> lock(stateMutex);
@@ -273,9 +327,10 @@ std::string BeginPull(Player *p, Unit *target)
         return "开怪拒绝：仅支持当前MC有效未进战目标";
     if (target->GetEntry() != 11671 && target->GetEntry() != 12056 && target->GetEntry() != 11988)
         return "开怪拒绝：目标尚未纳入验证范围";
-    if (!p->GetGroup()->IsLeader(p->GetObjectGuid()) && !p->GetGroup()->IsAssistant(p->GetObjectGuid()))
-        return "开怪拒绝：需要队长或助理";
+    if (!p->GetGroup()->IsLeader(p->GetObjectGuid()))
+        return "开怪拒绝：需要队长";
     State &state = Get(p);
+    state.autoPull = false;
     state.pull = target->GetGUID();
     state.pullAt = WorldTimer::getMSTime();
     state.ready.clear();
@@ -295,22 +350,115 @@ void ReadyResponse(Player *p, unsigned answer)
         return;
     State &state = Get(p);
     auto i = state.ready.find(p->GetGUID());
-    if (state.pull && i != state.ready.end())
+    if ((state.pull || state.autoPull) && i != state.ready.end())
         i->second = answer == 1 ? 1 : 0;
 }
 bool UpdatePull(PartyBotAI &ai)
 {
     std::lock_guard<std::recursive_mutex> lock(stateMutex);
-    if (!PullPending(ai.me))
+    if (!Enabled(ai.me))
         return false;
     State &state = Get(ai.me);
+    if (state.autoPull)
+    {
+        unsigned members = 0;
+        bool consent = true;
+        bool combat = false;
+        auto stop = [&](char const *why) {
+            state.autoPull = false;
+            state.pull = 0;
+            state.ready.clear();
+            state.pullReason = why;
+        };
+        for (GroupReference *ref = ai.me->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+        {
+            ++members;
+            Player *member = ref->getSource();
+            if (!member || !member->IsInWorld() || member->IsBeingTeleported() || !member->IsAlive() ||
+                member->GetMap() != ai.me->GetMap() || !state.ready.count(member->GetGUID()))
+            {
+                stop("自主拉怪停止：成员死亡/离线/异图/变更");
+                return false;
+            }
+            if (!member->IsBot() && member->GetDistance(state.anchorX, state.anchorY, state.anchorZ) > 45)
+            {
+                stop("自主拉怪停止：真人离开授权区域");
+                return false;
+            }
+            if (state.ready[member->GetGUID()] == 0)
+            {
+                stop("自主拉怪停止：真人拒绝就位");
+                return false;
+            }
+            if (!member->IsBot() && state.ready[member->GetGUID()] != 1)
+                consent = false;
+            if (member->IsInCombat())
+                combat = true;
+        }
+        if (members != state.ready.size() || members != ai.me->GetGroup()->GetMembersCount())
+        {
+            stop("自主拉怪停止：编队变更");
+            return false;
+        }
+        if (!consent)
+        {
+            if (uint32(WorldTimer::getMSTime() - state.pullAt) > 30000)
+                stop("自主拉怪停止：真人确认超时");
+            return false;
+        }
+        state.autoAuthorized = true;
+        if (combat)
+        {
+            if (state.pull)
+                stop("自主拉怪停止：拉怪前出现额外战斗");
+            return false;
+        }
+        auto tanks = Tanks(ai.me);
+        if (tanks.empty())
+        {
+            stop("自主拉怪停止：没有可用坦克");
+            return false;
+        }
+        if (tanks.front() != ai.me)
+            return false;
+        if (!state.pull)
+        {
+            std::list<Unit *> candidates;
+            ai.me->GetEnemyListInRadiusAround(ai.me, 30, candidates);
+            Unit *chosen = nullptr;
+            for (Unit *u : candidates)
+                if (u->GetEntry() == 11671 && u->IsAlive() && !u->IsInCombat() &&
+                    RaidCoordinationPolicy::InsideAutoRegion(
+                        u->GetDistance(state.anchorX, state.anchorY, state.anchorZ), ai.me->GetDistance(u)) &&
+                    Reach(ai.me, u))
+                    if (!chosen || ai.me->GetDistance(u) < ai.me->GetDistance(chosen))
+                        chosen = u;
+            if (!chosen)
+            {
+                state.pullReason = "自主拉怪等待：授权区内无可拉恶犬";
+                return false;
+            }
+            state.pull = chosen->GetGUID();
+            state.pullAt = WorldTimer::getMSTime();
+            state.botReplies.clear();
+            state.pullReason = "自主拉怪等待：全员恢复";
+        }
+    }
+    if (!state.pull)
+        return false;
     auto cancel = [&]() {
         state.pull = 0;
-        state.ready.clear();
+        if (!state.autoPull)
+            state.ready.clear();
+    };
+    auto unsafe = [&](char const *why) {
+        state.autoPull = false;
+        cancel();
+        state.pullReason = why;
     };
     if (uint32(WorldTimer::getMSTime() - state.pullAt) > 30000)
     {
-        cancel();
+        unsafe("拉怪停止：就位确认超时");
         return false;
     }
     unsigned members = 0;
@@ -319,8 +467,8 @@ bool UpdatePull(PartyBotAI &ai)
     {
         ++members;
         Player *q = r->getSource();
-        if (!q || !state.ready.count(q->GetGUID()) || !q->IsAlive() || q->GetMap() != ai.me->GetMap() ||
-            q->IsInCombat())
+        if (!q || !q->IsInWorld() || q->IsBeingTeleported() || !state.ready.count(q->GetGUID()) || !q->IsAlive() ||
+            q->GetMap() != ai.me->GetMap() || q->IsInCombat())
         {
             cancel();
             return false;
@@ -330,7 +478,8 @@ bool UpdatePull(PartyBotAI &ai)
             cancel();
             return false;
         }
-        bool recovered = q->GetDistance(ai.me) <= 50 && !q->IsNonMeleeSpellCasted() && q->GetHealthPercent() >= 90 &&
+        bool recovered = q->GetDistance(ai.me) <= 50 && !q->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL) &&
+                         !q->IsNonMeleeSpellCasted() && q->GetHealthPercent() >= 90 &&
                          (q->GetPowerType() != POWER_MANA || q->GetPowerPercent(POWER_MANA) >= 70);
         if (auto *actor = dynamic_cast<PartyBotAI *>(q->AI()))
         {
@@ -347,7 +496,7 @@ bool UpdatePull(PartyBotAI &ai)
         if (state.ready[q->GetGUID()] != 1 || !recovered)
             ready = false;
     }
-    if (members != state.ready.size())
+    if (members != state.ready.size() || members != ai.me->GetGroup()->GetMembersCount())
     {
         cancel();
         return false;
@@ -355,7 +504,7 @@ bool UpdatePull(PartyBotAI &ai)
     Creature *target = ai.me->GetMap()->GetCreature(ObjectGuid(state.pull));
     if (!target || !target->IsAlive() || target->IsInCombat())
     {
-        cancel();
+        unsafe("拉怪停止：目标已失效或进入额外战斗");
         return false;
     }
     if (!ready || ai.GetRole() != ROLE_TANK)
@@ -365,14 +514,14 @@ bool UpdatePull(PartyBotAI &ai)
         return false;
     if (!Reach(ai.me, target))
     {
-        state.pullReason = "等待：主坦距离或视线不满足";
+        unsafe("拉怪停止：主坦距离或视线不满足");
         return false;
     }
     PathInfo path(ai.me);
     path.calculate(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
     if (path.getPathType() != PATHFIND_NORMAL)
     {
-        state.pullReason = "等待：未找到完整导航路径";
+        unsafe("拉怪停止：未找到完整导航路径");
         return false;
     }
     AssignedTank(ai.me, target);
@@ -386,27 +535,47 @@ bool UpdatePull(PartyBotAI &ai)
                                                        enemy->GetDistance(target)))
                 pack.insert(enemy->GetGUID());
         }
+    if (state.autoPull)
+        for (Unit *enemy : nearby)
+            if (pack.count(enemy->GetGUID()) && enemy->GetDistance(state.anchorX, state.anchorY, state.anchorZ) > 45)
+            {
+                unsafe("自主拉怪停止：同包怪物超出授权区域");
+                return false;
+            }
     if (tanks.size() < pack.size())
     {
-        state.pullReason = "等待：可用坦克不足以接住授权怪物包";
+        unsafe("拉怪停止：可用坦克不足以接住授权怪物包");
         return false;
     }
     for (Unit *enemy : nearby)
         if (pack.count(enemy->GetGUID()) && !AssignedTank(ai.me, enemy))
         {
-            state.pullReason = "等待：授权怪物无可达坦克";
+            unsafe("拉怪停止：授权怪物无可达坦克");
             return false;
+        }
+    if (state.autoPull)
+        for (auto const &point : path.getPath())
+        {
+            float dx = point.x - state.anchorX, dy = point.y - state.anchorY, dz = point.z - state.anchorZ;
+            if (!RaidCoordinationPolicy::InsideAutoRegion(std::sqrt(dx * dx + dy * dy + dz * dz), 0))
+            {
+                unsafe("自主拉怪停止：路径超出授权区域");
+                return false;
+            }
         }
     for (auto const &point : path.getPath())
         for (Unit *other : nearby)
             if (!pack.count(other->GetGUID()) && !other->IsInCombat() && other->IsAlive() &&
                 other->GetDistance(point.x, point.y, point.z) < 25)
             {
-                state.pullReason = "等待：拉怪路径可能引到额外怪物";
+                unsafe("拉怪停止：路径可能引到额外怪物");
                 return false;
             }
     cancel();
-    state.pullReason = ai.AttackStart(target) ? "拉怪已发起" : "拉怪未发起：原生攻击检查拒绝";
+    bool started = ai.AttackStart(target);
+    state.pullReason = started ? "拉怪已发起" : "拉怪未发起：原生攻击检查拒绝";
+    if (!started)
+        state.autoPull = false;
     return true;
 }
 bool TryMassTaunt(PartyBotAI &ai)
@@ -530,7 +699,9 @@ std::string Status(Player *p)
     std::ostringstream o;
     o << "团队协调=" << (Enabled(p) ? "开启" : "关闭/非副本") << " 地图=" << p->GetMapId()
       << " 实例=" << p->GetInstanceId() << " 目标分配=" << s.owners.size() << " 可用坦克=" << Tanks(p).size()
-      << " 待开怪=" << s.pull << " 就位人数=" << s.ready.size() << " 开怪状态=" << s.pullReason;
+      << " 自主拉怪=" << (s.autoPull ? "开启" : "关闭") << " 授权中心=" << s.anchorX << "," << s.anchorY << ","
+      << s.anchorZ << " 授权半径=45" << " 待开怪=" << s.pull << " 就位人数=" << s.ready.size()
+      << " 开怪状态=" << s.pullReason;
     for (auto row : s.owners)
         o << " [目标=" << row.first << " 坦克=" << row.second << "]";
     for (auto row : s.throttled)

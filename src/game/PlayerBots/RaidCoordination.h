@@ -9,12 +9,14 @@ namespace RaidCoordination
 {
 bool UpdatePull(PartyBotAI &);
 void ReadyResponse(Player *, unsigned);
+std::string AutoPull(Player *, bool);
 std::string BeginPull(Player *, Unit *);
 bool PullPending(Player *);
 bool TryMassTaunt(PartyBotAI &);
 bool Enabled(Player *);
 void SetEnabled(Player *, bool);
-void Reset(Player *);
+bool Reset(Player *);
+void CancelPull(Player *);
 Player *AssignedTank(Player *, Unit const *);
 Unit *TankTarget(PartyBotAI const &);
 Player *HealingTank(PartyBotAI const &);

@@ -3,6 +3,11 @@
 #include <limits>
 int main()
 {
+    assert(RaidCoordinationPolicy::InsideAutoRegion(45,30));
+    assert(!RaidCoordinationPolicy::InsideAutoRegion(45.1f,30));
+    assert(!RaidCoordinationPolicy::InsideAutoRegion(45,30.1f));
+    assert(!RaidCoordinationPolicy::InsideAutoRegion(-1,1));
+    assert(!RaidCoordinationPolicy::InsideAutoRegion(std::numeric_limits<float>::infinity(),1));
     using RaidCoordinationPolicy::HoldDamage;
     using RaidCoordinationPolicy::AuthorizedPack;
     assert(AuthorizedPack(11671,11671,15));
