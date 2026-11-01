@@ -74,18 +74,16 @@ std::vector<Player *> Tanks(Player *p)
             continue;
         auto *ai = dynamic_cast<PartyBotAI *>(q->AI());
         if ((ai && ai->m_initialized && ai->GetRole() == ROLE_TANK) ||
-            (!q->IsBot() && PartyPreset::PreferredRole(q)==ROLE_TANK) ||
+            (!q->IsBot() && PartyPreset::PreferredRole(q) == ROLE_TANK) ||
             q->GetObjectGuid() == p->GetGroup()->GetMainTankGuid())
             v.push_back(q);
     }
-    std::sort(v.begin(), v.end(),
-              [p](Player *a, Player *b)
-              {
-                  auto mt = p->GetGroup()->GetMainTankGuid();
-                  if ((a->GetObjectGuid() == mt) != (b->GetObjectGuid() == mt))
-                      return a->GetObjectGuid() == mt;
-                  return a->GetObjectGuid() < b->GetObjectGuid();
-              });
+    std::sort(v.begin(), v.end(), [p](Player *a, Player *b) {
+        auto mt = p->GetGroup()->GetMainTankGuid();
+        if ((a->GetObjectGuid() == mt) != (b->GetObjectGuid() == mt))
+            return a->GetObjectGuid() == mt;
+        return a->GetObjectGuid() < b->GetObjectGuid();
+    });
     return v;
 }
 bool Reach(Player *p, Unit const *e)
@@ -152,11 +150,16 @@ Player *AssignedTank(Player *p, Unit const *e)
     auto tanks = Tanks(p);
     auto &s = Get(p);
     auto &owner = s.owners[e->GetGUID()];
-    if(Unit* victim=e->GetVictim())
-        if(Player* human=victim->ToPlayer())
-            if(!human->IsBot() && human->GetGroup()==p->GetGroup() &&
-               (PartyPreset::PreferredRole(human)==ROLE_TANK || human->GetObjectGuid()==p->GetGroup()->GetMainTankGuid()) && Reach(human,e))
-            {owner=human->GetGUID();return human;}
+    if (Unit *victim = e->GetVictim())
+        if (Player *human = victim->ToPlayer())
+            if (!human->IsBot() && human->GetGroup() == p->GetGroup() &&
+                (PartyPreset::PreferredRole(human) == ROLE_TANK ||
+                 human->GetObjectGuid() == p->GetGroup()->GetMainTankGuid()) &&
+                Reach(human, e))
+            {
+                owner = human->GetGUID();
+                return human;
+            }
     for (Player *t : tanks)
         if (t->GetGUID() == owner && Reach(t, e))
             return t;
@@ -166,7 +169,8 @@ Player *AssignedTank(Player *p, Unit const *e)
         {
             Player *v = victim->ToPlayer();
             auto *ai = dynamic_cast<PartyBotAI *>(v->AI());
-            if ((ai && ai->GetRole() == ROLE_TANK) || (!v->IsBot() && PartyPreset::PreferredRole(v)==ROLE_TANK) || v->GetObjectGuid() == p->GetGroup()->GetMainTankGuid())
+            if ((ai && ai->GetRole() == ROLE_TANK) || (!v->IsBot() && PartyPreset::PreferredRole(v) == ROLE_TANK) ||
+                v->GetObjectGuid() == p->GetGroup()->GetMainTankGuid())
             {
                 if (Reach(v, e))
                 {
@@ -212,12 +216,10 @@ Unit *TankTarget(PartyBotAI const &ai)
                     if (e->IsAlive() && e->IsInCombat() && e->IsValidAttackTarget(p) && Reach(p, e))
                         enemies.push_back(e);
             }
-    std::sort(enemies.begin(), enemies.end(),
-              [](Unit *a, Unit *b)
-              {
-                  return a->GetMaxHealth() != b->GetMaxHealth() ? a->GetMaxHealth() > b->GetMaxHealth()
-                                                                : a->GetGUID() < b->GetGUID();
-              });
+    std::sort(enemies.begin(), enemies.end(), [](Unit *a, Unit *b) {
+        return a->GetMaxHealth() != b->GetMaxHealth() ? a->GetMaxHealth() > b->GetMaxHealth()
+                                                      : a->GetGUID() < b->GetGUID();
+    });
     enemies.erase(std::unique(enemies.begin(), enemies.end()), enemies.end());
     auto &s = Get(p);
     for (auto i = s.owners.begin(); i != s.owners.end();)
@@ -375,8 +377,7 @@ bool UpdatePull(PartyBotAI &ai)
         unsigned members = 0;
         bool consent = true;
         bool combat = false;
-        auto stop = [&](char const *why)
-        {
+        auto stop = [&](char const *why) {
             state.autoPull = false;
             state.pull = 0;
             state.ready.clear();
@@ -458,14 +459,12 @@ bool UpdatePull(PartyBotAI &ai)
     }
     if (!state.pull)
         return false;
-    auto cancel = [&]()
-    {
+    auto cancel = [&]() {
         state.pull = 0;
         if (!state.autoPull)
             state.ready.clear();
     };
-    auto unsafe = [&](char const *why)
-    {
+    auto unsafe = [&](char const *why) {
         state.autoPull = false;
         cancel();
         state.pullReason = why;
@@ -542,13 +541,26 @@ bool UpdatePull(PartyBotAI &ai)
     std::list<Unit *> nearby;
     ai.me->GetEnemyListInRadiusAround(target, 100, nearby);
     std::set<uint64> pack{target->GetGUID()};
-    for (Unit *enemy : nearby)
-        if (enemy->IsAlive() && !enemy->IsInCombat())
-        {
-            if (RaidCoordinationPolicy::AuthorizedPack(target->GetEntry(), enemy->GetEntry(),
+    if (target->GetEntry() == 11671)
+    {
+        std::vector<RaidCoordinationPolicy::HoundPoint> candidates{
+            {target->GetGUID(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()}};
+        for (Unit *enemy : nearby)
+            if (enemy->GetMap() == target->GetMap() && enemy->GetEntry() == 11671 && enemy->IsAlive() &&
+                !enemy->IsInCombat())
+                candidates.push_back(
+                    {enemy->GetGUID(), enemy->GetPositionX(), enemy->GetPositionY(), enemy->GetPositionZ()});
+        auto hounds = RaidCoordinationPolicy::ConnectedHounds(candidates, target->GetGUID());
+        pack.insert(hounds.begin(), hounds.end());
+    }
+    else
+    {
+        for (Unit *enemy : nearby)
+            if (enemy->IsAlive() && !enemy->IsInCombat() &&
+                RaidCoordinationPolicy::AuthorizedPack(target->GetEntry(), enemy->GetEntry(),
                                                        enemy->GetDistance(target)))
                 pack.insert(enemy->GetGUID());
-        }
+    }
     if (state.autoPull)
         for (Unit *enemy : nearby)
             if (pack.count(enemy->GetGUID()) && enemy->GetDistance(state.anchorX, state.anchorY, state.anchorZ) > 45)
@@ -592,21 +604,26 @@ bool UpdatePull(PartyBotAI &ai)
         state.autoPull = false;
     return true;
 }
-bool AllowAreaDamage(PartyBotAI const &ai,SpellEntry const *spell,float x,float y,float z)
+bool AllowAreaDamage(PartyBotAI const &ai, SpellEntry const *spell, float x, float y, float z)
 {
     std::lock_guard<std::recursive_mutex> lock(stateMutex);
-    if(!Enabled(ai.me) || !BotDamagePolicy::IsDamage(spell))return true;
-    if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z)||ai.me->GetDistance(x,y,z)>80)return false;
-    float radius=10.0f;
-    for(unsigned i=0;i<MAX_SPELL_EFFECTS;++i)
-        if(spell->EffectRadiusIndex[i])radius=std::max(radius,Spells::GetSpellRadius(sSpellRadiusStore.LookupEntry(spell->EffectRadiusIndex[i])));
+    if (!Enabled(ai.me) || !BotDamagePolicy::IsDamage(spell))
+        return true;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || ai.me->GetDistance(x, y, z) > 80)
+        return false;
+    float radius = 10.0f;
+    for (unsigned i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        if (spell->EffectRadiusIndex[i])
+            radius =
+                std::max(radius, Spells::GetSpellRadius(sSpellRadiusStore.LookupEntry(spell->EffectRadiusIndex[i])));
     // Scan around the caster, then filter at the original ground destination.
     // No temporary world object or dummy is needed to represent that point.
-    std::list<Unit*> enemies;
-    ai.me->GetEnemyListInRadiusAround(ai.me,ai.me->GetDistance(x,y,z)+radius+5,enemies);
-    for(Unit* enemy:enemies)
-        if(enemy->IsWithinDist3d(x,y,z,radius+enemy->GetObjectBoundingRadius()) &&
-           (!enemy->IsInCombat() || !AllowOne(ai,enemy,spell)))return false;
+    std::list<Unit *> enemies;
+    ai.me->GetEnemyListInRadiusAround(ai.me, ai.me->GetDistance(x, y, z) + radius + 5, enemies);
+    for (Unit *enemy : enemies)
+        if (enemy->IsWithinDist3d(x, y, z, radius + enemy->GetObjectBoundingRadius()) &&
+            (!enemy->IsInCombat() || !AllowOne(ai, enemy, spell)))
+            return false;
     return true;
 }
 bool TryMassTaunt(PartyBotAI &ai)

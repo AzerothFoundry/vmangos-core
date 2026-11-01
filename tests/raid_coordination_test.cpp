@@ -1,21 +1,43 @@
 #include "RaidCoordinationPolicy.h"
+#include <algorithm>
 #include <cassert>
 #include <limits>
 int main()
 {
-    assert(RaidCoordinationPolicy::InsideAutoRegion(45,30));
-    assert(!RaidCoordinationPolicy::InsideAutoRegion(45.1f,30));
-    assert(!RaidCoordinationPolicy::InsideAutoRegion(45,30.1f));
-    assert(!RaidCoordinationPolicy::InsideAutoRegion(-1,1));
-    assert(!RaidCoordinationPolicy::InsideAutoRegion(std::numeric_limits<float>::infinity(),1));
-    using RaidCoordinationPolicy::HoldDamage;
+    using RaidCoordinationPolicy::ConnectedHounds;
+    using RaidCoordinationPolicy::HoundPoint;
+    // Actual five-spawn pack: the two outer hounds are >15m apart, but linked via the centre.
+    std::vector<HoundPoint> native{{1, 1036, -963, 0},       {2, 1034.7f, -972.4f, 0}, {3, 1025.5f, -961.3f, 0},
+                                   {4, 1046.5f, -961.1f, 0}, {5, 1034, -954, 0},       {6, 1001, -966, 0},
+                                   {7, 991, -967, 0}};
+    for (unsigned seed = 1; seed <= 5; ++seed)
+    {
+        auto pack = ConnectedHounds(native, seed);
+        assert((pack == std::set<std::uint64_t>{1, 2, 3, 4, 5}));
+    }
+    auto original = ConnectedHounds(native, 3);
+    std::reverse(native.begin(), native.end());
+    assert(ConnectedHounds(native, 3) == original);
+    // Exact envelope boundary is allowed; even a connected candidate just outside is excluded.
+    std::vector<HoundPoint> boundary{{1, 0, 0, 0}, {2, 15, 0, 0}, {3, 25, 0, 0}, {4, 25.01f, 0, 0}, {5, 0, 0, 25.01f}};
+    assert((ConnectedHounds(boundary, 1) == std::set<std::uint64_t>{1, 2, 3}));
+    assert(ConnectedHounds(boundary, 999).empty());
+    boundary.push_back({6, std::numeric_limits<float>::quiet_NaN(), 0, 0});
+    assert((ConnectedHounds(boundary, 1) == std::set<std::uint64_t>{1, 2, 3}));
+
+    assert(RaidCoordinationPolicy::InsideAutoRegion(45, 30));
+    assert(!RaidCoordinationPolicy::InsideAutoRegion(45.1f, 30));
+    assert(!RaidCoordinationPolicy::InsideAutoRegion(45, 30.1f));
+    assert(!RaidCoordinationPolicy::InsideAutoRegion(-1, 1));
+    assert(!RaidCoordinationPolicy::InsideAutoRegion(std::numeric_limits<float>::infinity(), 1));
     using RaidCoordinationPolicy::AuthorizedPack;
-    assert(AuthorizedPack(11671,11671,15));
-    assert(!AuthorizedPack(11671,11671,15.1f));
-    assert(AuthorizedPack(11988,11672,80));
-    assert(!AuthorizedPack(11988,11672,80.1f));
-    assert(!AuthorizedPack(12056,11671,1));
-    assert(!AuthorizedPack(11671,11672,1));
+    using RaidCoordinationPolicy::HoldDamage;
+    assert(AuthorizedPack(11671, 11671, 15));
+    assert(!AuthorizedPack(11671, 11671, 15.1f));
+    assert(AuthorizedPack(11988, 11672, 80));
+    assert(!AuthorizedPack(11988, 11672, 80.1f));
+    assert(!AuthorizedPack(12056, 11671, 1));
+    assert(!AuthorizedPack(11671, 11672, 1));
     assert(HoldDamage(0, 0, true, false));
     assert(!HoldDamage(94, 100, true, false));
     assert(HoldDamage(96, 100, true, false));

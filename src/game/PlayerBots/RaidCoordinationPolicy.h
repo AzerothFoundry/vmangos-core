@@ -1,8 +1,50 @@
 #ifndef RAID_COORDINATION_POLICY_H
 #define RAID_COORDINATION_POLICY_H
 #include <cmath>
+#include <cstdint>
+#include <set>
+#include <vector>
 namespace RaidCoordinationPolicy
 {
+struct HoundPoint
+{
+    std::uint64_t guid;
+    float x, y, z;
+};
+inline float DistanceSquared(HoundPoint const &a, HoundPoint const &b)
+{
+    float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+    return x * x + y * y + z * z;
+}
+// Connected component under 15m adjacency, clipped to the selected hound's 25m envelope.
+// Clipping happens before traversal: a chain cannot expand its own authorized region.
+inline std::set<std::uint64_t> ConnectedHounds(std::vector<HoundPoint> const &points, std::uint64_t selected)
+{
+    HoundPoint const *seed = nullptr;
+    for (auto const &point : points)
+        if (point.guid == selected)
+        {
+            seed = &point;
+            break;
+        }
+    if (!seed || !std::isfinite(seed->x) || !std::isfinite(seed->y) || !std::isfinite(seed->z))
+        return {};
+    std::set<std::uint64_t> result{selected};
+    std::vector<HoundPoint const *> pending{seed};
+    for (std::size_t n = 0; n < pending.size(); ++n)
+        for (auto const &point : points)
+        {
+            if (result.count(point.guid))
+                continue;
+            float envelope = DistanceSquared(*seed, point), adjacent = DistanceSquared(*pending[n], point);
+            if (!std::isfinite(envelope) || !std::isfinite(adjacent) || envelope > 625.0f || adjacent > 225.0f)
+                continue;
+            result.insert(point.guid);
+            pending.push_back(&point);
+        }
+    return result;
+}
+
 inline bool InsideAutoRegion(float anchorDistance, float tankDistance)
 {
     return std::isfinite(anchorDistance) && std::isfinite(tankDistance) && anchorDistance >= 0 && tankDistance >= 0 &&
