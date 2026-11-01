@@ -1,6 +1,7 @@
 #include "RaidCoordination.h"
 #include "PartyBotAI.h"
 #include "McBotTactics.h"
+#include "TemporarySummon.h"
 // Local administrator panel: typed self-only actions, never an arbitrary command proxy.
 #include "Chat.h"
 #include "Player.h"
@@ -135,6 +136,42 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         SendSysMessage(RaidCoordination::AutoPull(self,words[2]=="on").c_str());return true;
     }
     if(words.size()==2 && words[0]=="raidai"){
+        if(words[1]=="nearby" || words[1]=="target")
+        {
+            if(self->GetMapId()!=409)return error("该目标诊断仅在熔火之心可用");
+            auto emit=[&](Creature* creature,uint64 guid)
+            {
+                std::ostringstream row;
+                row<<"GMUI|RAIDNPC|guid="<<guid<<"|exists="<<(creature?1:0);
+                if(creature)
+                {
+                    auto* temporary=dynamic_cast<TemporarySummon*>(creature);
+                    row<<"|entry="<<creature->GetEntry()<<"|name="<<creature->GetName()
+                       <<"|temporary="<<(temporary?1:0)
+                       <<"|summoner="<<(temporary?temporary->GetSummonerGuid().GetRawValue():0)
+                       <<"|alive="<<creature->IsAlive()<<"|combat="<<creature->IsInCombat()
+                       <<"|hp="<<creature->GetHealth()<<"|maxHp="<<creature->GetMaxHealth()
+                       <<"|x="<<creature->GetPositionX()<<"|y="<<creature->GetPositionY()<<"|z="<<creature->GetPositionZ();
+                }
+                SendSysMessage(row.str().c_str());
+            };
+            if(words[1]=="target")emit(GetSelectedCreature(),self->GetSelectionGuid().GetRawValue());
+            else
+            {
+                unsigned count=0;
+                for(uint32 entry:{11671u,11672u,11988u,12056u})
+                {
+                    std::list<Creature*> nearby;
+                    self->GetCreatureListWithEntryInGrid(nearby,entry,80.0f);
+                    for(Creature* creature:nearby)
+                    {
+                        if(count>=32)break;
+                        emit(creature,creature->GetGUID());++count;
+                    }
+                }
+            }
+            SendSysMessage("GMUI|DONE|raidNearby");return true;
+        }
         if(words[1]=="pull"){SendSysMessage(RaidCoordination::BeginPull(self,GetSelectedUnit()).c_str());return true;}
         if(words[1]=="cancel"){RaidCoordination::CancelPull(self);SendSysMessage(RaidCoordination::Status(self).c_str());return true;}
         if(words[1]=="on")RaidCoordination::SetEnabled(self,true);
