@@ -4,6 +4,41 @@
 #include <limits>
 int main()
 {
+    using RaidCoordinationPolicy::KeepPlannedOwner;
+    using RaidCoordinationPolicy::PreserveCurrentTank;
+    assert(KeepPlannedOwner(true, false, true, 0));
+    assert(KeepPlannedOwner(true, false, true, 19999));
+    assert(!KeepPlannedOwner(true, false, true, 20000));
+    assert(!KeepPlannedOwner(true, false, false, 0));
+    assert(KeepPlannedOwner(true, true, false, 30000));
+    assert(!KeepPlannedOwner(false, false, true, 1));
+    assert(!KeepPlannedOwner(false, true, true, 1));
+    assert(PreserveCurrentTank(true, 4, true));
+    assert(PreserveCurrentTank(false, 0, true));
+    assert(!PreserveCurrentTank(false, 1, true));
+    assert(PreserveCurrentTank(false, 4, false));
+    // Natural five-add assist on the same MT must spread to five reachable idle tanks.
+    unsigned loads[5] = {};
+    for (unsigned mob = 0; mob < 5; ++mob)
+    {
+        bool idle = false;
+        for (unsigned i = 1; i < 5; ++i)
+            if (loads[i] == 0)
+                idle = true;
+        unsigned chosen = 0;
+        if (!PreserveCurrentTank(false, loads[0], idle))
+            for (unsigned i = 1; i < 5; ++i)
+                if (loads[i] < loads[chosen])
+                    chosen = i;
+        ++loads[chosen];
+    }
+    for (unsigned load : loads)
+        assert(load == 1);
+    // A planned owner survives the MT's walk-in and the later assist-combat transition.
+    for (unsigned elapsed : {0u, 1000u, 5000u})
+        assert(KeepPlannedOwner(true, false, true, elapsed));
+    assert(KeepPlannedOwner(true, true, true, 5001));
+
     using RaidCoordinationPolicy::ConnectedHounds;
     using RaidCoordinationPolicy::HoundPoint;
     // Actual five-spawn pack: the two outer hounds are >15m apart, but linked via the centre.

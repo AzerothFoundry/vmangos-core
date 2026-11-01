@@ -43,6 +43,7 @@ struct State
     uint32 touched = 0;
     uint32 massTauntAt = 0;
     std::map<uint64, uint64> owners;
+    std::map<uint64, uint32> plannedOwners;
     std::map<std::pair<uint64, uint64>, bool> throttled;
 };
 std::map<Key, State> states;
@@ -174,8 +175,32 @@ Player *AssignedTank(Player *p, Unit const *e)
             {
                 if (Reach(v, e))
                 {
-                    owner = v->GetGUID();
-                    return v;
+                    unsigned currentLoad = 0;
+                    bool idleAvailable = false;
+                    for (auto row : s.owners)
+                        if (row.first != e->GetGUID() && row.second == v->GetGUID())
+                            ++currentLoad;
+                    for (Player *candidate : tanks)
+                        if (candidate != v && Reach(candidate, e))
+                        {
+                            bool busy = false;
+                            for (auto row : s.owners)
+                                if (row.first != e->GetGUID() && row.second == candidate->GetGUID())
+                                {
+                                    busy = true;
+                                    break;
+                                }
+                            if (!busy)
+                            {
+                                idleAvailable = true;
+                                break;
+                            }
+                        }
+                    if (RaidCoordinationPolicy::PreserveCurrentTank(!v->IsBot(), currentLoad, idleAvailable))
+                    {
+                        owner = v->GetGUID();
+                        return v;
+                    }
                 }
             }
         }
@@ -225,7 +250,15 @@ Unit *TankTarget(PartyBotAI const &ai)
     for (auto i = s.owners.begin(); i != s.owners.end();)
     {
         Creature *old = p->GetMap()->GetCreature(ObjectGuid(i->first));
-        if (!old || !old->IsAlive() || !old->IsInCombat())
+        auto planned = s.plannedOwners.find(i->first);
+        bool hasLease = planned != s.plannedOwners.end();
+        uint32 elapsed = hasLease ? uint32(WorldTimer::getMSTime() - planned->second) : 0;
+        bool exists = old && old->IsAlive() && old->GetMap() == p->GetMap();
+        bool combat = exists && old->IsInCombat();
+        bool keep = RaidCoordinationPolicy::KeepPlannedOwner(exists, combat, hasLease, elapsed);
+        if (!keep || combat || (hasLease && elapsed >= 20000))
+            s.plannedOwners.erase(i->first);
+        if (!keep)
             i = s.owners.erase(i);
         else
             ++i;
@@ -342,8 +375,8 @@ std::string BeginPull(Player *p, Unit *target)
         return "开怪拒绝：目标尚未纳入验证范围";
     if (!p->GetGroup()->IsLeader(p->GetObjectGuid()))
         return "开怪拒绝：需要队长";
-    auto tanks=Tanks(p);
-    if(tanks.empty() || !target->IsValidAttackTarget(tanks.front()))
+    auto tanks = Tanks(p);
+    if (tanks.empty() || !target->IsValidAttackTarget(tanks.front()))
         return "开怪拒绝：当前主坦无法合法攻击该目标（检查阵营与GM模式）";
     State &state = Get(p);
     state.autoPull = false;
@@ -513,15 +546,18 @@ bool UpdatePull(PartyBotAI &ai)
         if (state.ready[q->GetGUID()] != 1 || !recovered)
         {
             ready = false;
-            if(blocked.empty())
+            if (blocked.empty())
             {
                 std::ostringstream reason;
-                reason<<"等待就位："<<q->GetName()<<" 确认="<<state.ready[q->GetGUID()]
-                      <<" 血="<<q->GetHealthPercent()<<" 蓝="<<q->GetPowerPercent(POWER_MANA)
-                      <<" 距离="<<q->GetDistance(ai.me)<<" 施法="<<q->IsNonMeleeSpellCasted();
-                if(auto* actor=dynamic_cast<PartyBotAI*>(q->AI()))reason<<" 增益中="<<actor->m_isBuffing;
-                if(q->GetClass()==CLASS_HUNTER)reason<<" 弹药="<<q->GetUInt32Value(PLAYER_AMMO_ID)<<" 活宠物="<<(q->GetPet()&&q->GetPet()->IsAlive());
-                blocked=reason.str();
+                reason << "等待就位：" << q->GetName() << " 确认=" << state.ready[q->GetGUID()]
+                       << " 血=" << q->GetHealthPercent() << " 蓝=" << q->GetPowerPercent(POWER_MANA)
+                       << " 距离=" << q->GetDistance(ai.me) << " 施法=" << q->IsNonMeleeSpellCasted();
+                if (auto *actor = dynamic_cast<PartyBotAI *>(q->AI()))
+                    reason << " 增益中=" << actor->m_isBuffing;
+                if (q->GetClass() == CLASS_HUNTER)
+                    reason << " 弹药=" << q->GetUInt32Value(PLAYER_AMMO_ID)
+                           << " 活宠物=" << (q->GetPet() && q->GetPet()->IsAlive());
+                blocked = reason.str();
             }
         }
     }
@@ -536,7 +572,8 @@ bool UpdatePull(PartyBotAI &ai)
         unsafe("拉怪停止：目标已失效或进入额外战斗");
         return false;
     }
-    if(!ready)state.pullReason=blocked;
+    if (!ready)
+        state.pullReason = blocked;
     if (!ready || ai.GetRole() != ROLE_TANK)
         return false;
     auto tanks = Tanks(ai.me);
@@ -616,6 +653,12 @@ bool UpdatePull(PartyBotAI &ai)
             }
     cancel();
     bool started = ai.AttackStart(target);
+    if (started)
+    {
+        uint32 now = WorldTimer::getMSTime();
+        for (uint64 guid : pack)
+            state.plannedOwners[guid] = now;
+    }
     state.pullReason = started ? "拉怪已发起" : "拉怪未发起：原生攻击检查拒绝";
     if (!started)
         state.autoPull = false;

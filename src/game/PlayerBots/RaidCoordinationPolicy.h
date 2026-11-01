@@ -45,6 +45,15 @@ inline std::set<std::uint64_t> ConnectedHounds(std::vector<HoundPoint> const &po
     return result;
 }
 
+inline bool KeepPlannedOwner(bool existsAliveOnMap, bool inCombat, bool planned, std::uint32_t elapsed)
+{
+    return existsAliveOnMap && (inCombat || (planned && elapsed < 20000));
+}
+inline bool PreserveCurrentTank(bool human, unsigned currentOtherLoad, bool reachableIdleTank)
+{
+    return human || currentOtherLoad == 0 || !reachableIdleTank;
+}
+
 inline bool InsideAutoRegion(float anchorDistance, float tankDistance)
 {
     return std::isfinite(anchorDistance) && std::isfinite(tankDistance) && anchorDistance >= 0 && tankDistance >= 0 &&
