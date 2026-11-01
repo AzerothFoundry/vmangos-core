@@ -336,12 +336,15 @@ std::string BeginPull(Player *p, Unit *target)
 {
     std::lock_guard<std::recursive_mutex> lock(stateMutex);
     if (!Enabled(p) || p->GetMapId() != 409 || !target || target->GetMap() != p->GetMap() || !target->IsAlive() ||
-        target->IsInCombat() || !target->IsValidAttackTarget(p))
+        target->IsInCombat())
         return "开怪拒绝：仅支持当前MC有效未进战目标";
     if (target->GetEntry() != 11671 && target->GetEntry() != 12056 && target->GetEntry() != 11988)
         return "开怪拒绝：目标尚未纳入验证范围";
     if (!p->GetGroup()->IsLeader(p->GetObjectGuid()))
         return "开怪拒绝：需要队长";
+    auto tanks=Tanks(p);
+    if(tanks.empty() || !target->IsValidAttackTarget(tanks.front()))
+        return "开怪拒绝：当前主坦无法合法攻击该目标（检查阵营与GM模式）";
     State &state = Get(p);
     state.autoPull = false;
     state.pull = target->GetGUID();
