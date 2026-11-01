@@ -33,10 +33,13 @@ struct GroupReference { Player* player; GroupReference* following=nullptr;
  Player* getSource() const { return player; } GroupReference* next() const { return following; }
 };
 struct Group { GroupReference* first=nullptr; GroupReference* GetFirstMember(){return first;} };
+using Unit=Player;
+bool IsTankClass(int cls){return cls==1;}
 struct Player {
  uint32 guid; bool alive=true, friendly=true, los=true, castable=true, gm=false;
- int map=1; float distance=10, health=80; Group* group=nullptr;
+ int map=1; float distance=10, health=80; Group* group=nullptr; Player* pet=nullptr; bool otherHealer=false; int cls=1;
  std::map<int,SpellAuraHolder*> auras;
+ Player* GetPet()const{return pet;} int GetClass()const{return cls;} uint32 GetObjectGuid()const{return guid;}
  bool IsAlive()const{return alive;} int GetMap()const{return map;}
  bool IsValidHelpfulTarget(Player* p)const{return p->friendly;}
  bool IsWithinLOSInMap(Player* p)const{return p->los;}
@@ -53,6 +56,13 @@ struct CombatBotBaseAI {
   for(auto const& a:p->auras) if(!a.second->positive && a.second->spell->Dispel==s->EffectMiscValue[0])return true;
   return false;
  }
+ bool IsInDuel()const{return false;}
+ bool AreOthersOnSameTarget(uint32 guid,bool,bool)const {
+  for(auto* r=me->group->first;r;r=r->following)if(r->player->guid==guid)return r->player->otherHealer;
+  return false;
+ }
+ bool IsValidHealTarget(Unit* p,float limit)const{return p->alive&&p->friendly&&p->los&&p->map==me->map&&p->health<limit&&p->distance<=30;}
+ Unit* SelectHealTarget(float,float)const;
  Player* SelectDispelTarget(SpellEntry const*)const;
 };
 '''
@@ -79,10 +89,19 @@ int main(){
  first.health=20;assert(ai.SelectDispelTarget(&dispel)==&first);
  first.castable=false;second.castable=false;assert(!ai.SelectDispelTarget(&dispel));
  assert(!ai.SelectDispelTarget(nullptr));self.group=nullptr;assert(!ai.SelectDispelTarget(&dispel));
+ self.group=&g;self.health=100;first.castable=second.castable=true;
+ Player pet{4};pet.health=5;first.health=100;first.pet=&pet;
+ second.health=20;second.cls=2;second.otherHealer=true;
+ assert(ai.SelectHealTarget(25,90)==&second); // Critical human beats 5% pet.
+ first.health=50;assert(ai.SelectHealTarget(25,90)==&second); // Other healer is no veto at critical HP.
+ first.health=100;second.health=100;assert(ai.SelectHealTarget(25,90)==&pet);
+ pet.health=100;assert(!ai.SelectHealTarget(25,90));
+ self.health=20;assert(ai.SelectHealTarget(25,90)==&self);
+ std::cout<<"production healing: players before pets, critical concurrent healing, pet fallback PASS\n";
  std::cout<<"production dispel selector: castability, urgency, GM, native range, LOS, map, death, health PASS\n";
 }
 '''
 with tempfile.TemporaryDirectory() as d:
- p=pathlib.Path(d);(p/'test.cpp').write_text(fixture+source[start:end]+tests)
+ p=pathlib.Path(d);(p/'test.cpp').write_text(fixture+source[start:end]+source[source.index('Unit* CombatBotBaseAI::SelectHealTarget('):source.index('\nUnit* CombatBotBaseAI::SelectPeriodicHealTarget')]+tests)
  subprocess.run(['c++','-std=c++14','-Wall','-Wextra',str(p/'test.cpp'),'-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)

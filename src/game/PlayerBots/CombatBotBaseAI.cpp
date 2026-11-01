@@ -2000,6 +2000,8 @@ Unit* CombatBotBaseAI::SelectHealTarget(float selfHealPercent, float groupHealPe
         return nullptr;
 
     Unit* pTarget = nullptr;
+    Unit* petTarget = nullptr;
+    float petHealthPercent = 100.0f;
     float healthPercent = 100.0f;
 
     if (Group* pGroup = me->GetGroup())
@@ -2013,27 +2015,31 @@ Unit* CombatBotBaseAI::SelectHealTarget(float selfHealPercent, float groupHealPe
                     continue;
 
                 // Avoid all healers picking same target.
-                if (pTarget && !IsTankClass(pMember->GetClass()) && AreOthersOnSameTarget(pMember->GetObjectGuid(), false, true))
+                if (pTarget && pMember->GetHealthPercent() >= 25.0f &&
+                    !IsTankClass(pMember->GetClass()) && AreOthersOnSameTarget(pMember->GetObjectGuid(), false, true))
                     continue;
 
-                // Check if we should heal party member.
-                if ((IsValidHealTarget(pMember, groupHealPercent) &&
-                    healthPercent > pMember->GetHealthPercent()) ||
-                    // Or a pet if there are no injured players.
-                    (!pTarget && (pMember = pMember->GetPet()) &&
-                      IsValidHealTarget(pMember, groupHealPercent)))
+                // Players always take priority over pets, regardless of group
+                // iteration order. A critically injured player must not be
+                // skipped merely because another healer has selected them.
+                if (IsValidHealTarget(pMember, groupHealPercent) &&
+                    healthPercent > pMember->GetHealthPercent())
                 {
                     healthPercent = pMember->GetHealthPercent();
                     pTarget = pMember;
                 }
+                if (Unit* pet = pMember->GetPet())
+                    if (IsValidHealTarget(pet, groupHealPercent) &&
+                        pet->GetHealthPercent() < petHealthPercent)
+                    {
+                        petHealthPercent = pet->GetHealthPercent();
+                        petTarget = pet;
+                    }
             }
         }
     }
 
-    if (healthPercent == 100.0f)
-        return nullptr;
-
-    return pTarget;
+    return pTarget ? pTarget : petTarget;
 }
 
 Unit* CombatBotBaseAI::SelectPeriodicHealTarget(float selfHealPercent, float groupHealPercent) const
