@@ -707,7 +707,7 @@ std::string Status(Player *p)
     o << "团队协调=" << (Enabled(p) ? "开启" : "关闭/非副本") << " 地图=" << p->GetMapId()
       << " 实例=" << p->GetInstanceId() << " 目标分配=" << s.owners.size() << " 可用坦克=" << Tanks(p).size()
       << " 自主拉怪=" << (s.autoPull ? "开启" : "关闭") << " 授权中心=" << s.anchorX << "," << s.anchorY << ","
-      << s.anchorZ << " 授权半径=45" << " 待开怪=" << s.pull << " 就位人数=" << s.ready.size()
+      << s.anchorZ << " 授权半径=45" << " 待开怪=" << s.pull << " 确认名册=" << s.ready.size()
       << " 开怪状态=" << s.pullReason;
     for (auto row : s.owners)
         o << " [目标=" << row.first << " 坦克=" << row.second << "]";

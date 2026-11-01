@@ -146,7 +146,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
                 if(creature)
                 {
                     auto* temporary=dynamic_cast<TemporarySummon*>(creature);
-                    row<<"|entry="<<creature->GetEntry()<<"|name="<<creature->GetName()
+                    row<<"|entry="<<creature->GetEntry()<<"|name="<<SafeField(creature->GetName())
                        <<"|temporary="<<(temporary?1:0)
                        <<"|summoner="<<(temporary?temporary->GetSummonerGuid().GetRawValue():0)
                        <<"|alive="<<creature->IsAlive()<<"|combat="<<creature->IsInCombat()
