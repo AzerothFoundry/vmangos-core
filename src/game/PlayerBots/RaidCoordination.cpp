@@ -7,6 +7,7 @@
 #include "ObjectAccessor.h"
 #include "Opcodes.h"
 #include "PartyBotAI.h"
+#include "PartyBotPreset.h"
 #include "PathFinder.h"
 #include "Pet.h"
 #include "Player.h"
@@ -73,6 +74,7 @@ std::vector<Player *> Tanks(Player *p)
             continue;
         auto *ai = dynamic_cast<PartyBotAI *>(q->AI());
         if ((ai && ai->m_initialized && ai->GetRole() == ROLE_TANK) ||
+            (!q->IsBot() && PartyPreset::PreferredRole(q)==ROLE_TANK) ||
             q->GetObjectGuid() == p->GetGroup()->GetMainTankGuid())
             v.push_back(q);
     }
@@ -150,6 +152,11 @@ Player *AssignedTank(Player *p, Unit const *e)
     auto tanks = Tanks(p);
     auto &s = Get(p);
     auto &owner = s.owners[e->GetGUID()];
+    if(Unit* victim=e->GetVictim())
+        if(Player* human=victim->ToPlayer())
+            if(!human->IsBot() && human->GetGroup()==p->GetGroup() &&
+               (PartyPreset::PreferredRole(human)==ROLE_TANK || human->GetObjectGuid()==p->GetGroup()->GetMainTankGuid()) && Reach(human,e))
+            {owner=human->GetGUID();return human;}
     for (Player *t : tanks)
         if (t->GetGUID() == owner && Reach(t, e))
             return t;
@@ -159,7 +166,7 @@ Player *AssignedTank(Player *p, Unit const *e)
         {
             Player *v = victim->ToPlayer();
             auto *ai = dynamic_cast<PartyBotAI *>(v->AI());
-            if ((ai && ai->GetRole() == ROLE_TANK) || v->GetObjectGuid() == p->GetGroup()->GetMainTankGuid())
+            if ((ai && ai->GetRole() == ROLE_TANK) || (!v->IsBot() && PartyPreset::PreferredRole(v)==ROLE_TANK) || v->GetObjectGuid() == p->GetGroup()->GetMainTankGuid())
             {
                 if (Reach(v, e))
                 {
