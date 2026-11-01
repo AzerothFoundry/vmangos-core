@@ -130,6 +130,8 @@ public:
     Position m_wsgGoal;
     Position m_wsgPathGoal;
     uint64 m_wsgRepathAt = 0;
+    Position m_wsgProgressPosition;
+    uint64 m_wsgProgressAt = 0;
     ObjectGuid m_wsgCarrier;
 
 

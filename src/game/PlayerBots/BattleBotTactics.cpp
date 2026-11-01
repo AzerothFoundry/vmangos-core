@@ -13,6 +13,19 @@ bool WsgAttackAllowed(bool healer,bool threatensSelf,float distance)
 {
     return std::isfinite(distance) && (!healer || (threatensSelf && distance<=10.0f));
 }
+bool WsgObjectiveCombatAllowed(WsgTask task,float targetToGoal,float selfToGoal,bool threatensSelf)
+{
+    if(!std::isfinite(targetToGoal) || !std::isfinite(selfToGoal))return false;
+    if(task==WsgTask::Escort)
+        return targetToGoal<=30.0f && (selfToGoal<=30.0f || threatensSelf);
+    if(task==WsgTask::Recover)return targetToGoal<=45.0f;
+    return true;
+}
+bool WsgNeedsRegroup(WsgTask task,float distance)
+{
+    return (task==WsgTask::Escort || task==WsgTask::Recover) &&
+        (!std::isfinite(distance) || distance>30.0f);
+}
 float WsgStandOff(WsgTask task,bool healer,bool droppedFlag)
 {
     if(task==WsgTask::Recover && droppedFlag)return 3.0f;

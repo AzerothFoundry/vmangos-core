@@ -319,7 +319,7 @@ void BattleBotAI::RefreshWarsongTask()
                     if(ai->m_initialized)candidates.push_back({player->GetObjectGuid().GetRawValue(),player->GetClass(),ai->GetRole()==ROLE_HEALER});
     auto squads=AssignWsgSquads(candidates);
     auto mine=squads.find(me->GetObjectGuid().GetRawValue());
-    if(mine==squads.end())return;
+    if(mine==squads.end()){m_wsgGoalValid=false;m_wsgTravel=false;return;}
     WsgSquad squad=mine->second;
     auto ws=static_cast<BattleGroundWS*>(bg);
     bool alliance=me->GetBGTeam()==ALLIANCE;
@@ -360,7 +360,7 @@ void BattleBotAI::RefreshWarsongTask()
     }
     bool changed=!m_wsgGoalValid || task!=m_wsgTask || squad!=m_wsgSquad || carrier!=m_wsgCarrier;
     m_wsgSquad=squad;m_wsgTask=task;m_wsgGoal=goal;m_wsgGoalValid=goalValid;m_wsgCarrier=carrier;
-    if(changed){ClearPath();if(!me->IsNonMeleeSpellCasted(false,false,true)){if(me->GetVictim())StopTacticalAttack(me);StopMoving();}m_wsgTravel=false;m_wsgRepathAt=0;}
+    if(changed){m_wsgProgressAt=0;ClearPath();if(!me->IsNonMeleeSpellCasted(false,false,true)){if(me->GetVictim())StopTacticalAttack(me);StopMoving();}m_wsgTravel=false;m_wsgRepathAt=0;}
 }
 bool BattleBotAI::StartWarsongObjective()
 {
@@ -369,6 +369,7 @@ bool BattleBotAI::StartWarsongObjective()
     if((m_wsgTask==WsgTask::Midfield || m_wsgTask==WsgTask::Escort || m_wsgTask==WsgTask::Recover) && me->GetDistance(m_wsgGoal)<WsgStandOff(m_wsgTask,GetRole()==ROLE_HEALER,m_wsgCarrier.IsEmpty()))
     {ClearPath();StopMoving();return true;}
     m_wsgPathGoal=m_wsgGoal;m_wsgRepathAt=TacticalNow()+3000;
+    m_wsgProgressPosition=me->GetPosition();m_wsgProgressAt=TacticalNow();
     // The authored endpoint heuristic is not a shortest-path algorithm. Objective
     // movement uses the navigation mesh, without selecting a scenic whole path.
     me->GetMotionMaster()->MovePoint(0,m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);
@@ -379,6 +380,10 @@ bool BattleBotAI::UpdateWarsongMovement()
     using namespace BattleBotTactics;
     BattleGround* bg=me->GetBattleGround();
     if(!bg || bg->GetTypeID()!=BATTLEGROUND_WS || bg->GetStatus()!=STATUS_IN_PROGRESS || !m_wsgGoalValid)return false;
+    // A late join/recovered actor already outside the flag room must not walk
+    // backwards through the opening route. This route is only an opening action.
+    Position home=me->GetBGTeam()==ALLIANCE ? WS_FLAG_POS_ALLIANCE : WS_FLAG_POS_HORDE;
+    if(!m_wsgOpeningDone && !m_currentPath && me->GetDistance(home)>100.0f)m_wsgOpeningDone=true;
     if(!m_wsgOpeningDone && !HasWsgFlag(me)){
         Position exit=me->GetBGTeam()==ALLIANCE ? Position{1415.33f,1554.79f,343.156f,0} : Position{1029.14f,1387.49f,340.836f,0};
         if(me->GetDistance(exit)<12.0f){m_wsgOpeningDone=true;ClearPath();StopMoving();if(UseMount())return true;}
@@ -399,10 +404,24 @@ bool BattleBotAI::UpdateWarsongMovement()
             SpellEntry const* form=me->GetTerrain()->IsOutdoors(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()) && m_spells.druid.pTravelForm ? m_spells.druid.pTravelForm : m_spells.druid.pCatForm;
             if(form&&!me->HasAura(form->Id)){me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);if(CanTryToCastSpell(me,form)&&DoCastSpell(me,form)==SPELL_CAST_OK)return true;}
         }
+        // If our flag is away, hold the return point rather than oscillating
+        // between route endpoints. The native trigger above scores once legal.
+        auto ws=static_cast<BattleGroundWS*>(bg);
+        Team ours=me->GetBGTeam()==ALLIANCE ? ALLIANCE : HORDE;
+        if(ws->GetFlagState(ours)!=BG_WS_FLAG_STATE_ON_BASE && me->GetDistance(m_wsgGoal)<=3.0f){
+            ClearPath();StopMoving();return true;
+        }
         if(!me->IsMoving() || TacticalNow()>=m_wsgRepathAt){ClearPath();StartWarsongObjective();}return true;
     }
     if(m_wsgTask!=WsgTask::Recover && m_wsgTask!=WsgTask::Escort && m_wsgTask!=WsgTask::Midfield){m_wsgTravel=false;return false;}
-    if(me->IsNonMeleeSpellCasted(false,false,true) || me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE))return false;
+    if(me->IsNonMeleeSpellCasted(false,false,true) || me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE)){m_wsgProgressAt=0;return false;}
+    // Reissue a failed navigation request even when the objective has not moved.
+    // Never teleport or change the match state to recover a blocked actor.
+    if(m_wsgTravel && m_wsgProgressAt && TacticalNow()-m_wsgProgressAt>=6000){
+        bool stuck=me->GetDistance(m_wsgProgressPosition)<1.0f;
+        m_wsgProgressPosition=me->GetPosition();m_wsgProgressAt=TacticalNow();
+        if(stuck){ClearPath();StopMoving();StartWarsongObjective();return true;}
+    }
     float distance=me->GetDistance(m_wsgGoal);
     // Fight a visible carrier or its attackers once in supporting distance.
     if(Unit* target=SelectTacticalTarget())
@@ -512,6 +531,8 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
                         if(event.event1<BG_AB_NODES_MAX && go->GetGOInfo()->type==GAMEOBJECT_TYPE_BUTTON && go->GetGOInfo()->button.noDamageImmune)capper=true;
                     }
     }
+    if(bg->GetTypeID()==BATTLEGROUND_WS && m_wsgGoalValid &&
+        !BattleBotTactics::WsgObjectiveCombatAllowed(m_wsgTask,target->GetDistance(m_wsgGoal),me->GetDistance(m_wsgGoal),Threatens(target,me)))return false;
     rank.guid=target->GetObjectGuid().GetRawValue();
     rank.tier=bg->GetTypeID()==BATTLEGROUND_AB ? (capper ? 0 : humanThreat ? 1 : 2) : BattleBotTactics::WsgPriority(enemyCarrier,carrierThreat,humanThreat);
     rank.distanceBucket=BattleBotTactics::DistanceBucket(me->GetDistance(target));
@@ -1196,7 +1217,11 @@ void BattleBotAI::UpdateAI(uint32 const diff)
     RefreshWarsongTask();
     RefreshArathiGuardAssignment();
     if(UpdateArathiGuardMovement())return;
-    if(IsTacticalBattleGround() && GetRole()==ROLE_HEALER && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL) && !me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
+    // A distant escort/recovery healer must catch up rather than restarting a
+    // heal on every tick while the carrier disappears beyond support range.
+    bool regroup=me->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS && m_wsgGoalValid &&
+        BattleBotTactics::WsgNeedsRegroup(m_wsgTask,me->GetDistance(m_wsgGoal));
+    if(IsTacticalBattleGround() && GetRole()==ROLE_HEALER && !regroup && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL) && !me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
         if(FindAndHealInjuredAlly(40.0f,70.0f))return;
 
     if(UpdateWarsongMovement())return;

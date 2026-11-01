@@ -74,6 +74,18 @@ int main()
     assert(PlanWsgTask(WsgSquad::Flag,false,true,true,2)==WsgTask::Escort);
     assert(PlanWsgTask(WsgSquad::Flag,false,true,true,4)==WsgTask::Midfield);
     assert(PlanWsgTask(WsgSquad::Flag,true,true,true)==WsgTask::Return);
+    // Escort attacks are constrained to the carrier, not just distance to bot.
+    assert(WsgObjectiveCombatAllowed(WsgTask::Escort,30,30,false));
+    assert(!WsgObjectiveCombatAllowed(WsgTask::Escort,30.1f,10,true));
+    assert(!WsgObjectiveCombatAllowed(WsgTask::Escort,10,31,false));
+    assert(WsgObjectiveCombatAllowed(WsgTask::Escort,10,31,true));
+    assert(!WsgObjectiveCombatAllowed(WsgTask::Recover,45.1f,10,true));
+    assert(WsgObjectiveCombatAllowed(WsgTask::Midfield,90,90,false));
+    assert(!WsgObjectiveCombatAllowed(WsgTask::Escort,NAN,10,true));
+    assert(WsgNeedsRegroup(WsgTask::Escort,30.1f));
+    assert(WsgNeedsRegroup(WsgTask::Recover,31));
+    assert(!WsgNeedsRegroup(WsgTask::Escort,30));
+    assert(!WsgNeedsRegroup(WsgTask::Midfield,100));
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);
