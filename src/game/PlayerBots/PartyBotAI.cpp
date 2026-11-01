@@ -17,6 +17,7 @@
 #include "PartyBotAI.h"
 #include "RaidCoordination.h"
 #include "McBotTactics.h"
+#include "BotDamagePolicy.h"
 #include "PartyBotPreset.h"
 #include "RaidBotPlanner.h"
 #include "Timer.h"
@@ -284,8 +285,9 @@ bool PartyBotAI::CanTryToCastSpell(Unit const* pTarget, SpellEntry const* pSpell
         for(auto mark:m_marksToCC)if(Unit* controlled=GetMarkedTarget(mark))
             if(controlled->IsAlive() && pTarget && controlled->IsWithinDistInMap(pTarget,30.0f))return false;
 
-        // do not cast aoe if it will pull aggro
-        if (m_role != ROLE_TANK)
+        // Coordinated parties use the shared per-target threat budget above.
+        // Keep the legacy health-sized AoE margin only for uncoordinated bots.
+        if (m_role != ROLE_TANK && !RaidCoordination::Enabled(me))
         {
             float radius;
             if (pSpellEntry->EffectRadiusIndex[0])
@@ -804,6 +806,17 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
     if(RaidCoordination::UpdatePull(*this))return;
     if(McBotTactics::Update(*this))return;
+    if(RaidCoordination::Enabled(me))
+        for(auto slot:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL,CURRENT_AUTOREPEAT_SPELL})
+            if(Spell* current=me->GetCurrentSpell(slot))
+                if(BotDamagePolicy::IsDamage(current->m_spellInfo))
+                {
+                    Unit* target=current->m_targets.getUnitTarget();
+                    if(!target)target=me->GetVictim();
+                    if(!McBotTactics::AllowSpell(*this,target,current->m_spellInfo) ||
+                       !RaidCoordination::AllowDamage(*this,target,current->m_spellInfo))
+                        me->InterruptSpell(slot,true);
+                }
     if(me->GetVictim() && !RaidCoordination::AllowDamage(*this,me->GetVictim(),nullptr)){
         me->AttackStop();
         if(Pet* pet=me->GetPet()){pet->AttackStop();pet->GetMotionMaster()->MoveFollow(me,2.0f,0.0f);}

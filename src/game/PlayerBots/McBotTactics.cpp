@@ -465,6 +465,10 @@ std::string Status(PartyBotAI const &ai)
         << "," << ai.me->GetPositionZ();
     if (it->second.goalValid)
         out << " goal=" << it->second.goal.x << "," << it->second.goal.y << "," << it->second.goal.z;
+    Spell* active=ai.me->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+    if(!active)active=ai.me->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+    out<<" role="<<unsigned(ai.GetRole())<<" victim="<<(ai.me->GetVictim()?ai.me->GetVictim()->GetGUID():0)
+       <<" spell="<<(active?active->m_spellInfo->Id:0);
     return out.str();
 }
 } // namespace McBotTactics
