@@ -16,6 +16,8 @@
 
 #include "PartyBotAI.h"
 #include "PartyBotPreset.h"
+#include "RaidBotPlanner.h"
+#include "Timer.h"
 #include "Player.h"
 #include "CreatureAI.h"
 #include "MotionMaster.h"
@@ -235,8 +237,11 @@ bool PartyBotAI::DrinkAndEat()
     return needToEat || needToDrink;
 }
 
+namespace { bool ReservedCorpse(Player* corpse); }
+
 bool PartyBotAI::ShouldAutoRevive() const
 {
+    if(me->IsRessurectRequested() || (me->GetDeathState()==CORPSE && ReservedCorpse(me)))return false;
     if (me->GetDeathState() == DEAD)
         return true;
 
@@ -435,32 +440,49 @@ Unit* PartyBotAI::SelectPartyAttackTarget() const
     return nullptr;
 }
 
+namespace {
+struct ResurrectionReservation { ObjectGuid caster; uint32 created; uint32 castTime; };
+std::map<uint64,ResurrectionReservation> resurrectionReservations;
+bool ReservedCorpse(Player* corpse) {
+    auto it=resurrectionReservations.find(corpse->GetGUID());if(it==resurrectionReservations.end())return false;
+    Player* caster=ObjectAccessor::FindPlayer(it->second.caster);
+    uint32 age=WorldTimer::getMSTime()-it->second.created;
+    bool active=caster && caster->IsAlive() && caster->GetGroup()==corpse->GetGroup() && caster->GetMap()==corpse->GetMap() && !caster->IsInCombat();
+    if(!active || age>it->second.castTime+30000 || (age>it->second.castTime+2000 && !corpse->IsRessurectRequested())){resurrectionReservations.erase(it);return false;}
+    return true;
+}
+}
 Player* PartyBotAI::SelectResurrectionTarget() const
 {
-    if (IsInDuel())
-        return nullptr;
-
-    Group* pGroup = me->GetGroup();
-    for (GroupReference* itr = pGroup->GetFirstMember(); itr != nullptr; itr = itr->next())
-    {
-        if (Player* pMember = itr->getSource())
-        {
-            // Can't resurrect self.
-            if (pMember == me)
-                continue;
-
-            if (pMember->GetDeathState() != CORPSE)
-                continue;
-
-            if (!me->IsWithinLOSInMap(pMember))
-                continue;
-
-            if (m_resurrectionSpell->IsTargetInRange(me, pMember))
-                return pMember;
-        }
+    if(IsInDuel() || !m_resurrectionSpell || me->GetClass()==CLASS_DRUID || !me->GetGroup())return nullptr;
+    Player* best=nullptr;unsigned bestPriority=100;float bestDistance=0;
+    for(GroupReference* itr=me->GetGroup()->GetFirstMember();itr;itr=itr->next()){
+        Player* p=itr->getSource();
+        if(!p || p==me || p->GetDeathState()!=CORPSE || p->IsRessurectRequested() || p->GetMap()!=me->GetMap() || ReservedCorpse(p))continue;
+        if(!me->IsWithinLOSInMap(p) || !m_resurrectionSpell->IsTargetInRange(me,p))continue;
+        unsigned role=0;
+        if(p->IsBot())for(auto const* ai:sPlayerBotMgr.GetOwnedPartyBots(m_leaderGuid))if(ai->botEntry && ai->botEntry->playerGUID==p->GetGUID() && ai->m_initialized){role=unsigned(ai->GetRole());break;}
+        unsigned priority=RaidBotPlanner::ResurrectionPriority(p->IsBot(),role,p->GetClass());
+        // Within real players, the summoning player has first priority.
+        priority=priority*2+(!p->IsBot() && p->GetObjectGuid()!=m_leaderGuid?1:0);
+        float distance=me->GetDistance(p);
+        if(!best || priority<bestPriority || (priority==bestPriority && (distance<bestDistance || (distance==bestDistance && p->GetGUID()<best->GetGUID())))){best=p;bestPriority=priority;bestDistance=distance;}
     }
-
-    return nullptr;
+    return best;
+}
+bool PartyBotAI::TryResurrectParty()
+{
+    if(!me->IsAlive() || me->IsInCombat() || me->InBattleGround() || IsInDuel() || me->GetClass()==CLASS_DRUID || !me->GetGroup() || !m_resurrectionSpell)return false;
+    for(GroupReference* itr=me->GetGroup()->GetFirstMember();itr;itr=itr->next())if(Player* p=itr->getSource())if(p->GetMap()==me->GetMap() && (p->IsInCombat() || (p->GetPet() && p->GetPet()->IsInCombat())))return false;
+    // Keep only live corpse leases: no pointers survive a map/session lifecycle.
+    for(auto it=resurrectionReservations.begin();it!=resurrectionReservations.end();){Player* p=ObjectAccessor::FindPlayer(ObjectGuid(it->first));if(!p || p->IsAlive() || uint32(WorldTimer::getMSTime()-it->second.created)>60000)it=resurrectionReservations.erase(it);else ++it;}
+    Player* target=SelectResurrectionTarget();if(!target)return false;
+    if(!CanTryToCastSpell(target,m_resurrectionSpell))return false;
+    me->RemoveAurasDueToSpell(PB_SPELL_FOOD);me->RemoveAurasDueToSpell(PB_SPELL_DRINK);me->SetStandState(UNIT_STAND_STATE_STAND);
+    me->StopMoving();
+    resurrectionReservations[target->GetGUID()]={me->GetObjectGuid(),WorldTimer::getMSTime(),m_resurrectionSpell->GetCastTime(me)};
+    if(DoCastSpell(target,m_resurrectionSpell)==SPELL_CAST_OK)return true;
+    resurrectionReservations.erase(target->GetGUID());return false;
 }
 
 Player* PartyBotAI::SelectShieldTarget() const
@@ -544,6 +566,7 @@ void PartyBotAI::AddToPlayerGroup()
 
 void PartyBotAI::OnPacketReceived(WorldPacket const* packet)
 {
+    if(PartyBotServices::Packet(*this,*packet))return;
     //printf("Bot received %s\n", LookupOpcodeName(packet->GetOpcode()));
     switch (packet->GetOpcode())
     {
@@ -677,6 +700,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
             me->TeleportTo(m_mapId, m_x, m_y, m_z, m_o);
         }
 
+        PartyBotServices::Initialize(*this);
         ResetSpellData();
         PopulateSpellData();
         AddAllSpellReagents();
@@ -690,6 +714,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         me->UpdateZone(newzone, newarea);
 
         m_initialized = true;
+        if(m_quickRaid)PartyPreset::ArrangeRaid(GetPartyLeader());
         return;
     }
 
@@ -709,6 +734,8 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
     if (!pLeader->IsInWorld())
         return;
+
+    if(m_quickRaid)PartyPreset::ArrangeRaid(pLeader);
 
     if (pLeader->InBattleGround() &&
         !me->InBattleGround())
@@ -768,6 +795,9 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         return;
     }
 
+    if(me->GetTradeData())m_isBuffing=false;
+    if(PartyBotServices::Update(*this))return;
+
     if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
     {
         // Stop auto shot if no target.
@@ -808,6 +838,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
     if (!me->IsInCombat())
     {
+        if(TryResurrectParty())return;
         if (DrinkAndEat())
         {
             if (!me->IsWithinDistInMap(pLeader, 100.0f))
@@ -933,11 +964,7 @@ void PartyBotAI::UpdateOutOfCombatAI()
 {
     if (!IsInDuel())
     {
-        if (m_resurrectionSpell)
-            if (Player* pTarget = SelectResurrectionTarget())
-                if (CanTryToCastSpell(pTarget, m_resurrectionSpell))
-                    if (DoCastSpell(pTarget, m_resurrectionSpell) == SPELL_CAST_OK)
-                        return;
+        if(TryResurrectParty())return;
 
         if (m_role != ROLE_TANK && me->GetVictim() && CrowdControlMarkedTargets())
             return;
@@ -1177,8 +1204,56 @@ bool PartyBotAI::CheckForDispelTargets()
     return false;
 }
 
+namespace {
+SpellEntry const* KnownSupport(Player* player,char const* name) {
+    SpellEntry const* best=nullptr;
+    for(auto const& known:player->GetSpellMap()){
+        if(known.second.state==PLAYERSPELL_REMOVED || known.second.disabled)continue;
+        SpellEntry const* spell=sSpellMgr.GetSpellEntry(known.first);
+        if(spell && spell->SpellName[0]==name && (!best || spell->spellLevel>best->spellLevel))best=spell;
+    }
+    return best;
+}
+}
+void PartyBotAI::ConfigureRaidSupport() {
+    if(!m_quickRaid || !me->GetGroup())return;
+    bool melee=false,tank=false;
+    for(GroupReference* itr=me->GetGroup()->GetFirstMember();itr;itr=itr->next())if(Player* p=itr->getSource())if(p->GetSubGroup()==me->GetSubGroup()){
+        unsigned role=PartyPreset::PreferredRole(p);tank=tank||role==ROLE_TANK;melee=melee||role==ROLE_TANK||role==ROLE_MELEE_DPS||p->GetClass()==CLASS_ROGUE||p->GetClass()==CLASS_WARRIOR;
+    }
+    if(me->GetClass()==CLASS_PALADIN){if(auto spell=KnownSupport(me,tank?"Devotion Aura":"Concentration Aura"))m_spells.paladin.pAura=spell;}
+    if(me->GetClass()==CLASS_SHAMAN){
+        m_spells.shaman.pAirTotem=KnownSupport(me,melee?"Windfury Totem":"Tranquil Air Totem");
+        m_spells.shaman.pEarthTotem=KnownSupport(me,melee?"Strength of Earth Totem":"Stoneskin Totem");
+        m_spells.shaman.pWaterTotem=KnownSupport(me,"Mana Spring Totem");
+        // Never let a randomly selected offensive fire totem pull idle mobs.
+        m_spells.shaman.pFireTotem=nullptr;
+    }
+}
+bool PartyBotAI::BuffRaidBlessings() {
+    if(!m_quickRaid || me->GetClass()!=CLASS_PALADIN || !me->GetGroup())return false;
+    std::vector<PartyBotAI const*> paladins;
+    for(auto const* ai:sPlayerBotMgr.GetOwnedPartyBots(m_leaderGuid))if(ai->m_initialized && ai->me && ai->me->GetGroup()==me->GetGroup() && ai->me->GetClass()==CLASS_PALADIN && ai->me->IsAlive())paladins.push_back(ai);
+    std::sort(paladins.begin(),paladins.end(),[](PartyBotAI const* a,PartyBotAI const* b){return a->me->GetGUID()<b->me->GetGUID();});
+    unsigned index=0;for(;index<paladins.size()&&paladins[index]!=this;++index){}
+    for(GroupReference* itr=me->GetGroup()->GetFirstMember();itr;itr=itr->next())if(Player* target=itr->getSource()){
+        if(!target->IsAlive() || target->GetMap()!=me->GetMap() || !me->IsWithinLOSInMap(target))continue;
+        unsigned role=PartyPreset::PreferredRole(target);char const* name=nullptr;
+        switch(index%4){
+            case 0:name="Blessing of Kings";break;
+            case 1:if(role!=ROLE_TANK)name="Blessing of Salvation";break;
+            case 2:name=(role==ROLE_HEALER || target->GetClass()==CLASS_MAGE || target->GetClass()==CLASS_WARLOCK || target->GetClass()==CLASS_PRIEST)?"Blessing of Wisdom":"Blessing of Might";break;
+            case 3:name="Blessing of Light";break;
+        }
+        if(!name)continue;
+        SpellEntry const* spell=KnownSupport(me,name);
+        if(spell && !target->HasAura(spell->Id) && CanTryToCastSpell(target,spell) && DoCastSpell(target,spell)==SPELL_CAST_OK){m_isBuffing=true;return true;}
+    }
+    m_isBuffing=false;return false;
+}
 void PartyBotAI::UpdateOutOfCombatAI_Paladin()
 {
+    ConfigureRaidSupport();
     if (m_spells.paladin.pAura &&
         CanTryToCastSpell(me, m_spells.paladin.pAura))
     {
@@ -1194,7 +1269,8 @@ void PartyBotAI::UpdateOutOfCombatAI_Paladin()
             return;
     }
 
-    if (m_spells.paladin.pBlessingBuff)
+    if(m_quickRaid && BuffRaidBlessings())return;
+    if (!m_quickRaid && m_spells.paladin.pBlessingBuff)
     {
         if (Player* pTarget = SelectBuffTarget(m_spells.paladin.pBlessingBuff))
         {
@@ -1405,6 +1481,7 @@ void PartyBotAI::UpdateInCombatAI_Paladin()
 
 void PartyBotAI::UpdateOutOfCombatAI_Shaman()
 {
+    ConfigureRaidSupport();
     if (m_spells.shaman.pWeaponBuff &&
         CanTryToCastSpell(me, m_spells.shaman.pWeaponBuff))
     {
@@ -1434,6 +1511,8 @@ void PartyBotAI::UpdateOutOfCombatAI_Shaman()
 
 void PartyBotAI::UpdateInCombatAI_Shaman()
 {
+    ConfigureRaidSupport();
+    if(m_quickRaid && SummonShamanTotems())return;
     if (m_spells.shaman.pManaTideTotem &&
        (me->GetPowerPercent(POWER_MANA) < 50.0f) &&
         CanTryToCastSpell(me, m_spells.shaman.pManaTideTotem))

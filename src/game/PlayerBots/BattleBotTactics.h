@@ -17,6 +17,14 @@ struct Rank
     bool healer=false;
     std::uint64_t damage=0;
 };
+enum class WsgSquad { Flag, Midfield };
+enum class WsgTask { Capture, Midfield, Recover, Escort, Return };
+struct WsgCandidate { Guid guid=0;unsigned playerClass=0;bool healer=false; };
+unsigned WsgPriority(bool enemyCarrier,bool carrierThreat,bool humanThreat);
+bool WsgAttackAllowed(bool healer,bool threatensSelf,float distance);
+float WsgStandOff(WsgTask task,bool healer,bool droppedFlag=false);
+std::map<Guid,WsgSquad> AssignWsgSquads(std::vector<WsgCandidate> candidates);
+WsgTask PlanWsgTask(WsgSquad squad,bool carrying,bool friendlyCarrier,bool ownFlagAway,unsigned flagIndex=0);
 unsigned DistanceBucket(float distance);
 bool Better(Rank const& a,Rank const& b);
 bool ShouldSwitch(Rank const& candidate,Rank const& current,std::uint64_t heldMs);

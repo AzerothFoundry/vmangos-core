@@ -56,7 +56,7 @@ bool ReadRows(std::string const& path,std::vector<Row>& rows)
         Row r{};
         if(!(input>>a>>b>>c>>d) || (input>>extra) || !Number(a,r.item) || !Number(b,r.stack) || !Number(c,r.target) || !Number(d,r.price))return false;
         ItemPrototype const* proto=sObjectMgr.GetItemPrototype(r.item);
-        if(!allowed.count(r.item) || !seen.insert(r.item).second || !proto || (proto->Class!=ITEM_CLASS_TRADE_GOODS && proto->Class!=ITEM_CLASS_REAGENT) || proto->HasExtraFlag(ITEM_EXTRA_NOT_OBTAINABLE) || !r.stack || r.stack>proto->GetMaxStackSize() || !r.target || r.target>5 || !r.price || r.price>100000000 || rows.size()>=128)return false;
+        if(!allowed.count(r.item) || !seen.insert(r.item).second || !proto || (proto->Class!=ITEM_CLASS_TRADE_GOODS && proto->Class!=ITEM_CLASS_REAGENT) || proto->HasExtraFlag(ITEM_EXTRA_NOT_OBTAINABLE) || !r.stack || r.stack>proto->GetMaxStackSize() || !r.target || r.target>20 || !r.price || r.price>100000000 || rows.size()>=128)return false;
         rows.push_back(r);
     }
     return file.eof() && !rows.empty();

@@ -16,6 +16,7 @@
 # Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 set (game_SRCS
+    CharacterOverrides.cpp
     AccountMgr.cpp
     AuraRemovalMgr.cpp
     AutoBroadCastMgr.cpp
@@ -83,6 +84,7 @@ set (game_SRCS
     Chat/MasterPlayerChat.cpp
     Commands/AccountCommands.cpp
     Commands/CharacterCommands.cpp
+    Commands/GmSkillTools.cpp
     Commands/GmUiCommands.cpp
     Commands/GmItemBrowser.cpp
     Commands/CreatureCommands.cpp
@@ -195,6 +197,7 @@ set (game_SRCS
     PacketBroadcast/PlayerBroadcaster.cpp
     PlayerBots/PartyBotAI.cpp
     PlayerBots/PartyBotPreset.cpp
+    PlayerBots/PartyBotServices.cpp
     PlayerBots/CombatBotBaseAI.cpp
     PlayerBots/BattleBotAI.cpp
     PlayerBots/BattleBotTactics.cpp

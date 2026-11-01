@@ -24,6 +24,7 @@
 #include <sstream>
 
 #include "Player.h"
+#include "CharacterOverrides.h"
 #include "Bag.h"
 #include "Language.h"
 #include "Database/DatabaseEnv.h"
@@ -3869,7 +3870,7 @@ void Player::RemoveSpell(uint32 spellId, bool disabled, bool learnLowRank)
     if (sSpellMgr.IsPrimaryProfessionFirstRankSpell(spellId))
     {
         uint32 freeProfs = GetFreePrimaryProfessionPoints() + 1;
-        if (freeProfs <= sWorld.getConfig(CONFIG_UINT32_MAX_PRIMARY_TRADE_SKILL))
+        if (freeProfs <= CharacterOverrides::ProfessionLimit(this))
             SetFreePrimaryProfessions(freeProfs);
     }
 
@@ -19058,7 +19059,7 @@ void Player::ScheduleCameraUpdate(ObjectGuid guid)
 
 void Player::InitPrimaryProfessions()
 {
-    SetFreePrimaryProfessions(sWorld.getConfig(CONFIG_UINT32_MAX_PRIMARY_TRADE_SKILL));
+    SetFreePrimaryProfessions(CharacterOverrides::ProfessionLimit(this));
 }
 
 void Player::SetComboPoints()
@@ -20532,7 +20533,7 @@ void Player::AutoStoreLoot(Loot& loot, bool broadcast, uint8 bag, uint8 slot)
 uint32 Player::CalculateTalentsPoints() const
 {
     uint32 talentPointsForLevel = GetLevel() < 10 ? 0 : GetLevel() - 9;
-    return uint32(talentPointsForLevel * sWorld.getConfig(CONFIG_FLOAT_RATE_TALENT));
+    return GetLevel()<10 ? 0 : CharacterOverrides::TalentPoints(this,uint32(talentPointsForLevel * sWorld.getConfig(CONFIG_FLOAT_RATE_TALENT)));
 }
 
 struct DoPlayerLearnSpell

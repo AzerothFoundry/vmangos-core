@@ -1,5 +1,7 @@
 // Explicit PvE presets for new, temporary level-60 party bots. No real-player mutations.
 #include "PartyBotPreset.h"
+#include "RaidBotPlanner.h"
+#include "Timer.h"
 #include "PartyBotAI.h"
 #include "PlayerBotMgr.h"
 #include "Player.h"
@@ -105,7 +107,7 @@ float OwnerRatio(Player const* owner,uint32& reference)
     }
     return weights ? total/weights : 0;
 }
-bool OwnGroup(Player const* owner,std::string& result)
+bool OwnGroup(Player const* owner,std::string& result,bool mixed = false)
 {
     if (Group const* group=owner->GetGroup())
     {
@@ -116,7 +118,7 @@ bool OwnGroup(Player const* owner,std::string& result)
         for (auto const& member:group->GetMemberSlots())
         {
             if (member.guid==owner->GetObjectGuid()) continue;
-            if(!owned.count(member.guid.GetRawValue()))
+            if(!mixed && !owned.count(member.guid.GetRawValue()))
             { result="Preset companions require an owner-only group; another real/offline player or foreign bot needs separate authorization.";return false; }
         }
     }
@@ -218,7 +220,7 @@ bool Supported(Player const* owner,Mapping const& mapping,std::string& reason)
     if(owner->GetLevel()!=60) {reason="level60";return false;}
     reason="none";return true;
 }
-bool Queue(Player* owner,uint32 id,std::string& result)
+bool Queue(Player* owner,uint32 id,std::string& result,bool quickRaid)
 {
     if(!owner || owner->IsBot() || !owner->GetSession() || owner->GetSession()->GetSecurity()<SEC_ADMINISTRATOR) {result="Administrator player required.";return false;}
     Mapping const* mapping=Find(id);if(!mapping){result="Unknown trusted party spec.";return false;}
@@ -232,7 +234,7 @@ bool Queue(Player* owner,uint32 id,std::string& result)
     }
     if(!owner->IsAlive() || owner->IsInCombat() || owner->InBattleGround() || owner->InBattleGroundQueue() || owner->IsTaxiFlying() || owner->IsBeingTeleported())
     {result="Leave combat, battleground, queue and taxi flight before summoning preset companions.";return false;}
-    if(!OwnGroup(owner,result))return false;
+    if(!OwnGroup(owner,result,quickRaid))return false;
     Group const* group=owner->GetGroup();uint32 members=group ? group->GetMembersCount() : 1,pending=PendingGroup(owner);
     uint32 cap=group && group->isRaidGroup() ? MAX_RAID_SIZE : MAX_GROUP_SIZE;
     if (owner->GetMap()->IsDungeon())cap=std::min<uint32>(cap,owner->GetMap()->GetMapEntry()->maxPlayers);
@@ -262,7 +264,7 @@ bool Queue(Player* owner,uint32 id,std::string& result)
     uint8 race=SelectRandomRaceForClass(spec.requiredClass,owner->GetTeam());if(!race){result="Spec class is unavailable for this faction.";return false;}
     float x,y,z;owner->GetNearPoint(owner,x,y,z,0,5.0f,frand(0.0f,6.0f));
     std::unique_ptr<PartyBotAI> ai(new PartyBotAI(owner,nullptr,spec.role,race,spec.requiredClass,60,owner->GetMapId(),owner->GetMap()->GetInstanceId(),x,y,z,owner->GetOrientation()));
-    ai->m_presetSpecId=id;ai->m_presetGearId=mapping->phase6;
+    ai->m_presetSpecId=id;ai->m_presetGearId=mapping->phase6;ai->m_quickRaid=quickRaid;
     ai->m_ownerGearRatio=OwnerRatio(owner,ai->m_ownerReferenceSpec);
     if(!sPlayerBotMgr.AddOwnedBot(std::move(ai))){result="Unable to queue preset companion.";return false;}
     result="Preset companion queued; inspect party status for actual talents and equipment.";return true;
@@ -271,11 +273,12 @@ bool Initialize(PartyBotAI& ai,std::string& result)
 {
     Player* bot=ai.me;Player* owner=ObjectAccessor::FindPlayer(ai.m_leaderGuid);
     if(!bot || !bot->IsBot() || !owner || bot->GetLevel()!=60 || !ai.m_race || !ai.m_class) {result="Preset initialization requires a new temporary level-60 bot.";return false;}
-    Mapping const* mapping=Find(ai.m_presetSpecId);if(!mapping || !Supported(owner,*mapping,result) || !OwnGroup(owner,result))return false;
+    Mapping const* mapping=Find(ai.m_presetSpecId);if(!mapping || !Supported(owner,*mapping,result) || !OwnGroup(owner,result,ai.m_quickRaid))return false;
     if(bot->GetGroup()!=owner->GetGroup() || !bot->GetGroup()){result="Companion could not join the owner group.";return false;}
     auto const& spec=sObjectMgr.GetPlayerPremadeSpecTemplates().at(mapping->spec);
     auto const& gears=sObjectMgr.GetPlayerPremadeGearTemplates();auto phase=gears.find(mapping->phase6),pre=gears.find(mapping->preraid);
     if(phase==gears.end() || pre==gears.end()){result="Missing verified PvE gear anchors.";return false;}
+    if(ai.m_quickRaid && (owner->GetMapId()!=ai.m_mapId || owner->GetMap()->GetInstanceId()!=ai.m_instanceId || owner->IsInCombat())){result="Raid location or combat state changed while companions were loading.";return false;}
     ai.m_role=spec.role;
     sObjectMgr.ApplyPremadeSpecTemplateToPlayer(mapping->spec,bot);
     uint32 known=0;for(uint32 spell:spec.spells)if(SpellCovered(bot,spell))++known;
@@ -432,7 +435,7 @@ void SendStatus(Player* owner)
         }
         bool limited=ai->m_presetLimited || (live && std::abs(currentRatio-ai->m_presetTargetRatio)>0.1f*std::max(ai->m_presetTargetRatio,0.01f));
         char const* strategy=!ai->m_presetSpecId ? "native" : ai->m_presetSpecId==15 ? "tank_hit" : role==ROLE_HEALER || role==ROLE_TANK ? "phase6" : "adaptive";
-        std::ostringstream out;out<<"GMUI|PARTYBOT|guid="<<(ai->botEntry ? ai->botEntry->playerGUID : 0)<<"|state="<<(closing ? "removing" : live ? "ready" : "loading")<<"|specId="<<ai->m_presetSpecId<<"|role="<<uint32(role)<<"|level="<<(live ? uint32(ai->me->GetLevel()) : 0)<<"|strategy="<<strategy<<"|p6="<<(live && Graduated(*ai))<<"|loadout="<<(live && LoadoutMatches(*ai))<<"|verified="<<(live && FullSpecKnown(*ai) ? 1 : 0)<<"|equipped="<<equipped<<"|ownerRef="<<ai->m_ownerReferenceSpec<<"|ratio="<<std::fixed<<std::setprecision(2)<<currentRatio<<"|limited="<<limited<<"|spells="<<known<<"/"<<total;
+        std::ostringstream out;out<<"GMUI|PARTYBOT|guid="<<(ai->botEntry ? ai->botEntry->playerGUID : 0)<<"|name="<<(live?ai->me->GetName():"loading")<<"|class="<<(live?unsigned(ai->me->GetClass()):unsigned(ai->m_class))<<"|group="<<(live?unsigned(ai->me->GetSubGroup()):99)<<"|state="<<(closing ? "removing" : live ? "ready" : "loading")<<"|specId="<<ai->m_presetSpecId<<"|role="<<uint32(role)<<"|level="<<(live ? uint32(ai->me->GetLevel()) : 0)<<"|strategy="<<strategy<<"|p6="<<(live && Graduated(*ai))<<"|loadout="<<(live && LoadoutMatches(*ai))<<"|verified="<<(live && FullSpecKnown(*ai) ? 1 : 0)<<"|equipped="<<equipped<<"|ownerRef="<<ai->m_ownerReferenceSpec<<"|ratio="<<std::fixed<<std::setprecision(2)<<currentRatio<<"|limited="<<limited<<"|spells="<<known<<"/"<<total;
         ChatHandler(owner).SendSysMessage(out.str().c_str());
         if(live)
         {
@@ -475,4 +478,148 @@ void SendStatus(Player* owner)
     std::ostringstream out;out<<"GMUI|PARTYMETA|owned="<<bots.size()<<"|pending="<<PendingGroup(owner)<<"|ready="<<ready<<"|removing="<<removing<<"|p6Healers="<<actualHealers<<"|pendingP6Healers="<<(Healers(owner,true)-actualHealers);
     ChatHandler(owner).SendSysMessage(out.str().c_str());ChatHandler(owner).SendSysMessage("GMUI|DONE|partyStatus");
 }
+namespace {
+struct CachedRaid {
+    uint32 token=0,map=0,instance=0,created=0,profileMap=0;
+    unsigned ownerRole=0;
+    std::string signature;
+    std::vector<RaidBotPlanner::Spec> add;
+};
+std::map<uint64,CachedRaid> raidPlans;
+struct RaidOwnerRole {unsigned role;uint32 map,instance,profileMap,token;};
+std::map<uint64,RaidOwnerRole> raidOwnerRoles;
+bool RaidContext(Player* owner,std::string& result,bool allowWorld = false) {
+    if(!owner || owner->IsBot() || !owner->GetSession() || owner->GetSession()->GetSecurity()<SEC_ADMINISTRATOR){result="Administrator player required.";return false;}
+    if(owner->GetLevel()!=60 || !owner->IsAlive() || owner->IsInCombat() || owner->InBattleGround() || owner->InBattleGroundQueue() || owner->IsBeingTeleported() || owner->IsTaxiFlying()){result="Raid setup requires a living level-60 player outside combat, battleground, queue and taxi.";return false;}
+    bool supported=owner->GetMap()->IsDungeon() && RaidBotPlanner::Find(owner->GetMapId());
+    if(!supported && !(allowWorld && (owner->GetMapId()==0 || owner->GetMapId()==1))){result="Enter a supported dungeon or select a raid preset while on a continent.";return false;}
+    if(!OwnGroup(owner,result,true))return false;
+    if(PendingGroup(owner)){result="Wait for existing companions to finish loading.";return false;}
+    for(auto const* ai:sPlayerBotMgr.GetOwnedPartyBots(owner->GetObjectGuid(),true))if(ai->botEntry && ai->botEntry->requestRemoval){result="Wait for companion removal to finish.";return false;}
+    return true;
+}
+bool RaidRoster(Player* owner,unsigned ownerRole,std::vector<RaidBotPlanner::Spec>& roster,std::string& signature,std::string& result) {
+    std::map<uint64,unsigned> roles;
+    for(auto const* ai:sPlayerBotMgr.GetOwnedPartyBots(owner->GetObjectGuid()))if(Ready(*ai))roles[ai->me->GetGUID()]=unsigned(ai->GetRole());
+    std::vector<Player*> members;
+    if(Group* group=owner->GetGroup())for(auto const& m:group->GetMemberSlots()){
+        Player* p=ObjectAccessor::FindPlayer(m.guid);
+        if(!p || !p->IsInWorld() || p->GetMap()!=owner->GetMap() || p->IsInCombat() || p->GetLevel()!=60 || p->GetTeam()!=owner->GetTeam()){result="All existing members must be online, level 60, same faction and instance, and outside combat.";return false;}
+        members.push_back(p);
+    }else members.push_back(owner);
+    std::sort(members.begin(),members.end(),[](Player* a,Player* b){return a->GetGUID()<b->GetGUID();});
+    std::ostringstream key;key<<owner->GetMapId()<<':'<<owner->GetMap()->GetInstanceId();
+    for(Player* p:members){
+        unsigned role=p==owner?ownerRole:roles[p->GetGUID()];
+        if(!role){
+            // Infer other real players only from an actually learned talent in a trusted spec.
+            uint32 ref=0;OwnerRatio(p,ref);
+            auto it=sObjectMgr.GetPlayerPremadeSpecTemplates().find(ref);
+            bool talent=false;
+            if(it!=sObjectMgr.GetPlayerPremadeSpecTemplates().end())for(uint32 sid:it->second.spells)if(GetTalentSpellPos(sid)&&p->HasSpell(sid)){talent=true;break;}
+            if(!talent){result="Cannot infer an existing member role from learned talents; set that role before requesting a full preset.";return false;}
+            role=it->second.role;
+        }
+        roster.push_back({0,unsigned(p->GetClass()),role});key<<'/'<<p->GetGUID()<<':'<<unsigned(p->GetClass())<<':'<<role;
+        std::ostringstream line;line<<"GMUI|RAIDMEMBER|name="<<p->GetName()<<"|class="<<unsigned(p->GetClass())<<"|role="<<role;
+        ChatHandler(owner).SendSysMessage(line.str().c_str());
+    }
+    signature=key.str();return true;
+}
+}
+bool RaidPreview(Player* owner,unsigned role,std::string& result,uint32 profileMap) {
+    if(role<1||role>4){result="Select your own tank, healer, melee or ranged role.";return false;}
+    if(owner)raidPlans.erase(owner->GetGUID());
+    if(!RaidContext(owner,result,profileMap!=0))return false;
+    auto selected=RaidBotPlanner::Find(profileMap?profileMap:owner->GetMapId());
+    if(!selected){result="Unknown raid preset.";return false;}
+    if(owner->GetMap()->IsDungeon() && selected->map!=owner->GetMapId()){result="Current dungeon differs from selected preset.";return false;}
+    auto const& profile=*selected;
+    if(owner->GetMap()->IsDungeon() && profile.size>owner->GetMap()->GetMapEntry()->maxPlayers){result="Current map capacity is smaller than the preset.";return false;}
+    std::vector<RaidBotPlanner::Spec> pool,roster;std::string signature;
+    if(!RaidRoster(owner,role,roster,signature,result))return false;
+    auto const& specs=sObjectMgr.GetPlayerPremadeSpecTemplates();
+    for(auto const& mapping:Mappings()){
+        std::string reason;auto spec=specs.find(mapping.spec);
+        if(spec!=specs.end()&&Supported(owner,mapping,reason))pool.push_back({mapping.spec,unsigned(spec->second.requiredClass),unsigned(spec->second.role)});
+    }
+    uint32 token=urand(1,0x7FFFFFFF);
+    auto plan=RaidBotPlanner::Build(profile,owner->GetTeam()==HORDE,pool,roster,token);
+    if(!plan.error.empty()){result=plan.error;return false;}
+    uint32 limit=sWorld.getConfig(CONFIG_UINT32_PARTY_BOT_MAX_BOTS);
+    if(limit && roster.size()-1+plan.add.size()>limit){result="PartyBot.MaxBots is below the requested full-team size.";return false;}
+    if(owner->GetMap()->IsDungeon() && owner->GetMap()->GetPlayers().getSize()+plan.add.size()>profile.size){result="Other occupants leave insufficient instance capacity.";return false;}
+    uint32 now=WorldTimer::getMSTime();
+    for(auto it=raidPlans.begin();it!=raidPlans.end();)if(uint32(now-it->second.created)>60000)it=raidPlans.erase(it);else ++it;
+    raidPlans[owner->GetGUID()]={token,owner->GetMapId(),owner->GetMap()->GetInstanceId(),now,profile.map,role,signature,plan.add};
+    std::map<std::pair<unsigned,unsigned>,unsigned> counts;
+    for(auto s:plan.add)++counts[{s.cls,s.role}];
+    for(auto const& item:counts){std::ostringstream line;line<<"GMUI|RAIDADD|class="<<item.first.first<<"|role="<<item.first.second<<"|count="<<item.second;ChatHandler(owner).SendSysMessage(line.str().c_str());}
+    std::ostringstream line;line<<"GMUI|RAIDPLAN|token="<<token<<"|name="<<profile.name<<"|size="<<profile.size<<"|tanks="<<profile.tanks<<"|heals="<<profile.heals<<"|dps="<<(profile.size-profile.tanks-profile.heals)<<"|existing="<<roster.size()<<"|add="<<plan.add.size();
+    ChatHandler(owner).SendSysMessage(line.str().c_str());
+    result="Raid preview ready for 60 seconds; review roles before confirming.";return true;
+}
+bool RaidApply(Player* owner,uint32 token,std::string& result) {
+    if(!RaidContext(owner,result,true))return false;
+    auto it=raidPlans.find(owner->GetGUID());
+    if(it==raidPlans.end() || it->second.token!=token || uint32(WorldTimer::getMSTime()-it->second.created)>60000){result="Raid preview expired; request a new preview.";return false;}
+    CachedRaid plan=it->second;raidPlans.erase(it);
+    std::vector<RaidBotPlanner::Spec> roster;std::string signature;
+    if(!RaidRoster(owner,plan.ownerRole,roster,signature,result))return false;
+    if(signature!=plan.signature){result="Roster or instance changed; request a new preview.";return false;}
+    if(!owner->GetGroup()){
+        Group* group=new Group;
+        if(!group->Create(owner->GetObjectGuid(),owner->GetName())){delete group;result="Unable to create player group.";return false;}
+        sObjectMgr.AddGroup(group);
+    }
+    if(RaidBotPlanner::Find(plan.profileMap)->size>5 && !owner->GetGroup()->isRaidGroup())owner->GetGroup()->ConvertToRaid();
+    std::set<uint64> before;for(auto const* ai:sPlayerBotMgr.GetOwnedPartyBots(owner->GetObjectGuid(),true))if(ai->botEntry)before.insert(ai->botEntry->playerGUID);
+    unsigned queued=0;
+    // Healers first, so the existing last-slot safety gate is never bypassed.
+    std::stable_sort(plan.add.begin(),plan.add.end(),[](RaidBotPlanner::Spec a,RaidBotPlanner::Spec b){return (a.role==4)>(b.role==4);});
+    for(auto spec:plan.add){
+        if(!Queue(owner,spec.id,result,true)){
+            for(auto const* ai:sPlayerBotMgr.GetOwnedPartyBots(owner->GetObjectGuid(),true))if(ai->botEntry && !before.count(ai->botEntry->playerGUID))ai->botEntry->requestRemoval=true;
+            result="Raid batch cancelled; only this batch is being removed. "+result;return false;
+        }
+        ++queued;
+    }
+    raidOwnerRoles[owner->GetGUID()]={plan.ownerRole,plan.map,plan.instance,plan.profileMap,plan.token};
+    if(!queued)ArrangeRaid(owner);
+    result="Raid batch queued: "+std::to_string(queued)+" companions; inspect ready/loading counts. Boss mechanics are not implied.";return true;
+}
+void ArrangeRaid(Player* owner) {
+    Group* group=owner?owner->GetGroup():nullptr;if(!group||!group->isRaidGroup()||PendingGroup(owner)||owner->IsInCombat())return;
+    auto profile=RaidBotPlanner::Find(owner->GetMapId());
+    auto saved=raidOwnerRoles.find(owner->GetGUID());if(!profile&&saved!=raidOwnerRoles.end())profile=RaidBotPlanner::Find(saved->second.profileMap);
+    if(!profile||group->GetMembersCount()!=profile->size)return;
+    static std::map<uint64,std::string> arranged;
+    std::ostringstream arrangement;arrangement<<owner->GetMapId()<<':'<<owner->GetMap()->GetInstanceId();if(saved!=raidOwnerRoles.end())arrangement<<':'<<saved->second.token;
+    for(auto const& slot:group->GetMemberSlots())arrangement<<'/'<<slot.guid.GetRawValue();
+    if(arranged[owner->GetGUID()]==arrangement.str())return;
+    struct Member {Player* p;unsigned role;};std::vector<Member> members;
+    std::map<uint64,unsigned> roles;for(auto const* ai:sPlayerBotMgr.GetOwnedPartyBots(owner->GetObjectGuid()))if(Ready(*ai))roles[ai->me->GetGUID()]=unsigned(ai->GetRole());
+    for(auto const& slot:group->GetMemberSlots()){Player* p=ObjectAccessor::FindPlayer(slot.guid);if(!p||p->GetMap()!=owner->GetMap())return;members.push_back({p,roles[p->GetGUID()]});}
+    std::stable_sort(members.begin(),members.end(),[](Member a,Member b){auto rank=[](Member m){return m.p->GetClass()==CLASS_SHAMAN?0:m.role==ROLE_HEALER?1:m.role==ROLE_TANK?2:3;};return rank(a)<rank(b);});
+    unsigned groups=(profile->size+4)/5;std::array<unsigned,8> counts{};std::map<uint64,uint8> desired;
+    for(auto member:members){unsigned best=0;for(unsigned i=1;i<groups;++i)if(counts[i]<counts[best])best=i;desired[member.p->GetGUID()]=uint8(best);++counts[best];}
+    for(auto member:members){uint8 wanted=desired[member.p->GetGUID()];if(member.p->GetSubGroup()==wanted)continue;
+        if(group->HasFreeSlotSubGroup(wanted))group->ChangeMembersGroup(member.p,uint8(wanted));
+        else for(auto other:members)if(other.p->GetSubGroup()==wanted && desired[other.p->GetGUID()]!=wanted){group->SwapMembersGroup(member.p,other.p);break;}
+    }
+    arranged[owner->GetGUID()]=arrangement.str();
+    ChatHandler(owner).SendSysMessage("GMUI|OK|Raid roster ready; five-player subgroups balanced with shamans spread between groups. Verify special encounter duties before pulling.");
+}
+
+unsigned PreferredRole(Player const* player) {
+    if(!player)return 0;
+    auto chosen=raidOwnerRoles.find(player->GetGUID());
+    if(chosen!=raidOwnerRoles.end() && ((player->GetMapId()==chosen->second.map && player->GetMap()->GetInstanceId()==chosen->second.instance)||player->GetMapId()==chosen->second.profileMap))return chosen->second.role;
+    uint32 ref=0;OwnerRatio(player,ref);
+    auto const& specs=sObjectMgr.GetPlayerPremadeSpecTemplates();auto it=specs.find(ref);
+    if(it==specs.end())return 0;
+    for(uint32 sid:it->second.spells)if(GetTalentSpellPos(sid)&&player->HasSpell(sid))return unsigned(it->second.role);
+    return 0;
+}
+
 }

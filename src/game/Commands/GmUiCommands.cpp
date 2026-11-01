@@ -6,13 +6,20 @@
 #include "World.h"
 #include "ObjectMgr.h"
 #include "SpellMgr.h"
+#include "SpellAuras.h"
 #include "PlayerBotMatch.h"
 #include "PartyBotPreset.h"
 #include "GmItemBrowser.h"
 #include "GmItemMail.h"
+#include "GmSkillTools.h"
 #include "HonorMgr.h"
 #include "Map.h"
+#include "ObjectAccessor.h"
+#include "Util.h"
 #include "MapManager.h"
+#include "Config/Config.h"
+#include <fstream>
+#include <map>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
@@ -47,6 +54,21 @@ std::string Lower(std::string text)
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
     return text;
 }
+std::string LocalTele(char const* kind,uint32 id,std::string const& fallback) {
+    static std::map<std::pair<std::string,uint32>,std::string> names=[] {
+        std::map<std::pair<std::string,uint32>,std::string> values;
+        std::ifstream file(sConfig.GetStringDefault("GmTeleportNames.File","/workspace/vmangos/_install/etc/gm-teleport-zhCN.tsv"));
+        std::string line;
+        while(std::getline(file,line)){
+            std::istringstream input(line);std::string type,number,name;
+            if(!std::getline(input,type,'\t')||!std::getline(input,number,'\t')||!std::getline(input,name)||name.empty())continue;
+            char* end=nullptr;unsigned long key=std::strtoul(number.c_str(),&end,10);if(!end||*end||key>0xFFFFFFFFUL)continue;
+            values[{type,uint32(key)}]=name;
+        }
+        return values;
+    }();
+    auto found=names.find({kind,id});return found==names.end()?fallback:found->second;
+}
 struct SelfSelection {
     Player* player; ObjectGuid previous;
     explicit SelfSelection(Player* p) : player(p), previous(p->GetSelectionGuid()) { p->SetSelectionGuid(p->GetObjectGuid()); }
@@ -79,12 +101,24 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         if (m_session && m_session->GetPlayer()) m_session->GetPlayer()->SaveToDB();
         SendSysMessage((std::string("GMUI|OK|") + message).c_str()); return true;
     };
-    if (!m_session || m_session->GetSecurity() < SEC_ADMINISTRATOR || !m_session->GetPlayer())
-        return error("Administrator session required");
-    Player* self = m_session->GetPlayer();
     std::vector<std::string> words; std::istringstream input(args ? args : ""); std::string word;
     while (input >> word) words.push_back(word);
     if (words.empty()) return error("Action required");
+    // Console/SOAP gets one read-only inspection action; all mutations below still
+    // require an in-game administrator and are fixed to that session's own player.
+    if(words[0]=="inspect" && words.size()==2 && GetAccessLevel()>=SEC_ADMINISTRATOR)
+    {
+        std::string name=words[1];if(!normalizePlayerName(name))return error("Invalid character name");
+        Player* target=ObjectAccessor::FindPlayer(sObjectMgr.GetPlayerGuidByName(name));
+        if(!target || !target->IsInWorld())return error("Character must be online for live inspection");
+        std::vector<std::string> lines;GmSkillTools::Inspect(target,lines);
+        for(auto const& line:lines)SendSysMessage(line.c_str());
+        return true;
+    }
+    if (!m_session || m_session->GetSecurity() < SEC_ADMINISTRATOR || !m_session->GetPlayer())
+        return error("Administrator session required");
+    Player* self = m_session->GetPlayer();
+
     auto invoke = [this, self, &error, &ok](bool (ChatHandler::*method)(char*), std::string value) {
         SelfSelection selection(self);
         std::vector<char> text(value.begin(), value.end()); text.push_back(0);
@@ -92,6 +126,32 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         return ok("Action completed");
     };
     long n = 0, count = 0;
+    if(words.size()==2 && words[0]=="auras" && words[1]=="status"){
+        Unit* target=GetSelectedUnit();if(!target)target=self;
+        unsigned negative=0,limited=0,visible=0;
+        for(auto const& pair:target->GetSpellAuraHolderMap())if(!pair.second->IsPositive()){
+            ++negative;if(pair.second->IsAffectedByVisibleSlotLimit())++limited;
+            if(pair.second->GetAuraSlot()<MAX_AURAS)++visible;
+        }
+        std::ostringstream out;out<<"GMUI|AURACAP|limit="<<sWorld.getConfig(CONFIG_UINT32_DEBUFF_LIMIT)<<"|negative="<<negative<<"|limited="<<limited<<"|visible="<<visible;
+        SendSysMessage(out.str().c_str());return true;
+    }
+    if(words[0]=="skills")
+    {
+        std::vector<std::string> lines;std::string message;
+        if(!GmSkillTools::Execute(self,words,lines,message))return error(message.c_str());
+        for(auto const& line:lines)SendSysMessage(line.c_str());
+        return true;
+    }
+    if(words[0]=="supplies" && words.size()==2 && (words[1]=="food"||words[1]=="water"))
+    {
+        std::vector<uint32> candidates=words[1]=="food" ? std::vector<uint32>{5349,1113,1114,1487,8075,8076,22895} : std::vector<uint32>{5350,2288,2136,3772,8077,8078,8079};
+        ItemPrototype const* best=nullptr;
+        for(auto id:candidates)if(auto item=sObjectMgr.GetItemPrototype(id))
+            if(item->RequiredLevel<=self->GetLevel()&&(!best||item->RequiredLevel>best->RequiredLevel))best=item;
+        if(!best)return error("No conjured food or water for current level");
+        return invoke(&ChatHandler::HandleAddItemCommand,std::to_string(best->ItemId)+" 20");
+    }
     if (words[0] == "status" && words.size() == 1)
     {
         std::ostringstream out;
@@ -150,7 +210,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
     }
     if (words[0] == "classspells" && words.size() == 1)
     {
-        if (!invoke(&ChatHandler::HandleLearnAllMySpellsCommand, "")) return false;
+        GmSkillTools::LearnClass(self);
         // Equipment proficiency is an explicit part of the skill action, never gear equip.
         if (self->GetLevel() >= 40)
         {
@@ -165,8 +225,8 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         if (self->GetLevel() >= 20 && (self->GetClass() == CLASS_WARRIOR || self->GetClass() == CLASS_ROGUE || self->GetClass() == CLASS_HUNTER))
             if (!self->HasSpell(674)) self->LearnSpell(674,false,false);
         self->UpdateSkillsToMaxSkillsForLevel();
-        self->SaveToDB(); // Include explicit proficiency changes made after the native handler.
-        return true;
+        self->SaveToDB(); // Include explicit proficiency changes.
+        return ok("Player class spells learned; pet spells are separate");
     }
     if (words[0] == "tele" && words.size() >= 2)
     {
@@ -192,9 +252,12 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             if (query == "all" || query == "*" || query == "\"\"") query.clear();
             if (words[1] == "search")
             {
-                for (auto const& pair : sObjectMgr.GetGameTeleMap())
-                    if (query.empty() || Lower(pair.second.name).find(query) != std::string::npos || std::to_string(pair.first) == query)
-                        rows.push_back({pair.first,pair.second.mapId,pair.second.name,"point",category(pair.first,pair.second.mapId)});
+                bool chinese=sObjectMgr.GetLocaleForIndex(m_session->GetSessionDbLocaleIndex())==LOCALE_zhCN;
+                for (auto const& pair : sObjectMgr.GetGameTeleMap()) {
+                    std::string translated=LocalTele("point",pair.first,pair.second.name);
+                    if(query.empty() || Lower(pair.second.name).find(query)!=std::string::npos || Lower(translated).find(query)!=std::string::npos || std::to_string(pair.first)==query)
+                        rows.push_back({pair.first,pair.second.mapId,chinese?translated:pair.second.name,"point",category(pair.first,pair.second.mapId)});
+                }
             }
             else
             {
@@ -205,7 +268,9 @@ bool ChatHandler::HandleGmUiCommand(char* args)
                     MapEntry const* entry=sMapStorage.LookupEntry<MapEntry>(target->destination.mapId);
                     if (!entry || !entry->IsDungeon()) continue;
                     std::string name=entry->name ? entry->name : "Instance";
-                    if (!query.empty() && Lower(name).find(query) == std::string::npos) continue;
+                    std::string translated=LocalTele("map",target->destination.mapId,name);
+                    if(!query.empty() && Lower(name).find(query)==std::string::npos && Lower(translated).find(query)==std::string::npos)continue;
+                    if(sObjectMgr.GetLocaleForIndex(m_session->GetSessionDbLocaleIndex())==LOCALE_zhCN)name=translated;
                     rows.push_back({pair.first,target->destination.mapId,name,"entrance",entry->IsRaid() ? "raid" : "dungeon"});
                 }
             }
@@ -258,6 +323,18 @@ bool ChatHandler::HandleGmUiCommand(char* args)
     }
     if (words[0] == "party" && words.size() >= 2)
     {
+        if(words[1]=="raid" && (words.size()==4 || words.size()==5)) {
+            if(!Integer(words[3],1,0x7FFFFFFF,n))return error("Invalid raid role or preview token");
+            std::string result;bool done=false;
+            if(words[2]=="preview"){
+                long map=0;if(words.size()==5 && !Integer(words[4],1,65535,map))return error("Invalid raid preset map");
+                done=PartyPreset::RaidPreview(self,unsigned(n),result,uint32(map));
+            }
+            else if(words[2]=="apply")done=PartyPreset::RaidApply(self,uint32(n),result);
+            else return error("Expected party raid preview role or party raid apply token");
+            if(!done)return error(result.c_str());
+            SendSysMessage(("GMUI|OK|"+result).c_str());return true;
+        }
         if (words[1] == "specs" && words.size() == 2)
         {
             auto const& specs = sObjectMgr.GetPlayerPremadeSpecTemplates();

@@ -577,6 +577,7 @@ namespace BotMatch
         for (Team team : {ALLIANCE, HORDE})
         {
             uint32 humans = 0, humanHealers = 0, bots = 0, healers = 0, ready = 0, readyHealers = 0;
+            unsigned flagBots=0,midBots=0,flagHealers=0,midHealers=0;
             for (auto const& human : r->humans)
                 if (Player* player = sObjectAccessor.FindPlayer(human.first))
                     if (player->GetTeam() == team)
@@ -599,13 +600,19 @@ namespace BotMatch
                                 if (ai->m_initialized && ai->m_matchProfile && ai->m_matchProfile->requestId == r->profile->requestId)
                                 {
                                     ++ready;
+                                    if(player->GetBattleGround() && player->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS)
+                                    {
+                                        bool flag=ai->m_wsgSquad==BattleBotTactics::WsgSquad::Flag;
+                                        if(flag){++flagBots;if(ai->GetRole()==ROLE_HEALER)++flagHealers;}
+                                        else {++midBots;if(ai->GetRole()==ROLE_HEALER)++midHealers;}
+                                    }
                                     if (ai->GetRole() == ROLE_HEALER)
                                         ++readyHealers;
                                 }
                         }
                 }
             std::ostringstream out;
-            out << "GMUI|BGTEAM|team=" << uint32(team) << "|target=" << r->profile->targetPerTeam << "|humans=" << humans << "|humanHealers=" << humanHealers << "|bots=" << bots << "|healerTarget=" << r->profile->healersPerTeam << "|botHealers=" << healers << "|ready=" << ready << "|readyHealers=" << readyHealers;
+            out << "GMUI|BGTEAM|team=" << uint32(team) << "|target=" << r->profile->targetPerTeam << "|humans=" << humans << "|humanHealers=" << humanHealers << "|bots=" << bots << "|healerTarget=" << r->profile->healersPerTeam << "|botHealers=" << healers << "|ready=" << ready << "|readyHealers=" << readyHealers << "|flagBots=" << flagBots << "|midBots=" << midBots << "|flagHealers=" << flagHealers << "|midHealers=" << midHealers;
             lines.push_back(out.str());
         }
         return lines;

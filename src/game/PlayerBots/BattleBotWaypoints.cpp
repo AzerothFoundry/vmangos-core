@@ -1769,7 +1769,7 @@ void BattleBotAI::MoveToNextPoint()
     uint32 const lastPointInPath = m_movingInReverse ? 0 : ((*m_currentPath).size() - 1);
 
     if ((m_currentPoint == lastPointInPath) ||
-        (me->IsInCombat() && !ShouldIgnoreCombat()) || !me->IsAlive())
+        (me->IsInCombat() && !ShouldIgnoreCombat() && !m_wsgTravel) || !me->IsAlive())
     {
         // Path is over.
         ClearPath();
@@ -2153,29 +2153,7 @@ bool BattleBotAI::StartNewPathToObjective()
         }
         case BATTLEGROUND_WS:
         {
-            if (me->GetTeam() == HORDE)
-            {
-                if (me->HasAura(AURA_SILVERWING_FLAG))
-                    return StartNewPathToPosition(WS_FLAG_POS_HORDE, vPaths_WS);
-                if (!static_cast<BattleGroundWS*>(bg)->IsAllianceFlagPickedup())
-                {
-                    float const distance = me->GetDistance(WS_FLAG_POS_ALLIANCE);
-                    if (distance > 20.0f && distance < 300.0f)
-                        return StartNewPathToPosition(WS_FLAG_POS_ALLIANCE, vPaths_WS);
-                }
-            }
-            else
-            {
-                if (me->HasAura(AURA_WARSONG_FLAG))
-                    return StartNewPathToPosition(WS_FLAG_POS_ALLIANCE, vPaths_WS);
-                if (!static_cast<BattleGroundWS*>(bg)->IsHordeFlagPickedup())
-                {
-                    float const distance = me->GetDistance(WS_FLAG_POS_HORDE);
-                    if (distance > 20.0f && distance < 300.0f)
-                        return StartNewPathToPosition(WS_FLAG_POS_HORDE, vPaths_WS);
-                }
-            }
-            break;
+            return StartWarsongObjective();
         }
     }
 

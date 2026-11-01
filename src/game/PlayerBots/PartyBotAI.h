@@ -18,6 +18,7 @@
 #define MANGOS_PARTYBOTAI_H
 
 #include "CombatBotBaseAI.h"
+#include "PartyBotServices.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
 #include <map>
@@ -61,6 +62,9 @@ public:
     Unit* GetMarkedTarget(RaidTargetIcon mark) const;
     bool CanUseCrowdControl(SpellEntry const* pSpellEntry, Unit* pTarget) const;
     bool DrinkAndEat();
+    bool TryResurrectParty();
+    bool BuffRaidBlessings();
+    void ConfigureRaidSupport();
     bool ShouldAutoRevive() const;
     bool IsValidDistancingTarget(Unit* pTarget, Unit* pEnemy);
     Unit* GetDistancingTarget(Unit* pEnemy);
@@ -120,6 +124,8 @@ public:
     std::map<uint8, std::pair<uint32,uint32>> m_presetChosenItems;
     bool m_presetLimited = false;
     std::string m_presetReport;
+    PartyBotServiceState m_service;
+    bool m_quickRaid = false;
     bool m_resetSpellData = false;
 };
 

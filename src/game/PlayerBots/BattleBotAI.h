@@ -67,6 +67,9 @@ public:
     Unit* SelectTacticalTarget(Unit* except = nullptr) const;
     bool UpdateTacticalTarget();
     bool IsValidHostileTarget(Unit const* target) const;
+    void RefreshWarsongTask();
+    bool UpdateWarsongMovement();
+    bool StartWarsongObjective();
     void RefreshArathiGuardAssignment();
     bool UpdateArathiGuardMovement();
     bool FindAndHealInjuredAlly(float selfHealPercent = 100.0f, float groupHealPercent = 100.0f);
@@ -120,6 +123,14 @@ public:
     bool m_arathiGuardChanged = false;
     Position m_arathiGuardAnchor;
     uint64 m_lastTacticalSwitch = 0;
+    BattleBotTactics::WsgSquad m_wsgSquad = BattleBotTactics::WsgSquad::Midfield;
+    BattleBotTactics::WsgTask m_wsgTask = BattleBotTactics::WsgTask::Midfield;
+    bool m_wsgGoalValid = false;
+    bool m_wsgTravel = false;
+    Position m_wsgGoal;
+    Position m_wsgPathGoal;
+    uint64 m_wsgRepathAt = 0;
+    ObjectGuid m_wsgCarrier;
 
 
     // Movement System
@@ -136,6 +147,7 @@ public:
     bool m_movingInReverse = false;
     uint32 m_currentPoint = 0;
     BattleBotPath* m_currentPath = nullptr;
+    bool m_wsgOpeningDone = false;
     uint8 m_waitingSpot = BB_WSG_WAIT_SPOT_SPAWN;
 };
 

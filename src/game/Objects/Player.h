@@ -1417,6 +1417,11 @@ class Player final: public Unit
         uint32 CalculateTalentsPoints() const;
         void SendTalentWipeConfirm(ObjectGuid trainerGuid) const;
     public:
+        float GetBaseHealthRegenPerTick() const { return GetRegenHPPerSpirit(); }
+        float GetNaturalManaRegenPerSecond(bool interrupted) const { return interrupted ? m_modManaRegenInterrupt : m_modManaRegen; }
+        uint64 GetCreationTime() const { return uint64(m_createTime); }
+        uint32 GetUsedTalentPoints() const { return m_usedTalentCount; }
+        uint32 GetTalentPointLimit() const { return CalculateTalentsPoints(); }
         uint32 GetFreeTalentPoints() const { return GetUInt32Value(PLAYER_CHARACTER_POINTS1); }
         void SetFreeTalentPoints(uint32 points) { SetUInt32Value(PLAYER_CHARACTER_POINTS1, points); }
         bool ResetTalents(bool noCost = false);

@@ -27,6 +27,14 @@ std::string Safe(std::string text) {
 bool Kind(ItemPrototype const* item,std::string const& kind) {
     if(kind=="all")return true;
     if(kind=="gear")return item->Class==ITEM_CLASS_ARMOR||item->Class==ITEM_CLASS_WEAPON;
+    if(kind=="waist")return item->InventoryType==INVTYPE_WAIST;
+    if(kind=="wrist")return item->InventoryType==INVTYPE_WRISTS;
+    if(kind=="feet")return item->InventoryType==INVTYPE_FEET;
+    if(kind=="head")return item->InventoryType==INVTYPE_HEAD;
+    if(kind=="shoulder")return item->InventoryType==INVTYPE_SHOULDERS;
+    if(kind=="chest")return item->InventoryType==INVTYPE_CHEST||item->InventoryType==INVTYPE_ROBE;
+    if(kind=="hands")return item->InventoryType==INVTYPE_HANDS;
+    if(kind=="legs")return item->InventoryType==INVTYPE_LEGS;
     if(kind=="neck")return item->InventoryType==INVTYPE_NECK;
     if(kind=="rings")return item->InventoryType==INVTYPE_FINGER;
     if(kind=="cloak")return item->InventoryType==INVTYPE_CLOAK;
@@ -43,7 +51,7 @@ bool GmItemBrowser::Search(Player* gm,std::vector<std::string> const& words,std:
     if(!gm||!gm->GetSession()||words.size()<9){error="Expected items search min max quality kind class page req|ilvl [name]";return false;}
     long min,max,quality,cls,page;
     if(!Number(words[2],0,100,min)||!Number(words[3],0,100,max)||min>max||!Number(words[4],-1,6,quality)||!Number(words[6],0,11,cls)||cls==6||cls==10||!Number(words[7],1,10000,page)||(words[8]!="req"&&words[8]!="ilvl")) {error="Invalid item browse limits";return false;}
-    auto const& kind=words[5];if(kind!="all"&&kind!="gear"&&kind!="bags"&&kind!="materials"&&kind!="neck"&&kind!="rings"&&kind!="cloak"&&kind!="trinkets"&&kind!="weapons"&&kind!="offhand"&&kind!="wand"){error="Invalid item category";return false;}
+    auto const& kind=words[5];if(kind!="all"&&kind!="gear"&&kind!="bags"&&kind!="materials"&&kind!="neck"&&kind!="rings"&&kind!="cloak"&&kind!="trinkets"&&kind!="weapons"&&kind!="offhand"&&kind!="wand"&&kind!="waist"&&kind!="wrist"&&kind!="feet"&&kind!="head"&&kind!="shoulder"&&kind!="chest"&&kind!="hands"&&kind!="legs"){error="Invalid item category";return false;}
     std::string query;for(size_t i=9;i<words.size();++i){if(!query.empty())query+=' ';query+=words[i];}
     std::wstring needle;if(!Utf8toWStr(query,needle)){error="Invalid item search text";return false;}wstrToLower(needle);
     int locale=gm->GetSession()->GetSessionDbLocaleIndex();

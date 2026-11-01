@@ -3,6 +3,7 @@
 //   src/game/PlayerBots/BattleBotTactics.cpp tests/battle_bot_tactics_test.cpp -o /tmp/battle_bot_tactics_test
 #include "BattleBotTactics.h"
 #include <cassert>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -38,6 +39,41 @@ int main()
     owned[1]=false;auto lost=AssignGuards(owned,replaced,{a,b,c});assert(lost[1]==0);
     auto shortage=AssignGuards({{true,true,true,true,true}},Assignments{}, {a});
     unsigned count=0;for(auto guid:shortage)if(guid){++count;assert(guid==10);}assert(count==1);
+    assert(WsgPriority(true,true,true)==0);
+    assert(WsgPriority(false,true,true)==1);
+    assert(WsgPriority(false,false,true)==2);
+    assert(WsgPriority(false,false,false)==3);
+    assert(WsgAttackAllowed(false,false,50));
+    assert(WsgAttackAllowed(true,true,10));assert(!WsgAttackAllowed(true,true,10.01f));
+    assert(!WsgAttackAllowed(true,false,2));assert(!WsgAttackAllowed(false,true,NAN));
+    assert(WsgStandOff(WsgTask::Recover,true)==25 && WsgStandOff(WsgTask::Recover,false)==10);
+    assert(WsgStandOff(WsgTask::Recover,true,true)==3 && WsgStandOff(WsgTask::Recover,false,true)==3);
+    assert(WsgStandOff(WsgTask::Escort,true)==18 && WsgStandOff(WsgTask::Midfield,true)==28);
+    Rank flag{1,WsgPriority(true,false,false),9,false,0};
+    Rank carrierAttacker{2,WsgPriority(false,true,true),0,false,0};
+    Rank playerAttacker{3,WsgPriority(false,false,true),0,true,9999};
+    assert(Better(flag,carrierAttacker) && Better(carrierAttacker,playerAttacker));
+    assert(ShouldSwitch(flag,playerAttacker,0));
+    std::vector<WsgCandidate> roster={{1,1,false},{2,8,false},{3,9,false},{4,4,false},{5,11,false},{6,3,false},{7,7,false},{8,1,false},{9,5,true},{10,11,true}};
+    auto squads=AssignWsgSquads(roster);
+    unsigned flagCount=0,midCount=0,flagHeal=0,midHeal=0;
+    for(auto const& c:roster)if(squads.at(c.guid)==WsgSquad::Flag){++flagCount;if(c.healer)++flagHeal;}else{++midCount;if(c.healer)++midHeal;}
+    assert(flagCount==5 && midCount==5 && flagHeal==1 && midHeal==1);
+    assert(squads.at(4)==WsgSquad::Flag && squads.at(5)==WsgSquad::Flag && squads.at(6)==WsgSquad::Flag);
+    std::reverse(roster.begin(),roster.end());assert(AssignWsgSquads(roster)==squads);
+    assert(AssignWsgSquads({}).empty());
+    assert(AssignWsgSquads({{1,1,false}}).at(1)==WsgSquad::Flag);
+    auto odd=AssignWsgSquads({{1,1,false},{2,1,false},{3,1,false},{4,5,true},{5,7,true}});
+    unsigned oddFlags=0;for(auto const& a:odd)if(a.second==WsgSquad::Flag)++oddFlags;assert(oddFlags==3);
+    assert(PlanWsgTask(WsgSquad::Flag,false,false,false)==WsgTask::Capture);
+    assert(PlanWsgTask(WsgSquad::Midfield,false,false,false)==WsgTask::Midfield);
+    assert(PlanWsgTask(WsgSquad::Flag,false,false,true)==WsgTask::Recover);
+    assert(PlanWsgTask(WsgSquad::Midfield,false,false,true)==WsgTask::Midfield);
+    assert(PlanWsgTask(WsgSquad::Flag,false,true,true)==WsgTask::Recover);
+    assert(PlanWsgTask(WsgSquad::Midfield,false,true,true)==WsgTask::Midfield);
+    assert(PlanWsgTask(WsgSquad::Flag,false,true,true,2)==WsgTask::Escort);
+    assert(PlanWsgTask(WsgSquad::Flag,false,true,true,4)==WsgTask::Midfield);
+    assert(PlanWsgTask(WsgSquad::Flag,true,true,true)==WsgTask::Return);
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);

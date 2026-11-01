@@ -5,6 +5,53 @@
 #include <set>
 namespace BattleBotTactics
 {
+unsigned WsgPriority(bool enemyCarrier,bool carrierThreat,bool humanThreat)
+{
+    return enemyCarrier ? 0 : carrierThreat ? 1 : humanThreat ? 2 : 3;
+}
+bool WsgAttackAllowed(bool healer,bool threatensSelf,float distance)
+{
+    return std::isfinite(distance) && (!healer || (threatensSelf && distance<=10.0f));
+}
+float WsgStandOff(WsgTask task,bool healer,bool droppedFlag)
+{
+    if(task==WsgTask::Recover && droppedFlag)return 3.0f;
+    if(task==WsgTask::Midfield)return healer ? 28.0f : 18.0f;
+    if(task==WsgTask::Recover)return healer ? 25.0f : 10.0f;
+    return healer ? 18.0f : 10.0f;
+}
+std::map<Guid,WsgSquad> AssignWsgSquads(std::vector<WsgCandidate> candidates)
+{
+    // Roles use the whole roster, including dead members, so resurrection does
+    // not shuffle both squads. Only joining/leaving can change the assignment.
+    auto fast=[](unsigned cls){return cls==11 || cls==4 || cls==3;};
+    std::sort(candidates.begin(),candidates.end(),[&](WsgCandidate const& a,WsgCandidate const& b){
+        if(a.healer!=b.healer)return a.healer;
+        if(fast(a.playerClass)!=fast(b.playerClass))return fast(a.playerClass);
+        return a.guid<b.guid;
+    });
+    candidates.erase(std::unique(candidates.begin(),candidates.end(),[](WsgCandidate const& a,WsgCandidate const& b){return a.guid==b.guid;}),candidates.end());
+    std::map<Guid,WsgSquad> result;
+    unsigned flagCapacity=(candidates.size()+1)/2,midCapacity=candidates.size()/2;
+    unsigned flags=0,mids=0,flagHealers=0,midHealers=0;
+    for(auto const& c:candidates)
+    {
+        bool flag=c.healer ? (flags<flagCapacity && (mids>=midCapacity || flagHealers<=midHealers)) : flags<flagCapacity;
+        result[c.guid]=flag ? WsgSquad::Flag : WsgSquad::Midfield;
+        if(flag){++flags;if(c.healer)++flagHealers;}
+        else {++mids;if(c.healer)++midHealers;}
+    }
+    return result;
+}
+WsgTask PlanWsgTask(WsgSquad squad,bool carrying,bool friendlyCarrier,bool ownFlagAway,unsigned flagIndex)
+{
+    if(carrying)return WsgTask::Return;
+    if(squad==WsgSquad::Midfield)return WsgTask::Midfield;
+    if(ownFlagAway && flagIndex<2)return WsgTask::Recover;
+    if(friendlyCarrier)return flagIndex<4 ? WsgTask::Escort : WsgTask::Midfield;
+    return WsgTask::Capture;
+}
+
 unsigned DistanceBucket(float distance)
 {
     return std::isfinite(distance) ? unsigned(std::max(0.0f,distance)/5.0f) : std::numeric_limits<unsigned>::max();
