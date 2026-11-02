@@ -1,4 +1,6 @@
 #include "RaidCoordination.h"
+#include "PvPCombatPolicy.h"
+#include "BattleBotPolicyRuntime.h"
 #include "PartyBotAI.h"
 #include "McBotTactics.h"
 #include "TemporarySummon.h"
@@ -111,6 +113,49 @@ bool ChatHandler::HandleGmUiCommand(char* args)
     std::vector<std::string> words; std::istringstream input(args ? args : ""); std::string word;
     while (input >> word) words.push_back(word);
     if (words.empty()) return error("Action required");
+    // Global policy management is fixed-path, administrator-only and never selects or saves a character.
+    if(words.size()>=2 && words[0]=="pvp" && words[1]=="policy")
+    {
+        if(GetAccessLevel()<SEC_ADMINISTRATOR) return error("Administrator policy access required");
+        BattleBotPolicyRuntime::EnsureConfigured();
+        if(words.size()<3) return error("pvp policy status/reload/save/enable/show/set/explain");
+        std::string const& op=words[2];
+        auto result=[&](PvPCombatPolicy::Result const& r) {
+            if(!r.ok)return error(r.message.c_str());
+            SendSysMessage((std::string("GMUI|OK|PVP policy: ")+r.message).c_str());
+            SendSysMessage((std::string("GMUI|PVPPOLICY|")+PvPCombatPolicy::Status()).c_str());
+            SendSysMessage("GMUI|DONE|pvp_policy");return true;
+        };
+        if(op=="status" && words.size()==3) {
+            PvPCombatPolicy::Poll();
+            SendSysMessage((std::string("GMUI|PVPPOLICY|")+PvPCombatPolicy::Status()).c_str());
+            SendSysMessage("GMUI|DONE|pvp_policy");return true;
+        }
+        if(op=="reload" && words.size()==3)return result(PvPCombatPolicy::Reload());
+        if(op=="save" && words.size()==3)return result(PvPCombatPolicy::Save());
+        if(op=="enable" && words.size()==4) {
+            if(words[3]!="on" && words[3]!="off")return error("Policy enable requires on/off");
+            return result(PvPCombatPolicy::SetEnabled(words[3]=="on"));
+        }
+        if(op=="show" && words.size()==4) {
+            auto json=PvPCombatPolicy::RuleJson(words[3]);
+            if(json.empty())return error("Unknown policy rule id");
+            SendSysMessage((std::string("GMUI|PVPRULE|")+json).c_str());
+            SendSysMessage("GMUI|DONE|pvp_policy");return true;
+        }
+        if(op=="set" && words.size()>=6) {
+            std::string value=words[5];for(size_t i=6;i<words.size();++i)value+=' '+words[i];
+            return result(PvPCombatPolicy::Patch(words[3],words[4],value));
+        }
+        if(op=="explain" && words.size()==4) {
+            std::string name=words[3];if(!normalizePlayerName(name))return error("Invalid policy actor name");
+            Player* target=ObjectAccessor::FindPlayerByName(name.c_str());
+            if(!target || !target->IsInWorld())return error("Policy actor must be online");
+            SendSysMessage((std::string("GMUI|PVPDECISION|")+BattleBotPolicyRuntime::Explain(target)).c_str());
+            SendSysMessage("GMUI|DONE|pvp_policy");return true;
+        }
+        return error("Invalid fixed-path policy operation or argument count");
+    }
     // Console/SOAP gets one read-only inspection action; all mutations below still
     // require an in-game administrator and are fixed to that session's own player.
     if(words[0]=="inspect" && words.size()==2 && GetAccessLevel()>=SEC_ADMINISTRATOR)

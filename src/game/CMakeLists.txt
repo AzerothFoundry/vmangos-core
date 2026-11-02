@@ -202,6 +202,8 @@ set (game_SRCS
     PlayerBots/PartyBotServices.cpp
     PlayerBots/CombatBotBaseAI.cpp
     PlayerBots/BattleBotAI.cpp
+    PlayerBots/PvPCombatPolicy.cpp
+    PlayerBots/BattleBotPolicyRuntime.cpp
     PlayerBots/BattleBotTactics.cpp
     PlayerBots/BattleBotWaypoints.cpp
     PlayerBots/PlayerBotAI.cpp
