@@ -66,3 +66,18 @@ one may the first fully validated corner staging point be used. This does not
 remove any landing height, liquid, threat or navigation check. BOSSCHECKPATH adds
 `failedSegment` (1-based endpoint index) and `corner` (selected fallback indicator).
 Empty paths are rejected without calling PathInfo::Length on an empty container.
+
+Native aggro distance correction: BasicAI::MoveInLineOfSight and
+NearestHostileUnitInAggroRangeCheck pass SizeFactor::None to the distance test.
+GetAttackDistance is therefore already the center-to-center aggro radius; adding
+combat reach and bounding radius again incorrectly excludes legitimate staging
+points. Static and loaded threat checks now use native aggro distance plus an
+explicit 3-yard staging margin, plus static wander radius where applicable.
+
+Sampling uses 448 bounded candidates: 10–75 yards every 5 yards, 32 directions.
+PathInfo::setPathLengthLimit divides its argument by the 2-yard smooth step and
+caps point count at 256; it is not an actual path-length measurement. Staging now
+allows that native maximum point budget (argument 512), while independently
+requiring actual path length at most 320 yards. Complete normal paths, endpoint
+accuracy and every segment collision test remain required. Partial paths never
+become valid merely because their endpoint is near the candidate.

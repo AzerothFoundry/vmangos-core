@@ -3,6 +3,9 @@
 #include <cassert>
 using namespace GmInstanceBoss;
 int main() {
+ assert(AggroStagingClearance(21.f)==24.f); // Native center distance + margin, no repeated hitbox.
+ assert(AggroStagingClearance(5.f)==8.f);
+ assert(AggroStagingClearance(0.f)==0.f);
  FactionTemplateEntry racial{}, gm35{}, enemy{}, friendly{};
  racial.ID=1; racial.faction=1; racial.ourMask=1;
  gm35.ID=35; gm35.faction=0;

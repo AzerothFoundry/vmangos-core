@@ -73,9 +73,7 @@ inline float StaticAggro(Player* self,CreatureData const& spawn)
         if(info->detection_range<1)continue;
         int difference=std::max(-MAX_LEVEL_DIFF_FOR_AGGRO_RANGE,int(self->GetLevel())-int(info->rank==3?std::max(info->level_max,self->GetLevel()+3):info->level_max));
         float range=std::max(std::min(info->detection_range,5.f),info->detection_range-float(difference)+self->GetTotalAuraModifier(SPELL_AURA_MOD_DETECTED_RANGE));
-        float reach=0;
-        for(uint32 display:info->display_id) if(auto model=sObjectMgr.GetCreatureDisplayInfoAddon(display))reach=std::max(reach,model->combat_reach+model->bounding_radius);
-        result=std::max(result,range*sWorld.getConfig(CONFIG_FLOAT_RATE_CREATURE_AGGRO)+reach+3);
+        result=std::max(result,AggroStagingClearance(range*sWorld.getConfig(CONFIG_FLOAT_RATE_CREATURE_AGGRO)));
     }
     return result;
 }
@@ -97,9 +95,9 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
     auto actors=map->GetLoadedCreatures();
     bool bossPresent=std::any_of(actors.begin(),actors.end(),[&](Creature* c){return c->GetEntry()==boss.data->creature_id[0];});
     bool haveCorner=false;Movement::Vector3 corner;
-    for(float radius : {10.f,15.f,20.f,25.f,30.f,40.f,55.f,65.f,75.f}) for(unsigned i=0;i<16;++i) {
+    for(float radius=10;radius<=75;radius+=5) for(unsigned i=0;i<32;++i) {
         ++d.candidates;
-        float angle=p.o+float(i)*float(M_PI)/8;
+        float angle=p.o+float(i)*float(M_PI)/16;
         float x=p.x+radius*std::cos(angle),y=p.y+radius*std::sin(angle);
         if(!CollisionDataPresent(self->GetMapId(),x,y)){++d.mapMissing;continue;}
         float z=map->GetHeight(x,y,p.z+3,true,10);
@@ -121,18 +119,18 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
             if(!c->IsAlive())continue;
             bool hostile=self->IsGameMaster()?ThreatFactionHostile(c->GetFactionTemplateEntry(),ThreatFaction(self)):c->IsHostileTo(self);
             if(!hostile)continue;
-            float aggro=c->GetAttackDistance(self)+c->GetCombatReach()+c->GetObjectBoundingRadius()+3;
+            float aggro=AggroStagingClearance(c->GetAttackDistance(self));
             if(std::abs(z-c->GetPositionZ())<20 && std::hypot(x-c->GetPositionX(),y-c->GetPositionY())<aggro){if(!d.firstBlock){d.firstBlock=c->GetEntry();d.firstAggro=aggro;}++d.actorAggro;blocked=true;break;}
         }
         if(blocked)continue;
         // Native navigation must prove reachability before considering visual preference.
-        PathInfo path(self); path.ExcludeSteepSlopes(); path.setPathLengthLimit(120);
+        PathInfo path(self); path.ExcludeSteepSlopes(); path.setPathLengthLimit(512);
         Movement::Vector3 start(p.x,p.y,p.z),end(x,y,z);
         bool calculated=path.calculate(start,end,false,false);
         bool usable=calculated && path.getPath().size()>=2;
         float endpointError=usable?(path.getActualEndPosition()-end).length():-1.f;
         float pathLength=usable?path.Length():0.f;
-        if(!usable || path.getPathType()!=PATHFIND_NORMAL || endpointError>1 || pathLength>120){
+        if(!usable || path.getPathType()!=PATHFIND_NORMAL || endpointError>1 || pathLength>320){
             if(!d.path){d.firstPathType=path.getPathType();d.firstPathLength=pathLength;d.firstPathError=endpointError;}
             ++d.path;continue;
         }
