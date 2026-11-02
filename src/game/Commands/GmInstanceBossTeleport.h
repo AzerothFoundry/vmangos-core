@@ -2,6 +2,7 @@
 #ifndef GM_INSTANCE_BOSS_TELEPORT_H
 #define GM_INSTANCE_BOSS_TELEPORT_H
 #include "GmInstanceBossCatalog.h"
+#include "GmInstanceBossAnchors.h"
 #include "PathFinder.h"
 #include "GridSearchers.h"
 #include "VMapFactory.h"
@@ -23,18 +24,11 @@ inline bool Registered(uint32 map,uint32 entry)
     for (auto const& row : GmInstanceBossCatalog) if(row.map==map && row.entry==entry) return true;
     return false;
 }
-struct CatalogCreature {
-    uint32 map;
-    bool operator()(Creature* c) const { return Registered(map,c->GetEntry()); }
-};
 inline std::map<uint32,Creature*> LoadedBosses(Player* self)
 {
-    std::list<Creature*> creatures; CatalogCreature check{self->GetMapId()};
-    MaNGOS::CreatureListSearcher<CatalogCreature> searcher(creatures,check);
-    // Entire map coordinate bounds; no-create traversal never loads encounter grids.
-    Cell::VisitAllObjects(0.f,0.f,self->GetMap(),searcher,50000,true);
     std::map<uint32,Creature*> result;
-    for(auto c:creatures) {
+    for(auto c:self->GetMap()->GetLoadedCreatures()) {
+        if(!Registered(self->GetMapId(),c->GetEntry()))continue;
         auto found=result.find(c->GetEntry());
         if(found==result.end() || c->GetObjectGuid()<found->second->GetObjectGuid()) result[c->GetEntry()]=c;
     }
@@ -45,13 +39,37 @@ inline Spawn const* Anchor(std::vector<Spawn> const& spawns,uint32 entry)
     for(auto const& spawn:spawns) if(spawn.data->HasCreatureId(entry)) return &spawn;
     return nullptr;
 }
-struct NearbyCreature {
-    float x,y,z;
-    bool operator()(Creature* c) const {
-        return c->IsAlive() && std::abs(c->GetPositionZ()-z)<20 &&
-            std::hypot(c->GetPositionX()-x,c->GetPositionY()-y)<50+c->GetCombatReach();
+inline bool Fallback(std::vector<Spawn> const& spawns,uint32 map,uint32 entry,CreatureData& target)
+{
+    for(auto const& row:GmInstanceBossAnchors) if(row.map==map && row.entry==entry) {
+        if(row.parent) {
+            auto parent=Anchor(spawns,row.parent);if(!parent)return false;
+            target=*parent->data;
+        } else {
+            target.position.mapId=map;target.position.x=row.x;target.position.y=row.y;target.position.z=row.z;target.position.o=row.o;
+        }
+        target.creature_id.fill(0);target.creature_id[0]=entry;
+        return true;
     }
-};
+    return false;
+}
+inline float StaticAggro(Player* self,CreatureData const& spawn)
+{
+    float result=0;
+    for(uint32 id:spawn.creature_id) {
+        auto info=sObjectMgr.GetCreatureTemplate(id);if(!info)continue;
+        auto faction=sObjectMgr.GetFactionTemplateEntry(info->faction);
+        auto playerFaction=self->GetFactionTemplateEntry();
+        if(faction && playerFaction && !faction->IsHostileTo(*playerFaction))continue;
+        if(info->detection_range<1)continue;
+        int difference=std::max(-MAX_LEVEL_DIFF_FOR_AGGRO_RANGE,int(self->GetLevel())-int(info->rank==3?std::max(info->level_max,self->GetLevel()+3):info->level_max));
+        float range=std::max(std::min(info->detection_range,5.f),info->detection_range-float(difference)+self->GetTotalAuraModifier(SPELL_AURA_MOD_DETECTED_RANGE));
+        float reach=0;
+        for(uint32 display:info->display_id) if(auto model=sObjectMgr.GetCreatureDisplayInfoAddon(display))reach=std::max(reach,model->combat_reach+model->bounding_radius);
+        result=std::max(result,range*sWorld.getConfig(CONFIG_FLOAT_RATE_CREATURE_AGGRO)+reach+3);
+    }
+    return result;
+}
 inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& spawns,Movement::Vector3& found)
 {
     Map* map=self->GetMap();
@@ -62,27 +80,30 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
     // A living, patrolling or fighting boss can no longer be assumed at its spawn.
     Creature* loaded=map->GetCreature(boss.data->GetObjectGuid(boss.guid));
     if(loaded && loaded->IsInCombat()) return false;
-    for(float radius : {55.f,65.f,75.f}) for(unsigned i=0;i<16;++i) {
+    auto actors=map->GetLoadedCreatures();
+    bool bossPresent=std::any_of(actors.begin(),actors.end(),[&](Creature* c){return c->GetEntry()==boss.data->creature_id[0];});
+    for(float radius : {10.f,15.f,20.f,25.f,30.f,40.f,55.f,65.f,75.f}) for(unsigned i=0;i<16;++i) {
         float angle=p.o+float(i)*float(M_PI)/8;
         float x=p.x+radius*std::cos(angle),y=p.y+radius*std::sin(angle);
         if(!MapManager::ExistMapAndVMap(self->GetMapId(),x,y))continue;
         float z=map->GetHeight(x,y,p.z+3,true,10);
-        float collisionGround=vm->getHeight(self->GetMapId(),x,y,p.z+3,10);
-        if(!std::isfinite(collisionGround) || std::abs(collisionGround-z)>1)continue;
         if(!std::isfinite(z) || std::abs(z-p.z)>6 || !MapManager::IsValidMapCoord(self->GetMapId(),x,y,z)) continue;
+        if(!bossPresent && std::hypot(x-p.x,y-p.y)<StaticAggro(self,*boss.data))continue;
         bool blocked=false;
         for(auto const& spawn:spawns) {
-            auto const& q=spawn.data->position;
-            if(std::abs(z-q.z)<20 && std::hypot(x-q.x,y-q.y)<50+spawn.data->wander_distance) {blocked=true;break;}
             Creature* c=map->GetCreature(spawn.data->GetObjectGuid(spawn.guid));
-            if(c && c->IsAlive() && std::abs(z-c->GetPositionZ())<20 && std::hypot(x-c->GetPositionX(),y-c->GetPositionY())<50+c->GetCombatReach()) {blocked=true;break;}
+            if(c)continue; // Current live/dead position and faction supersede the spawn footprint.
+            auto const& q=spawn.data->position;
+            float aggro=StaticAggro(self,*spawn.data);
+            if(aggro>0 && std::abs(z-q.z)<20 && std::hypot(x-q.x,y-q.y)<aggro+spawn.data->wander_distance) {blocked=true;break;}
         }
-        if(blocked) continue;
-        // Search already loaded cells only, including summoned creatures. Never force grid/Boss loading.
-        std::list<Creature*> creatures; NearbyCreature check{x,y,z};
-        MaNGOS::CreatureListSearcher<NearbyCreature> searcher(creatures,check);
-        Cell::VisitAllObjects(x,y,map,searcher,100,true);
-        if(!creatures.empty())continue;
+        if(blocked)continue;
+        for(auto c:actors) {
+            if(!c->IsAlive() || !c->IsHostileTo(self))continue;
+            float aggro=c->GetAttackDistance(self)+c->GetCombatReach()+c->GetObjectBoundingRadius()+3;
+            if(std::abs(z-c->GetPositionZ())<20 && std::hypot(x-c->GetPositionX(),y-c->GetPositionY())<aggro){blocked=true;break;}
+        }
+        if(blocked)continue;
         // Reject walls/closed doors and incomplete, shortcut or non-navmesh paths.
         if(!map->isInLineOfSight(p.x,p.y,p.z+1.5f,x,y,z+1.5f,true,false))continue;
         PathInfo path(self); path.ExcludeSteepSlopes(); path.setPathLengthLimit(120);

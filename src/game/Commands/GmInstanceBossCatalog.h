@@ -331,5 +331,6 @@ static GmInstanceBossEntry const GmInstanceBossCatalog[] = {
     {533, 15928}, // Thaddius
     {533, 15989}, // Sapphiron
     {533, 15990}, // Kel'Thuzad
+    {230, 9543}, // Ribbly Screwspigot (native quest/miniboss)
 };
 #endif

@@ -307,8 +307,9 @@ bool ChatHandler::HandleGmUiCommand(char* args)
                     int locale=m_session->GetSessionDbLocaleIndex();
                     if(auto loc=sObjectMgr.GetCreatureLocale(id))
                         if(locale>=0 && size_t(locale)<loc->Name.size() && !loc->Name[locale].empty()) name=loc->Name[locale];
-                    bool available=loaded.count(id) || GmInstanceBoss::Anchor(spawns,id)!=nullptr;
-                    std::ostringstream row;row<<"GMUI|BOSS|id="<<id<<"|name="<<SafeField(name)<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId()<<"|available="<<available<<"|reason="<<(loaded.count(id)?"loaded_boss":available?"static_spawn":"no_static_spawn");
+                    CreatureData fallback;bool scripted=GmInstanceBoss::Fallback(spawns,self->GetMapId(),id,fallback);
+                    bool available=loaded.count(id) || GmInstanceBoss::Anchor(spawns,id)!=nullptr || scripted;
+                    std::ostringstream row;row<<"GMUI|BOSS|id="<<id<<"|name="<<SafeField(name)<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId()<<"|available="<<available<<"|reason="<<(loaded.count(id)?"loaded_boss":GmInstanceBoss::Anchor(spawns,id)?"static_spawn":scripted?"native_anchor":"no_static_spawn");
                     SendSysMessage(row.str().c_str());
                 }
                 std::ostringstream meta;meta<<"GMUI|BOSSMETA|page="<<page<<"|total="<<entries.size()<<"|more="<<(finish<entries.size()?1:0)<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId();
@@ -328,6 +329,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
                 actual.position.x=c->GetPositionX();actual.position.y=c->GetPositionY();actual.position.z=c->GetPositionZ();actual.position.o=c->GetOrientation();
                 anchor=&live;
             }
+            if(!anchor && GmInstanceBoss::Fallback(spawns,self->GetMapId(),uint32(n),actual))anchor=&live;
             if(!anchor)return error("Boss has no static spawn; teleport unsupported");
             Movement::Vector3 safe;
             if(!GmInstanceBoss::SafePoint(self,*anchor,spawns,safe))return error("No verified safe Boss staging point found");

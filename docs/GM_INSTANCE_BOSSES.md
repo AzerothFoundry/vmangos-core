@@ -4,11 +4,11 @@
 It is read-only, lists the current dungeon map catalog in entry order, eight rows per
 page, and never loads a creature or changes an encounter. Names use session DB locale.
 
-Wire rows: `GMUI|BOSS|id=...|name=...|map=...|instance=...|available=0/1|reason=loaded_boss/static_spawn/no_static_spawn`.
+Wire rows: `GMUI|BOSS|id=...|name=...|map=...|instance=...|available=0/1|reason=loaded_boss/static_spawn/native_anchor/no_static_spawn`.
 Metadata: `GMUI|BOSSMETA|page=...|total=...|more=0/1|map=...|instance=...`, then `GMUI|DONE|bosses`.
 An empty list still returns metadata and DONE. Errors return only `GMUI|ERROR|...`.
 `available=1` means a loaded Boss or static spawn anchor exists, not that a safe landing is guaranteed.
-Dynamically summoned encounters without a loaded actor or static anchor remain visible and unsupported.
+Dynamically summoned encounters without a loaded actor, native source anchor or static spawn remain visible and unsupported.
 No coordinates are invented and no encounter is summoned or forced into a new state.
 
 `.gmui tele boss <entry>` accepts only a catalog entry belonging to the current map.
@@ -16,13 +16,11 @@ The command prefers a loaded current-instance Boss position, otherwise a native 
 in-combat, teleporting, flying, queued or transported players and active instance
 encounters. The final call is NearTeleportTo on the current instance, not cross-map entry.
 
-Landing candidates are 55/65/75 yards from the native spawn. Each requires actual map
-and vmap data, matching ground/collision heights, a same-floor height constraint,
+Landing candidates are 10/15/20/25/30/40/55/65/75 yards from the native spawn. Each requires actual map
+and vmap data, native map ground height, a same-floor height constraint,
 dynamic LOS (including doors), and a complete normal navmesh path from the anchor.
 Missing data, incomplete/shortcut paths, collision/LOS failures and unsafe nearby
-creatures cause rejection. Static spawns plus wander radius and already loaded living
-creatures (including summons and combat reach) are conservatively avoided. Searches
-use no-create cells. The boss and encounter state are never modified.
+creatures cause rejection. Unloaded hostile spawn footprints use conservative native level/detection/aggro-rate and model size plus wander radius; loaded hostile living creatures use their native GetAttackDistance and actual positions. Dead and friendly actors do not block staging. Current-map registration snapshots include summons without visiting or loading any cells. The boss and encounter state are never modified.
 
 This is conservative staging, not automatic dungeon clearance or immunity. Small
 rooms, crowded corridors, missing collision tiles and closed doors may have no usable
@@ -34,3 +32,5 @@ Validation must include a real test account in the intended instance: map/instan
 isolation, combat rejection, missing-static-spawn rejection, crowded room failure,
 closed-door/absent-data failure and at least one collision/navmesh-validated landing.
 Syntax checks alone do not validate runtime terrain or encounter behavior.
+
+Fallback anchors are source-derived only (GmInstanceBossAnchors.h records file/line), with parent-spawn references resolved on the current map. They are staging inputs, never an instruction to summon or activate an encounter.
