@@ -35,6 +35,7 @@
 #include "TargetedMovementGenerator.h"
 #include "BattleGroundAB.h"
 #include "PathFinder.h"
+#include "MoveSpline.h"
 #include "BattleGroundWS.h"
 #include "BattleGroundMgr.h"
 #include "GameObject.h"
@@ -421,10 +422,14 @@ bool BattleBotAI::UpdateBattleGroundPreparation()
     if(!me->IsWithinDist3d(sx,sy,sz,100)||!BattleBotTactics::InsideStartingGate(stage.x,stage.y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y))return true;
     if(me->GetDistance(stage)<=1.2f){if(me->IsMoving()){ClearPath();StopMoving();}return true;}
     if(me->IsMoving()||now<m_preparationMoveAt)return true;
-    m_preparationMoveAt=now+3000;PathInfo path(me);path.calculate(stage.x,stage.y,stage.z);
+    m_preparationMoveAt=now+3000;PathInfo path(me);path.ExcludeSteepSlopes();path.calculate(stage.x,stage.y,stage.z);
     if(path.getPathType()!=PATHFIND_NORMAL)return true;
     for(auto const& p:path.getPath())if(!BattleBotTactics::InsideStartingGate(p.x,p.y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y))return true;
     ClearPath();StopMoving();me->GetMotionMaster()->MovePoint(0,stage.x,stage.y,stage.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES,0,stage.o);
+    // Validate the actual launched spline too: MovePoint may recalculate a route.
+    for(auto const& point:me->movespline->getPath())
+        if(!BattleBotTactics::InsideStartingGate(point.x,point.y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y))
+        {StopMoving();me->GetMotionMaster()->MoveIdle();break;}
     return true;
 }
 void BattleBotAI::RefreshWarsongTask()
