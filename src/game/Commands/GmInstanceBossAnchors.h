@@ -1,6 +1,7 @@
 #ifndef GM_INSTANCE_BOSS_ANCHORS_H
 #define GM_INSTANCE_BOSS_ANCHORS_H
 // Native source-derived fallback anchors. They never summon or alter an encounter.
+// Full provenance: docs/GM_INSTANCE_BOSS_ANCHORS.json
 struct GmInstanceBossAnchor { uint32 map,entry,parent; float x,y,z,o; };
 static GmInstanceBossAnchor const GmInstanceBossAnchors[] = {
     // src/scripts/kalimdor/feralas/dire_maul/dreadsteed_ritual.cpp:588 native_summon
@@ -65,5 +66,29 @@ static GmInstanceBossAnchor const GmInstanceBossAnchors[] = {
     {230,9032,0,596.285156f,-188.698944f,-54.132176f,0.0f},
     // src/scripts/eastern_kingdoms/burning_steppes/blackrock_depths/blackrock_depths.cpp:191 scripted_combat_home
     {230,16059,0,596.285156f,-188.698944f,-54.132176f,0.0f},
+    // mangos.event_scripts:0 native_summon
+    {329,11121,0,3820.95f,-3695.15f,143.87f,1.825f},
+    // mangos.event_scripts:0 native_summon
+    {309,14515,0,-11540.7f,-1627.71f,41.27f,0.1f},
+    // mangos.event_scripts:0 native_summon
+    {209,7273,0,1664.65f,1187.67f,-2.88755f,0.812962f},
+    // mangos.event_scripts:0 native_summon
+    {329,11120,0,3584.41f,-2998.57f,125.0f,1.892f},
+    // mangos.gameobject_scripts:0 native_summon
+    {48,12876,0,-780.439f,-79.3731f,-44.0216f,0.680678f},
+    // mangos.gameobject_scripts:0 native_summon
+    {309,15083,0,-11901.3f,-1906.52f,65.36f,0.9f},
+    // mangos.gameobject_scripts:0 native_summon
+    {309,15084,0,-11901.3f,-1906.52f,65.36f,0.9f},
+    // mangos.gameobject_scripts:0 native_summon
+    {309,15085,0,-11901.3f,-1906.52f,65.36f,0.9f},
+    // mangos.gameobject_scripts:0 native_summon
+    {309,15082,0,-11901.3f,-1906.52f,65.36f,0.9f},
+    // mangos.creature_ai_scripts:0 native_summon
+    {189,14693,0,1798.01f,1223.17f,18.274f,4.71161f},
+    // mangos.generic_scripts:0 native_summon
+    {289,14516,0,135.97f,170.855f,95.7897f,2.98451f},
+    // mangos.creature_ai_events / creature_ai_scripts / spell_template:0 parent_spawn
+    {36,643,642,0.0f,0.0f,0.0f,0.0f},
 };
 #endif
