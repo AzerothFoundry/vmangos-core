@@ -305,7 +305,7 @@ namespace BotMatch
     {
         std::lock_guard<std::recursive_mutex> guard(requestMutex);
         for (auto const& pair : requests)
-            if (pair.second.profile->queue == queue && pair.second.profile->bracket == bracket && !pair.second.instanceId)
+            if (pair.second.profile->queue == queue && pair.second.profile->bracket == bracket)
                 return true;
         return false;
     }
