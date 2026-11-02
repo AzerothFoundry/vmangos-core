@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 class BattleBotAI;
+class CombatBotBaseAI;
 class Player;
 class Unit;
 class WorldPacket;
@@ -27,10 +28,11 @@ struct Event
 };
 struct State
 {
-    std::recursive_mutex mutex;
+    mutable std::recursive_mutex mutex;
     std::mutex eventMutex;
     std::atomic<bool> acceptEvents{false};
-    uint32_t mapId = 0, instanceId = 0;
+    uint32_t mapId = 0, instanceId = 0, scopeTag = 0;
+    uint64_t duelFlag = 0;
     std::deque<Event> pending, history;
     std::map<uint64_t, uint64_t> starts;
     std::map<uint64_t, uint32_t> startSpells;
@@ -41,6 +43,7 @@ struct State
     uint64_t petGuid = 0, ally = 0;
     uint32_t cacheAt = 0, fastAt = 0;
     unsigned enemies = 0;
+    bool sensedOverflow = false;
     std::vector<uint64_t> sensedEnemies;
     enum Counter
     {
@@ -67,6 +70,15 @@ bool DeclaresManaged(PvPCombatPolicy::Snapshot const &, unsigned classId, unsign
                      std::string const &actor, uint32_t (*normalize)(uint32_t));
 bool TimingReady(double sampledChance, double sampledDepth, uint32_t sampledReaction, double chance, double minPct,
                  double maxPct, uint32_t minMs, uint32_t maxMs, double progress, double elapsed);
+bool ExternalEnemyAllowed(bool duel, bool nativeDuelActive, bool matchesOpponent, bool playerControlled,
+                          bool nativeAttackable);
+bool ExternalAllyAllowed(bool duel, bool self, bool sameGroup, bool nativeAttackable);
+// Combat-only facade: caller owns navigation, enemy acquisition and scene changes.
+bool TickExternal(CombatBotBaseAI &, State &, bool duel, bool fast);
+bool CanLegacyExternal(CombatBotBaseAI const &, State &, SpellEntry const *, bool duel);
+void ObserveExternal(State &, WorldPacket const *);
+void ForgetExternal(CombatBotBaseAI &, State &);
+std::string ExplainExternal(State const &);
 void EnsureConfigured();
 bool Tick(BattleBotAI &, bool fast);
 void ObservePacket(BattleBotAI &, WorldPacket const *);
