@@ -35,6 +35,7 @@
 #include "TargetedMovementGenerator.h"
 #include "BattleGroundAB.h"
 #include "PathFinder.h"
+#include "MoveSpline.h"
 #include "BattleGroundWS.h"
 #include "BattleGroundMgr.h"
 #include "GameObject.h"
@@ -166,7 +167,9 @@ bool BattleBotAI::CanTryToCastSpell(Unit const* target,SpellEntry const* spell) 
     if(!BattleBotPolicyRuntime::CanLegacy(*this,spell))return false;
     // Unmanaged utility preserves every native legacy guard, including duplicate
     // aura prevention. Managed casts never pass this path or its base-range limit.
-    return CombatBotBaseAI::CanTryToCastSpell(target,spell);
+    bool result=CombatBotBaseAI::CanTryToCastSpell(target,spell);
+    if(result&&m_preparationUpdating)m_preparationTriedSpell=true;
+    return result;
 }
 
 SpellCastResult BattleBotAI::PolicyAwareCast(Unit* target,uint32 id,bool triggered)
@@ -180,23 +183,28 @@ SpellCastResult BattleBotAI::PolicyAwareCast(Unit* target,SpellEntry const* spel
     }
     return me->CastSpell(target,spell,triggered);
 }
-bool BattleBotAI::UseMount()
+bool BattleBotAI::UseMount(bool preparation)
 {
     if(me->IsMounted() || me->IsInCombat() || me->IsNonMeleeSpellCasted() || me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL|UNIT_STATE_CAN_NOT_MOVE) || me->HasAuraType(SPELL_AURA_MOD_STEALTH))return false;
     BattleGround* bg=me->GetBattleGround();
-    if(!bg || bg->GetStatus()!=STATUS_IN_PROGRESS || me->HasAura(AURA_WARSONG_FLAG) || me->HasAura(AURA_SILVERWING_FLAG))return false;
+    if(!bg || (bg->GetStatus()!=STATUS_IN_PROGRESS && !(preparation&&bg->GetStatus()==STATUS_WAIT_JOIN)) || me->HasAura(AURA_WARSONG_FLAG) || me->HasAura(AURA_SILVERWING_FLAG))return false;
     if(!me->GetTerrain()->IsOutdoors(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()))return false;
     std::list<Unit*> close;me->GetEnemyListInRadiusAround(me,20.0f,close);
     for(Unit* enemy:close)if(enemy->IsAlive() && me->IsValidAttackTarget(enemy) && me->IsWithinLOSInMap(enemy))return false;
     Position goal;
-    if(bg->GetTypeID()==BATTLEGROUND_WS && m_wsgGoalValid)goal=m_wsgGoal;
+    if(preparation&&bg->GetTypeID()==BATTLEGROUND_AB){
+        static Position const nodes[5]={{1169.52f,1198.71f,-56.2742f,0},{978.122f,1043.87f,-44.4682f,0},{803.826f,874.909f,-55.2547f,0},{857.674f,1146.16f,11.529f,0},{1145.14f,849.895f,-110.523f,0}};
+        if(m_abOpeningNode<0)return false;goal=nodes[m_abOpeningNode];
+    }
+    else if(bg->GetTypeID()==BATTLEGROUND_WS && m_wsgGoalValid)goal=m_wsgGoal;
     else if(bg->GetTypeID()==BATTLEGROUND_AB && m_arathiGuardAnchorValid)goal=m_arathiGuardAnchor;
     else if(bg->GetTypeID()==BATTLEGROUND_AB && m_arathiAdvanceValid)goal=m_arathiAdvanceGoal;
     else if(m_currentPath && !m_currentPath->empty()){
         auto const& end=m_movingInReverse?m_currentPath->front():m_currentPath->back();goal=Position{end.x,end.y,end.z,0};
     }else return false; // No known route: do not invent a travel distance.
     PathInfo route(me);route.calculate(goal.x,goal.y,goal.z);
-    if(route.getPathType()!=PATHFIND_NORMAL)return false;
+    float travel=route.getPathType()==PATHFIND_NORMAL?route.Length():preparation?me->GetDistance(goal):0;
+    if(travel<=3)return false;
     SpellEntry const* spell=sSpellMgr.GetSpellEntry(GetMountSpellId());if(!spell||!BattleBotPolicyRuntime::CanLegacy(*this,spell))return false;
     float increase=0;
     for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));
@@ -206,7 +214,12 @@ bool BattleBotAI::UseMount()
     float mounted=base*bonus*(100.0f+increase)/100.0f;
     if(int32 cap=me->GetMaxPositiveAuraModifier(SPELL_AURA_USE_NORMAL_MOVEMENT_SPEED))mounted=std::min(mounted,float(cap));
     mounted*=(100.0f+me->GetMaxNegativeAuraModifier(SPELL_AURA_MOD_DECREASE_SPEED))/100.0f;
-    if(!BattleBotTactics::MountSavesTime(route.Length(),me->GetSpeed(MOVE_RUN),mounted,spell->GetCastTime(me)/1000.0f))return false;
+        uint32 castTime=BattleBotPolicyRuntime::ActualCastTime(me,spell);
+    if(preparation&&bg->GetStartDelayTime()<=int32(castTime+1000))return false;
+    // During preparation the cast is paid by otherwise idle waiting time. If
+    // closed gates prevent a full route query, direct distance is a conservative
+    // lower bound for the later journey; no move is issued along that estimate.
+    if(!BattleBotTactics::MountSavesTime(travel,me->GetSpeed(MOVE_RUN),mounted,preparation?0:castTime/1000.0f))return false;
     // Stop a healthy movement stream only for a worthwhile legal mount cast.
     StopMoving();
     if(me->IsInDisallowedMountForm())me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
@@ -331,7 +344,7 @@ bool HealingSignal(Player* player)
         if(Spell* spell=player->GetCurrentSpell(type))if(spell->m_spellInfo->IsHealSpell())return true;
     return false;
 }
-struct ArathiGuardState { int side=-1;uint64 sideAt=0; BattleBotTactics::Assignments assignments{};std::uint64_t touched=0; };
+struct ArathiGuardState { BattleBotTactics::AbOpeningPlan opening;bool openingFrozen=false; int side=-1;uint64 sideAt=0; BattleBotTactics::Assignments assignments{};std::uint64_t touched=0; };
 std::mutex arathiGuardMutex;
 std::map<std::pair<uint32,uint32>,ArathiGuardState> arathiGuards;
 }
@@ -339,6 +352,95 @@ bool BattleBotAI::IsTacticalBattleGround() const
 {
     BattleGround* bg=me ? me->GetBattleGround() : nullptr;
     return bg && bg->GetStatus()==STATUS_IN_PROGRESS && (bg->GetTypeID()==BATTLEGROUND_WS || bg->GetTypeID()==BATTLEGROUND_AB);
+}
+void BattleBotAI::RefreshArathiOpeningPlan()
+{
+    BattleGround* bg=me->GetBattleGround();if(!bg||bg->GetTypeID()!=BATTLEGROUND_AB)return;
+    std::vector<BattleBotTactics::AbOpeningMember> roster;Group* raid=bg->GetBgRaid(me->GetBGTeam());
+    for(auto const& row:bg->GetPlayers())if(Player* p=ObjectAccessor::FindPlayer(row.first)){
+        if(!p->IsInWorld()||p->GetBattleGround()!=bg||p->GetBGTeam()!=me->GetBGTeam()||p->IsGameMaster())continue;
+        auto* ai=p->AI()?dynamic_cast<BattleBotAI*>(p->AI()):nullptr;
+        if(p->IsBot()&&(!ai||!ai->m_initialized))continue;
+        roster.push_back({p->GetGUID(),unsigned(raid?raid->GetMemberGroup(p->GetObjectGuid()):99),p->IsBot(),ai&&ai->GetRole()==ROLE_HEALER});
+    }
+    std::lock_guard<std::mutex> lock(arathiGuardMutex);auto& shared=arathiGuards[{bg->GetInstanceID(),uint32(me->GetBGTeam())}];
+    if(!shared.openingFrozen){
+        shared.opening=BattleBotTactics::PlanAbOpening(roster,me->GetBGTeam()==ALLIANCE);
+        shared.openingFrozen=bg->GetStatus()==STATUS_IN_PROGRESS;
+    }
+    shared.touched=TacticalNow();auto own=shared.opening.nodes.find(me->GetGUID());
+    m_abOpeningNode=own==shared.opening.nodes.end()?-1:own->second;
+    m_abOpeningActualRaid=shared.opening.actualRaid;m_abHomeOpener=shared.opening.home==me->GetGUID();
+    if(m_abOpeningNode>=0){unsigned team=BattleGround::GetTeamIndexByTeamId(me->GetBGTeam());
+        if(bg->IsActiveEvent(m_abOpeningNode,1+team)||bg->IsActiveEvent(m_abOpeningNode,3+team))m_abOpeningComplete=true;
+    }
+}
+namespace {
+struct StartingGate {Position safe;Position gate;uint32 entry,guid;};
+StartingGate GateFor(BattleGround* bg,Team team){
+    if(bg->GetTypeID()==BATTLEGROUND_AB)return team==ALLIANCE?StartingGate{AB_WAITING_POS_ALLIANCE,{1284.6f,1281.17f,-15.9779f,0},180255,90054}:StartingGate{AB_WAITING_POS_HORDE,{708.09f,708.448f,-17.3899f,0},180256,90055};
+    return team==ALLIANCE?StartingGate{WS_WAITING_POS_ALLIANCE_1,{1503.34f,1493.47f,352.189f,0},179918,90008}:StartingGate{WS_WAITING_POS_HORDE_1,{949.166f,1423.77f,345.624f,0},179916,90012};
+}
+}
+std::string BattleBotAI::OpeningStatus() const
+{
+    return std::string("prepWaiting=")+(m_preparationWaiting?"1":"0")+" buffDone="+(m_preparationBuffDone?"1":"0")+" openingNode="+std::to_string(m_abOpeningNode)+" grouping="+(m_abOpeningActualRaid?"actual_ui_subgroup":"logical_scaled")+" homeOpener="+(m_abHomeOpener?"1":"0");
+}
+bool BattleBotAI::UpdateBattleGroundPreparation()
+{
+    BattleGround* bg=me->GetBattleGround();if(!bg||(bg->GetTypeID()!=BATTLEGROUND_WS&&bg->GetTypeID()!=BATTLEGROUND_AB))return false;
+    if(bg->GetTypeID()==BATTLEGROUND_AB)RefreshArathiOpeningPlan();
+    auto gate=GateFor(bg,me->GetBGTeam());
+    if(bg->GetStatus()!=STATUS_WAIT_JOIN){
+        if(!m_preparationWaiting)return false;
+        if(bg->GetStatus()!=STATUS_IN_PROGRESS)return true;
+        auto* door=me->GetMap()->GetGameObject(ObjectGuid(HIGHGUID_GAMEOBJECT,gate.entry,gate.guid));
+        if(bg->IsActiveEvent(BG_EVENT_GHOST_GATE,0)||(door&&door->GetGoState()==GO_STATE_READY))return true;
+        m_preparationWaiting=false;ClearPath();StopMoving();return false;
+    }
+    m_preparationWaiting=true;if(!m_preparationAt)m_preparationAt=TacticalNow();
+    if(me->IsNonMeleeSpellCasted())return true;
+    auto now=TacticalNow();
+    if(!m_preparationBuffDone){
+        bool budget=now-m_preparationAt<45000&&bg->GetStartDelayTime()>12000;
+        if(budget){
+            m_preparationUpdating=true;m_preparationTriedSpell=false;UpdateOutOfCombatAI();m_preparationUpdating=false;
+            if(me->IsNonMeleeSpellCasted()||m_preparationTriedSpell||m_isBuffing){m_preparationQuiet=0;return true;}
+            if(++m_preparationQuiet<3)return true;
+        }
+        m_preparationBuffDone=true;m_isBuffing=false;
+    }
+    if(!me->IsMounted()&&me->GetPowerType()==POWER_MANA&&me->GetPowerPercent(POWER_MANA)<85&&now-m_preparationAt<60000&&bg->GetStartDelayTime()>12000)
+        if(DrinkAndEat())return true;
+    if(me->GetStandState()!=UNIT_STAND_STATE_STAND)me->SetStandState(UNIT_STAND_STATE_STAND);
+    if(UseMount(true))return true;
+    Position stage=gate.safe;
+    float nx=gate.safe.x-gate.gate.x,ny=gate.safe.y-gate.gate.y,length=std::sqrt(nx*nx+ny*ny);
+    float offset=(int(me->GetGUID()%5)-2)*0.35f;
+    if(length>0.01f){stage.x+=-ny/length*offset;stage.y+=nx/length*offset;}
+    float sx,sy,sz,so;bg->GetTeamStartLoc(me->GetBGTeam(),sx,sy,sz,so);
+    if(!me->IsWithinDist3d(sx,sy,sz,100)||!BattleBotTactics::InsideStartingGate(stage.x,stage.y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y))return true;
+    if(me->GetDistance(stage)<=1.2f){if(me->IsMoving()){ClearPath();StopMoving();}return true;}
+    if(me->IsMoving()||now<m_preparationMoveAt)return true;
+    m_preparationMoveAt=now+3000;PathInfo path(me);path.ExcludeSteepSlopes();path.calculate(stage.x,stage.y,stage.z);
+    if(path.getPathType()!=PATHFIND_NORMAL)return true;
+    for(auto const& p:path.getPath())if(!BattleBotTactics::InsideStartingGate(p.x,p.y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y))return true;
+    ClearPath();StopMoving();me->GetMotionMaster()->MovePoint(0,stage.x,stage.y,stage.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES,0,stage.o);
+    // Validate the exact launched control path as well as the preflight path:
+    // generator flags or dynamic obstacles must not choose a different exit.
+    if(me->movespline->Initialized() && !me->movespline->Finalized()){
+        auto safePoint=[&](float x,float y,float z){
+            float dx=x-sx,dy=y-sy,dz=z-sz;
+            return dx*dx+dy*dy+dz*dz<=10000 && BattleBotTactics::InsideStartingGate(x,y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y);
+        };
+        auto current=me->movespline->ComputePosition();bool safe=safePoint(current.x,current.y,current.z);
+        // Only active remaining points; padded spline control points are not travelled.
+        for(int32 i=me->movespline->_currentSplineIdx()+1;safe && i<=int32(me->movespline->CountSplinePoints());++i){
+            auto const point=me->movespline->GetPoint(i);safe=safePoint(point.x,point.y,point.z);
+        }
+        if(!safe){ClearPath();StopMoving();me->GetMotionMaster()->MoveIdle();}
+    }
+    return true;
 }
 void BattleBotAI::RefreshWarsongTask()
 {
@@ -593,7 +695,7 @@ bool BattleBotAI::UpdateArathiAdvanceMovement()
          }
          shared.touched=now;side=shared.side;
         }
-        int next=AbAdvanceNode(me->GetBGTeam()==ALLIANCE,states,costs,side);
+        int next=(!m_abOpeningComplete&&m_abOpeningNode>=0&&!AbSecured(states[m_abOpeningNode])&&std::isfinite(costs[m_abOpeningNode]))?m_abOpeningNode:AbAdvanceNode(me->GetBGTeam()==ALLIANCE,states,costs,side);
         if(next!=m_arathiAdvanceNode){ClearPath();StopMoving();m_arathiMoveAt=0;}
         m_arathiAdvanceNode=next;m_arathiAdvanceValid=true;
         // All five secured: a central reserve still responds to nearby combat.
@@ -1082,32 +1184,10 @@ void BattleBotAI::OnEnterBattleGround()
     m_wsgOpeningDone=false;
     RefreshWarsongTask();
 
-    if (bg->GetTypeID() == BATTLEGROUND_WS)
-    {
-        m_waitingSpot = BB_WSG_WAIT_SPOT_RIGHT;
-        if (m_waitingSpot == BB_WSG_WAIT_SPOT_RIGHT)
-        {
-            if (me->GetTeam() == HORDE)
-                me->GetMotionMaster()->MovePoint(0, WS_WAITING_POS_HORDE_1.x, WS_WAITING_POS_HORDE_1.y, WS_WAITING_POS_HORDE_1.z, MOVE_PATHFINDING | MOVE_EXCLUDE_STEEP_SLOPES, 0, WS_WAITING_POS_HORDE_1.o);
-            else
-                me->GetMotionMaster()->MovePoint(0, WS_WAITING_POS_ALLIANCE_1.x, WS_WAITING_POS_ALLIANCE_1.y, WS_WAITING_POS_ALLIANCE_1.z, MOVE_PATHFINDING | MOVE_EXCLUDE_STEEP_SLOPES, 0, WS_WAITING_POS_ALLIANCE_1.o);
-        }
-        else if (m_waitingSpot == BB_WSG_WAIT_SPOT_LEFT)
-        {
-            if (me->GetTeam() == HORDE)
-                me->GetMotionMaster()->MovePoint(0, WS_WAITING_POS_HORDE_2.x, WS_WAITING_POS_HORDE_2.y, WS_WAITING_POS_HORDE_2.z, MOVE_PATHFINDING | MOVE_EXCLUDE_STEEP_SLOPES, 0, WS_WAITING_POS_HORDE_2.o);
-            else
-                me->GetMotionMaster()->MovePoint(0, WS_WAITING_POS_ALLIANCE_2.x, WS_WAITING_POS_ALLIANCE_2.y, WS_WAITING_POS_ALLIANCE_2.z, MOVE_PATHFINDING | MOVE_EXCLUDE_STEEP_SLOPES, 0, WS_WAITING_POS_ALLIANCE_2.o);
-        }
-    }
-    else if (bg->GetTypeID() == BATTLEGROUND_AB)
-    {
-        if (me->GetTeam() == HORDE)
-            me->GetMotionMaster()->MovePoint(0, AB_WAITING_POS_HORDE.x + frand(-2.0f, 2.0f), AB_WAITING_POS_HORDE.y + frand(-2.0f, 2.0f), AB_WAITING_POS_HORDE.z, MOVE_PATHFINDING | MOVE_EXCLUDE_STEEP_SLOPES, 0, AB_WAITING_POS_HORDE.o);
-        else
-            me->GetMotionMaster()->MovePoint(0, AB_WAITING_POS_ALLIANCE.x + frand(-2.0f, 2.0f), AB_WAITING_POS_ALLIANCE.y + frand(-2.0f, 2.0f), AB_WAITING_POS_ALLIANCE.z, MOVE_PATHFINDING | MOVE_EXCLUDE_STEEP_SLOPES, 0, AB_WAITING_POS_ALLIANCE.o);
-    }
-    else if (bg->GetTypeID() == BATTLEGROUND_AV)
+    m_preparationWaiting=false;m_preparationBuffDone=false;m_preparationAt=0;m_preparationMoveAt=0;m_preparationQuiet=0;
+    m_abOpeningNode=-1;m_abOpeningComplete=false;m_abOpeningActualRaid=false;m_abHomeOpener=false;
+    if(bg->GetTypeID()==BATTLEGROUND_WS||bg->GetTypeID()==BATTLEGROUND_AB){m_waitingSpot=BB_WSG_WAIT_SPOT_RIGHT;return;}
+    if (bg->GetTypeID() == BATTLEGROUND_AV)
     {
         if (me->GetTeam() == HORDE)
             me->GetMotionMaster()->MovePoint(0, AV_WAITING_POS_HORDE.x + frand(-2.0f, 2.0f), AV_WAITING_POS_HORDE.y + frand(-2.0f, 2.0f), AV_WAITING_POS_HORDE.z, MOVE_PATHFINDING | MOVE_EXCLUDE_STEEP_SLOPES, 0, AV_WAITING_POS_HORDE.o);
@@ -1119,6 +1199,7 @@ void BattleBotAI::OnEnterBattleGround()
 void BattleBotAI::OnLeaveBattleGround()
 {
     BattleBotPolicyRuntime::Forget(*this);
+    m_preparationWaiting=false;m_preparationBuffDone=false;m_preparationAt=0;m_abOpeningNode=-1;m_abOpeningComplete=false;
     m_arathiAdvanceNode=-1;m_arathiAdvanceValid=false;m_arathiPlanAt=0;m_arathiMoveAt=0;m_arathiProgressAt=0;
     m_arathiGuardNode=-1;m_arathiGuardAnchorValid=false;
     m_wsgGoalValid=false;m_wsgTravel=false;m_wsgCarrier.Clear();
@@ -1336,6 +1417,7 @@ void BattleBotAI::UpdateAI(uint32 const diff)
         return;
     }
 
+    if(UpdateBattleGroundPreparation())return;
     if(TryCaptureNearbyBattleFlag())return;
     RefreshWarsongTask();
     RefreshArathiGuardAssignment();

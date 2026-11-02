@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "PlayerBotMatch.h"
+#include "BgFillLifecycle.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -46,12 +47,12 @@ namespace BotMatch
             std::shared_ptr<Profile> profile;
             std::vector<Spawn> bots;
             std::map<ObjectGuid, uint32> humans;
-            uint32 clientInstance = 0;
+            uint32 clientInstance = 0, instanceId = 0;
+            std::set<ObjectGuid> cancelledHumans;
             std::string report;
-            bool cancelRequested = false;
-            uint32 configured = 0, limited = 0, waitingMs = 0;
+            uint32 configured = 0, limited = 0;
         };
-        std::map<ObjectGuid, Request> requests;
+        std::map<uint64, Request> requests;
         std::recursive_mutex requestMutex;
         uint64 nextRequest = 0;
         uint32 timer = 0;
@@ -64,36 +65,6 @@ namespace BotMatch
             std::string reason = "none";
         };
         std::map<AutoKey, AutoWait> autoWaits;
-        void BlockHumans(Request const& request, std::string const& reason)
-        {
-            auto const& queue = sBattleGroundMgr.m_battleGroundQueues[request.profile->queue].m_queuedPlayers;
-            for (auto const& human : request.humans)
-            {
-                auto entry = queue.find(human.first);
-                if (entry != queue.end() && entry->second.groupInfo)
-                {
-                    auto& state = autoWaits[{human.first, uint32(request.profile->queue)}];
-                    state.joinTime = entry->second.groupInfo->joinTime;
-                    state.blocked = true;
-                    state.reason = reason;
-                }
-            }
-        }
-        bool OnlyCohortInInstance(Request const& request, BattleGround const* bg)
-        {
-            for (auto const& member : bg->GetPlayers())
-            {
-                if (request.humans.count(member.first))
-                    continue;
-                bool ownBot = false;
-                for (auto const& bot : request.bots)
-                    if (bot.guid == member.first.GetCounter())
-                        ownBot = true;
-                if (!ownBot)
-                    return false;
-            }
-            return true;
-        }
         Request* HumanRequest(ObjectGuid guid)
         {
             for (auto& pair : requests)
@@ -199,6 +170,103 @@ namespace BotMatch
                     return &pair.second;
             return nullptr;
         }
+        bool OwnBot(Request const& r,ObjectGuid guid)
+        {
+            return std::any_of(r.bots.begin(),r.bots.end(),[&](Spawn const& b){return b.guid==guid.GetCounter();});
+        }
+        BattleGround* BoundInstance(Request& r)
+        {
+            auto type=BattleGroundMgr::BgTemplateId(r.profile->queue);
+            if(r.instanceId)return sBattleGroundMgr.GetBattleGround(r.instanceId,type);
+            BattleGround* bg=r.clientInstance?sBattleGroundMgr.GetBattleGroundThroughClientInstance(r.clientInstance,type):nullptr;
+            auto const& queue=sBattleGroundMgr.m_battleGroundQueues[r.profile->queue].m_queuedPlayers;
+            for(auto const& human:r.humans) {
+                if(bg)break;
+                Player* p=sObjectAccessor.FindPlayer(human.first);
+                if(p && p->InBattleGround() && p->GetBattleGround()->GetTypeID()==type && p->GetBattleGround()->GetBracketId()==r.profile->bracket)bg=p->GetBattleGround();
+                auto q=queue.find(human.first);
+                if(!bg && q!=queue.end() && q->second.groupInfo && q->second.groupInfo->isInvitedToBgInstanceGuid)
+                    bg=sBattleGroundMgr.GetBattleGround(q->second.groupInfo->isInvitedToBgInstanceGuid,type);
+                if(!bg && q!=queue.end() && q->second.groupInfo && q->second.groupInfo->desiredInstanceId)bg=sBattleGroundMgr.GetBattleGround(q->second.groupInfo->desiredInstanceId,type);
+            }
+            if(bg && bg->GetBracketId()==r.profile->bracket) {
+                r.instanceId=bg->GetInstanceID();r.clientInstance=bg->GetClientInstanceID();return bg;
+            }
+            return nullptr;
+        }
+        BgFillLifecycle::Population Population(Request& r)
+        {
+            BgFillLifecycle::Population pop;pop.target=r.profile->targetPerTeam;
+            auto type=BattleGroundMgr::BgTemplateId(r.profile->queue);
+            BattleGround* bg=BoundInstance(r);
+            pop.ended=r.instanceId && (!bg || bg->GetStatus()==STATUS_WAIT_LEAVE || bg->GetStatus()==STATUS_NONE);
+            std::map<ObjectGuid,uint32> humans;
+            std::set<ObjectGuid> present;
+            if(bg)for(auto const& member:bg->GetPlayers()) {
+                present.insert(member.first);if(OwnBot(r,member.first))continue;
+                unsigned t=member.second.playerTeam==ALLIANCE?0:1;
+                Player* p=sObjectAccessor.FindPlayer(member.first);
+                if((p && p->IsBot()) || sPlayerBotMgr.HasBot(member.first.GetCounter())){++pop.foreignBots[t];continue;}
+                ++pop.humans[t];humans[member.first]=p?p->GetLevel():r.profile->level;
+            }
+            if(r.instanceId)for(auto const& old:r.humans)if(!present.count(old.first))if(Player* p=sObjectAccessor.FindPlayer(old.first))
+                if(!p->IsBot() && p->GetBattleGroundId()==r.instanceId && p->IsBeingTeleported()){++pop.pending[p->GetBGTeam()==ALLIANCE?0:1];humans[old.first]=p->GetLevel();present.insert(old.first);}
+            auto const& queue=sBattleGroundMgr.m_battleGroundQueues[r.profile->queue].m_queuedPlayers;
+            for(auto const& member:queue) {
+                if(present.count(member.first) || OwnBot(r,member.first) || !member.second.online || !member.second.groupInfo)continue;
+                Player* p=sObjectAccessor.FindPlayer(member.first);if(!p)continue;
+                if(p->IsBot()){if(r.instanceId && member.second.groupInfo->isInvitedToBgInstanceGuid==r.instanceId)++pop.foreignBots[p->GetTeam()==ALLIANCE?0:1];continue;}
+                BgFillLifecycle::Location location;
+                location.requestMember=r.humans.count(member.first);location.sameQueue=true;location.sameBracket=p->GetBattleGroundBracketIdFromLevel(type)==r.profile->bracket;
+                location.cancelled=r.cancelledHumans.count(member.first);location.currentInstance=p->GetBattleGroundId();
+                location.invitedInstance=member.second.groupInfo->isInvitedToBgInstanceGuid;
+                location.desiredInstance=member.second.groupInfo->desiredInstanceId;
+                if(BgFillLifecycle::PendingFor(r.instanceId,location)) {
+                    ++pop.pending[p->GetTeam()==ALLIANCE?0:1];humans[member.first]=p->GetLevel();
+                }
+            }
+            for(auto i=r.cancelledHumans.begin();i!=r.cancelledHumans.end();)if(!queue.count(*i))i=r.cancelledHumans.erase(i);else ++i;
+            r.humans=std::move(humans);
+            for(auto const& bot:r.bots)++pop.ownBots[bot.team==ALLIANCE?0:1];
+            return pop;
+        }
+        bool AddOne(Request& request,Team team)
+        {
+            auto const& profile=*request.profile;uint32 healers=0;
+            for(auto const& h:request.humans)if(auto p=sObjectAccessor.FindPlayer(h.first))if(p->GetTeam()==team && IsHealingPlayer(p))++healers;
+            for(auto const& b:request.bots)if(b.team==team && b.role==ROLE_HEALER)++healers;
+            CombatBotRoles role;uint8 cls;
+            if(healers<profile.healersPerTeam) {
+                std::vector<uint8> choices{CLASS_PRIEST,CLASS_DRUID,uint8(team==ALLIANCE?CLASS_PALADIN:CLASS_SHAMAN)};
+                cls=SelectRandomContainerElement(choices);role=ROLE_HEALER;
+            } else {
+                std::vector<uint8> choices{CLASS_WARRIOR,CLASS_ROGUE,CLASS_HUNTER,CLASS_MAGE,CLASS_WARLOCK,CLASS_PRIEST,CLASS_DRUID,uint8(team==ALLIANCE?CLASS_PALADIN:CLASS_SHAMAN)};
+                cls=SelectRandomContainerElement(choices);role=cls==CLASS_WARRIOR||cls==CLASS_ROGUE||cls==CLASS_PALADIN?ROLE_MELEE_DPS:ROLE_RANGE_DPS;
+                if(cls==CLASS_DRUID||cls==CLASS_SHAMAN)role=urand(0,1)?ROLE_MELEE_DPS:ROLE_RANGE_DPS;
+            }
+            uint8 race=SelectRandomRaceForClass(cls,team);if(!race)return false;
+            uint32 instance=sMapMgr.GetContinentInstanceId(1,16224.356f,16284.763f);
+            auto ai=new BattleBotAI(race,cls,profile.level,1,instance,16224.356f,16284.763f,13.175f,4.56f,profile.queue,true);
+            ai->m_role=role;ai->m_matchProfile=request.profile;
+            if(!sPlayerBotMgr.AddBot(ai)) {
+                if(ai->botEntry)sPlayerBotMgr.RequestBotRemoval(uint32(ai->botEntry->playerGUID));
+                request.report="A bot spawn failed; remaining players and bots preserved; fill retries later.";return false;
+            }
+            request.bots.push_back({uint32(ai->botEntry->playerGUID),team,cls,role});return true;
+        }
+        bool RetireOne(Request& request,Team team)
+        {
+            auto chosen=request.bots.end();int score=100;
+            for(auto it=request.bots.begin();it!=request.bots.end();++it) {
+                if(it->team!=team)continue;
+                Player* p=sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER,it->guid));
+                if(p && (p->HasAura(AURA_WARSONG_FLAG) || p->HasAura(AURA_SILVERWING_FLAG)))continue;
+                int candidate=(!p||!p->InBattleGround()?0:!p->IsAlive()?10:!p->IsInCombat()?20:30)+(it->role==ROLE_HEALER?1:0);
+                if(candidate<score){chosen=it;score=candidate;}
+            }
+            if(chosen==request.bots.end())return false;
+            sPlayerBotMgr.RequestBotRemoval(chosen->guid);request.bots.erase(chosen);return true;
+        }
     } // namespace
     float GearScore(Player const* player)
     {
@@ -250,70 +318,27 @@ namespace BotMatch
     {
         std::lock_guard<std::recursive_mutex> guard(requestMutex);
         Request* request = Find(id);
+        if(request)BoundInstance(*request);
         return request ? request->clientInstance : 0;
     }
     bool CanAcceptInvite(uint64 id, Player* bot)
     {
         std::lock_guard<std::recursive_mutex> guard(requestMutex);
-        Request* r = Find(id);
-        if (!r || !bot)
-            return false;
-        Player* owner = sObjectAccessor.FindPlayer(r->profile->owner);
-        if (!owner)
-            return false;
-        auto type = BattleGroundMgr::BgTemplateId(r->profile->queue);
-        if (owner->GetLevel() != r->profile->level || owner->GetBattleGroundBracketIdFromLevel(type) != r->profile->bracket)
-        {
-            r->report = "Owner level or bracket changed before invitation acceptance.";
-            r->cancelRequested = true;
-            return false;
+        Request* r=Find(id);if(!r || !bot || !bot->IsBot() || !OwnBot(*r,bot->GetObjectGuid()))return false;
+        auto pop=Population(*r);auto plan=BgFillLifecycle::Decide(pop);
+        if(plan.cleanup || !r->instanceId)return false;
+        auto type=BattleGroundMgr::BgTemplateId(r->profile->queue);
+        auto const& queue=sBattleGroundMgr.m_battleGroundQueues[r->profile->queue].m_queuedPlayers;
+        auto entry=queue.find(bot->GetObjectGuid());if(entry==queue.end() || !entry->second.groupInfo)return false;
+        if(entry->second.groupInfo->isInvitedToBgInstanceGuid!=r->instanceId) {
+            sPlayerBotMgr.RequestBotRemoval(bot->GetGUIDLow());
+            r->bots.erase(std::remove_if(r->bots.begin(),r->bots.end(),[&](Spawn const& b){return b.guid==bot->GetGUIDLow();}),r->bots.end());
+            r->report="One bot received a different instance invitation; only that bot retired.";return false;
         }
-        auto const& queued = sBattleGroundMgr.m_battleGroundQueues[r->profile->queue].m_queuedPlayers;
-        auto entry = queued.find(bot->GetObjectGuid());
-        if (entry == queued.end())
-            return false;
-        uint32 expected = owner->InBattleGround() ? owner->GetBattleGroundId() : 0;
-        auto human = queued.find(owner->GetObjectGuid());
-        if (!expected && human != queued.end())
-            expected = human->second.groupInfo->isInvitedToBgInstanceGuid;
-        if (!expected)
-            return false;
-        if (BattleGround* instance = sBattleGroundMgr.GetBattleGround(expected, type))
-            if (!OnlyCohortInInstance(*r, instance))
-            {
-                r->report = "An unrelated player entered the target instance.";
-                r->cancelRequested = true;
-                return false;
-            }
-        for (auto const& human : r->humans)
-        {
-            Player* member = sObjectAccessor.FindPlayer(human.first);
-            if (!member || member->GetLevel() != human.second || member->GetBattleGroundBracketIdFromLevel(type) != r->profile->bracket)
-            {
-                r->report = "Cohort level/bracket changed before invitation acceptance.";
-                r->cancelRequested = true;
-                return false;
-            }
-            uint32 invited = member->InBattleGround() ? member->GetBattleGroundId() : 0;
-            auto queuedHuman = queued.find(human.first);
-            if (!invited && queuedHuman != queued.end())
-                invited = queuedHuman->second.groupInfo->isInvitedToBgInstanceGuid;
-            if (!invited)
-                return false;
-            if (invited != expected)
-            {
-                r->report = "Cohort received different instances; refusing AI entry.";
-                r->cancelRequested = true;
-                return false;
-            }
-        }
-        if (expected != entry->second.groupInfo->isInvitedToBgInstanceGuid)
-        {
-            r->report = "Bot and owner received different instances; refusing bot entry.";
-            r->cancelRequested = true;
-            return false;
-        }
-        return true;
+        BattleGround* bg=sBattleGroundMgr.GetBattleGround(r->instanceId,type);if(!bg)return false;
+        Team team=bot->GetTeam();unsigned index=team==ALLIANCE?0:1,rank=0;
+        for(auto const& owned:r->bots)if(owned.team==team){if(owned.guid==bot->GetGUIDLow())break;++rank;}
+        return rank<plan.budget[index] && bg->GetPlayersCountByTeam(team)<pop.target;
     }
     void Report(uint64 id, std::string const& result)
     {
@@ -356,28 +381,25 @@ namespace BotMatch
             result = "Join the matching battleground queue first; your level is never changed automatically.";
             return false;
         }
-        if (HumanRequest(owner->GetObjectGuid()) || OwnsQueue(queue, bracket))
+        if (HumanRequest(owner->GetObjectGuid()) || (!owner->InBattleGround() && OwnsQueue(queue, bracket)))
         {
             result = "A test owner already controls this queue/bracket. Cancel that request first.";
             return false;
         }
+        if(owner->InBattleGround())for(auto const& pair:requests)if(pair.second.instanceId==owner->GetBattleGroundId()){result="This battleground instance already has a fill request.";return false;}
         auto const& queued = sBattleGroundMgr.m_battleGroundQueues[queue].m_queuedPlayers;
         std::map<ObjectGuid, uint32> humans;
         humans[owner->GetObjectGuid()] = owner->GetLevel();
-        for (auto const& pair : queued)
-        {
-            if (pair.first == owner->GetObjectGuid())
-                continue;
-            Player* other = sObjectAccessor.FindPlayer(pair.first);
-            if (other && other->GetBattleGroundBracketIdFromLevel(type) != bracket)
-                continue;
-            if (options.allowSameFactionCohort && other && !other->IsBot() && !HumanRequest(other->GetObjectGuid()) && other->GetTeam() == owner->GetTeam() && pair.second.groupInfo && !pair.second.groupInfo->isInvitedToBgInstanceGuid)
-                humans[other->GetObjectGuid()] = other->GetLevel();
-            else
-            {
-                result = "Other players/bots already occupy this test bracket; refusing to mix requests.";
-                return false;
-            }
+        uint32 initialInstance=owner->GetBattleGroundId();
+        auto ownQueue=queued.find(owner->GetObjectGuid());
+        if(!initialInstance && ownQueue!=queued.end() && ownQueue->second.groupInfo)initialInstance=ownQueue->second.groupInfo->isInvitedToBgInstanceGuid;
+        for(auto const& pair:queued) {
+            Player* other=sObjectAccessor.FindPlayer(pair.first);
+            if(!other || HumanRequest(other->GetObjectGuid()) || other->IsBot() || other->InBattleGround() || !pair.second.online || !pair.second.groupInfo || other->GetBattleGroundBracketIdFromLevel(type)!=bracket)continue;
+            auto const* q=pair.second.groupInfo;
+            if(!initialInstance && (q->isInvitedToBgInstanceGuid || q->desiredInstanceId))continue;
+            if(initialInstance && ((q->isInvitedToBgInstanceGuid && q->isInvitedToBgInstanceGuid!=initialInstance) || (q->desiredInstanceId && q->desiredInstanceId!=initialInstance)))continue;
+            humans[other->GetObjectGuid()]=other->GetLevel();
         }
         BattleGround* bg = sBattleGroundMgr.GetBattleGroundTemplate(type);
         if (!bg)
@@ -385,15 +407,8 @@ namespace BotMatch
             result = "Battleground template is unavailable.";
             return false;
         }
-        if (owner->InBattleGround())
-        {
-            for (auto const& member : owner->GetBattleGround()->GetPlayers())
-                if (member.first != owner->GetObjectGuid())
-                {
-                    result = "Existing instance contains other players/bots; refusing to mix test requests.";
-                    return false;
-                }
-        }
+        if(owner->InBattleGround())for(auto const& member:owner->GetBattleGround()->GetPlayers())
+            if(Player* p=sObjectAccessor.FindPlayer(member.first))if(!p->IsBot())humans[member.first]=p->GetLevel();
         Request request;
         request.humans = humans;
         if (owner->InBattleGround())
@@ -427,7 +442,7 @@ namespace BotMatch
         }
         uint32 const target = bg->GetMaxPlayersPerTeam();
         // A full match includes the real cohort; minimum start size is not the fill target.
-        if (!target || humans.size() > target)
+        if (!target)
         {
             result = "Real-player cohort exceeds battleground team capacity.";
             return false;
@@ -436,65 +451,13 @@ namespace BotMatch
         profile.targetPerTeam = target;
         profile.healersPerTeam = healers;
         // New bots get a per-request immutable snapshot; no global mode is changed.
-        requests.emplace(profile.owner, request);
-        Request& stored = requests.at(profile.owner);
-        for (Team team : {ALLIANCE, HORDE})
-        {
-            uint32 count = owner->GetTeam() == team ? uint32(humans.size()) : 0;
-            for (; count < target; ++count)
-            {
-                uint32 healerCount = 0;
-                for (auto const& human : humans)
-                    if (Player* member = sObjectAccessor.FindPlayer(human.first))
-                        if (member->GetTeam() == team)
-                        {
-                            if (IsHealingPlayer(member))
-                                ++healerCount;
-                        }
-                for (auto const& bot : stored.bots)
-                    if (bot.team == team)
-                    {
-                        if (bot.role == ROLE_HEALER)
-                            ++healerCount;
-                    }
-                CombatBotRoles role;
-                uint8 cls;
-                if (healerCount < healers)
-                {
-                    std::vector<uint8> choices{CLASS_PRIEST, CLASS_DRUID, uint8(team == ALLIANCE ? CLASS_PALADIN : CLASS_SHAMAN)};
-                    cls = SelectRandomContainerElement(choices);
-                    role = ROLE_HEALER;
-                }
-                else
-                {
-                    // After reserving healing slots, sample every faction-legal DPS class.
-                    std::vector<uint8> choices{CLASS_WARRIOR, CLASS_ROGUE, CLASS_HUNTER, CLASS_MAGE, CLASS_WARLOCK, CLASS_PRIEST, CLASS_DRUID, uint8(team == ALLIANCE ? CLASS_PALADIN : CLASS_SHAMAN)};
-                    cls = SelectRandomContainerElement(choices);
-                    role = cls == CLASS_WARRIOR || cls == CLASS_ROGUE || cls == CLASS_PALADIN ? ROLE_MELEE_DPS : ROLE_RANGE_DPS;
-                    if (cls == CLASS_DRUID || cls == CLASS_SHAMAN)
-                        role = urand(0, 1) ? ROLE_MELEE_DPS : ROLE_RANGE_DPS;
-                }
-                uint8 race = SelectRandomRaceForClass(cls, team);
-                uint32 instance = sMapMgr.GetContinentInstanceId(1, 16224.356f, 16284.763f);
-                auto ai = new BattleBotAI(race, cls, profile.level, 1, instance, 16224.356f, 16284.763f, 13.175f, 4.56f, queue, true);
-                ai->m_role = role;
-                ai->m_matchProfile = stored.profile;
-                bool spawned = race && sPlayerBotMgr.AddBot(ai);
-                if (!spawned)
-                {
-                    if (!race)
-                        delete ai;
-                    else if (ai->botEntry)
-                        sPlayerBotMgr.RequestBotRemoval(uint32(ai->botEntry->playerGUID));
-                    stored.report = "Some bot spawns failed; request cancelled.";
-                    Remove(stored);
-                    requests.erase(profile.owner);
-                    result = "Bot spawn failed; no other queues were changed.";
-                    return false;
-                }
-                stored.bots.push_back({uint32(ai->botEntry->playerGUID), team, cls, role});
-            }
-        }
+        requests.emplace(profile.requestId, request);
+        Request& stored = requests.at(profile.requestId);
+        auto population=Population(stored);
+        for(auto const& other:requests)if(other.first!=profile.requestId && stored.instanceId && other.second.instanceId==stored.instanceId){requests.erase(profile.requestId);result="This battleground already has a fill request.";return false;}
+        auto plan=BgFillLifecycle::Decide(population);
+        for(Team team:{ALLIANCE,HORDE})for(uint32 count=0;count<plan.budget[team==ALLIANCE?0:1];++count)
+            if(!AddOne(stored,team))break;
         lastResults.erase(owner->GetObjectGuid());
         result = Status(owner->GetObjectGuid());
         return true;
@@ -546,12 +509,15 @@ namespace BotMatch
             lastResults[owner] = result;
             return blocked;
         }
-        BlockHumans(it->second, "manual_cancel");
-        result = "Test request cancelled; only its bots were removed. Leave and requeue to resume automatic fill.";
-        for (auto const& human : it->second.humans)
-            lastResults[human.first] = result;
-        Remove(it->second);
-        requests.erase(it);
+        Request& request=it->second;request.cancelledHumans.insert(owner);
+        auto const& queue=sBattleGroundMgr.m_battleGroundQueues[request.profile->queue].m_queuedPlayers;
+        auto q=queue.find(owner);if(q!=queue.end() && q->second.groupInfo){auto& state=autoWaits[{owner,uint32(request.profile->queue)}];state.joinTime=q->second.groupInfo->joinTime;state.blocked=true;state.reason="manual_cancel";}
+        auto population=Population(request);
+        if(Player* caller=sObjectAccessor.FindPlayer(owner))if(request.instanceId && caller->GetBattleGroundId()==request.instanceId && !caller->IsBeingTeleported()){unsigned t=caller->GetBGTeam()==ALLIANCE?0:1;if(population.humans[t])--population.humans[t];}
+        auto plan=BgFillLifecycle::Decide(population);
+        if(plan.cleanup){Remove(request);requests.erase(it);result="Personal pending fill cancelled; no remaining instance humans or pending arrivals.";}
+        else result="Personal pending fill cancelled; the occupied battleground continues for its real players.";
+        lastResults[owner]=result;
         return true;
     }
     std::string Status(ObjectGuid owner)
@@ -621,18 +587,13 @@ namespace BotMatch
     {
         std::lock_guard<std::recursive_mutex> guard(requestMutex);
         Request* r = Find(id);
-        if (!r || r->cancelRequested)
+        if (!r)
             return false;
-        auto const& queued = sBattleGroundMgr.m_battleGroundQueues[r->profile->queue].m_queuedPlayers;
-        for (auto const& human : r->humans)
-            if (Player* player = sObjectAccessor.FindPlayer(human.first))
-            {
-                if (player->GetBattleGroundId() == instanceId && player->IsBeingTeleported())
-                    return true;
-                auto entry = queued.find(human.first);
-                if (entry != queued.end() && entry->second.groupInfo && entry->second.groupInfo->isInvitedToBgInstanceGuid == instanceId)
-                    return true;
-            }
+        auto population=Population(*r);
+        if(r->instanceId!=instanceId)return false;
+        if(population.pending[0] || population.pending[1])return true;
+        for(auto const& human:r->humans)if(Player* p=sObjectAccessor.FindPlayer(human.first))
+            if(p->GetBattleGroundId()==instanceId && p->IsBeingTeleported())return true;
         return false;
     }
     static void ScanAutomaticQueues()
@@ -733,87 +694,20 @@ namespace BotMatch
         if (timer < 1000)
             return;
         timer = 0;
-        for (auto it = requests.begin(); it != requests.end();)
-        {
-            Request& r = it->second;
-            Player* owner = sObjectAccessor.FindPlayer(it->first);
-            if (owner && !owner->InBattleGround())
-                r.waitingMs += 1000;
-            bool missingBot = false;
-            for (auto const& bot : r.bots)
-                if (!sPlayerBotMgr.HasBot(bot.guid))
-                    missingBot = true;
-            bool cancel = r.waitingMs > 300000 || missingBot || r.cancelRequested || !owner || (!owner->InBattleGroundQueueForBattleGroundQueueType(r.profile->queue) && !owner->InBattleGround());
-            auto type = BattleGroundMgr::BgTemplateId(r.profile->queue);
-            for (auto const& human : r.humans)
-            {
-                Player* member = sObjectAccessor.FindPlayer(human.first);
-                if (!member || member->GetLevel() != human.second || member->GetBattleGroundBracketIdFromLevel(type) != r.profile->bracket || (!member->InBattleGroundQueueForBattleGroundQueueType(r.profile->queue) && !member->InBattleGround()))
-                {
-                    r.report = "A cohort member left or changed level/bracket.";
-                    cancel = true;
-                }
-                else if (member->InBattleGround() && (!member->GetBattleGround() || member->GetBattleGround()->GetTypeID() != type || (owner && owner->InBattleGround() && member->GetBattleGroundId() != owner->GetBattleGroundId())))
-                {
-                    r.report = "Cohort members entered different battleground instances.";
-                    cancel = true;
-                }
-                else if (member->InBattleGround())
-                {
-                    BattleGround* instance = member->GetBattleGround();
-                    if ((r.clientInstance && r.clientInstance != instance->GetClientInstanceID()) || !OnlyCohortInInstance(r, instance))
-                    {
-                        r.report = "Cohort instance changed or received an unrelated player.";
-                        cancel = true;
-                    }
-                    else
-                        r.clientInstance = instance->GetClientInstanceID();
-                }
+        for(auto it=requests.begin();it!=requests.end();) {
+            Request& r=it->second;
+            r.bots.erase(std::remove_if(r.bots.begin(),r.bots.end(),[](Spawn const& b){return !sPlayerBotMgr.HasBot(b.guid);}),r.bots.end());
+            auto population=Population(r);auto plan=BgFillLifecycle::Decide(population);
+            if(plan.cleanup) {
+                for(auto const& human:r.humans)lastResults[human.first]=population.ended?"Battleground ended; its fill bots cleaned up.":"No real participants or pending arrivals remain; fill cleaned up.";
+                Remove(r);it=requests.erase(it);continue;
             }
-            if (owner && owner->InBattleGround())
-            {
-                BattleGround* bg = owner->GetBattleGround();
-                if (!bg || bg->GetTypeID() != type)
-                    cancel = true;
-                else
-                {
-                    r.clientInstance = bg->GetClientInstanceID();
-                    for (auto const& member : bg->GetPlayers())
-                        if (!r.humans.count(member.first))
-                        {
-                            bool ownBot = false;
-                            for (auto const& bot : r.bots)
-                                if (bot.guid == member.first.GetCounter())
-                                    ownBot = true;
-                            if (!ownBot)
-                                cancel = true;
-                        }
-                }
+            for(Team team:{ALLIANCE,HORDE}) {
+                unsigned t=team==ALLIANCE?0:1;
+                if(plan.retire[t])RetireOne(r,team);
+                else if(plan.add[t])AddOne(r,team);
             }
-            auto const& queue = sBattleGroundMgr.m_battleGroundQueues[r.profile->queue].m_queuedPlayers;
-            for (auto const& pair : queue)
-            {
-                Player* p = sObjectAccessor.FindPlayer(pair.first);
-                if (p && !r.humans.count(pair.first) && p->GetBattleGroundBracketIdFromLevel(type) == r.profile->bracket)
-                {
-                    bool ownBot = false;
-                    for (auto const& bot : r.bots)
-                        if (bot.guid == p->GetGUIDLow())
-                            ownBot = true;
-                    if (!ownBot)
-                        cancel = true;
-                }
-            }
-            if (cancel)
-            {
-                BlockHumans(r, "cohort_changed");
-                for (auto const& human : r.humans)
-                    lastResults[human.first] = "Request stopped: cohort left/changed, queue conflict, bot load failure, timeout or invitation mismatch. " + r.report;
-                Remove(r);
-                it = requests.erase(it);
-            }
-            else
-                ++it;
+            ++it;
         }
         ScanAutomaticQueues();
     }

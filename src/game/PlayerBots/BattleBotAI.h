@@ -62,7 +62,10 @@ public:
     mutable BattleBotPolicyRuntime::State m_policy;
     bool ShouldIgnoreCombat() const;
     bool DrinkAndEat();
-    bool UseMount();
+    bool UseMount(bool preparation=false);
+    bool UpdateBattleGroundPreparation();
+    void RefreshArathiOpeningPlan();
+    std::string OpeningStatus() const;
     uint32 GetMountSpellId() const;
     bool CheckForUnreachableTarget();
     float GetMaxAggroDistanceForMap() const;
@@ -165,6 +168,12 @@ public:
     uint32 m_currentPoint = 0;
     BattleBotPath* m_currentPath = nullptr;
     bool m_wsgOpeningDone = false;
+    bool m_preparationWaiting=false,m_preparationBuffDone=false;
+    mutable bool m_preparationUpdating=false,m_preparationTriedSpell=false;
+    unsigned m_preparationQuiet=0;
+    uint64 m_preparationAt=0,m_preparationMoveAt=0;
+    int32 m_abOpeningNode=-1;
+    bool m_abOpeningComplete=false,m_abOpeningActualRaid=false,m_abHomeOpener=false;
     uint8 m_waitingSpot = BB_WSG_WAIT_SPOT_SPAWN;
 };
 

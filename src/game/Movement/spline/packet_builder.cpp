@@ -77,21 +77,50 @@ void PacketBuilder::WriteCommonMonsterMovePart(MoveSpline const& move_spline, Wo
     data << move_spline.Duration();
 }
 
+namespace {
+Vector3 LinearOffset(Vector3 const& destination, Vector3 const& point)
+{
+    Vector3 offset = destination - point;
+    // [-ZERO] Preserve the native near-zero workaround, including during bounds checks.
+    if (fabs(offset.x) < 0.25 && fabs(offset.y) < 0.25 && fabs(offset.z) < 0.25)
+        offset.z += offset.z < 0 ? 0.51f : 0.26f;
+    return offset;
+}
+bool PackedComponentFits(float value, int minimum, int maximum)
+{
+    // appendPackXYZ rounds to quarter yards BEFORE masking. Test that actual integer,
+    // not a float magnitude approximation: negative and positive bounds differ.
+    double quantized = std::round(double(value) * 4.0);
+    return std::isfinite(quantized) && quantized >= minimum && quantized <= maximum;
+}
+bool PackedOffsetFits(Vector3 const& offset)
+{
+    return PackedComponentFits(offset.x, -1024, 1023) &&
+           PackedComponentFits(offset.y, -1024, 1023) &&
+           PackedComponentFits(offset.z, -512, 511);
+}
+}
 int32 WriteLinearPath(Spline<int32> const& spline, ByteBuffer& data, uint32 start, uint32 maxPoints)
 {
-    // Use actual spline indexes, including the virtual point before the origin.
     uint32 end = spline.last();
     uint32 budget = std::max(uint32(1), maxPoints);
-    uint32 last = start + std::min(end - start, budget - 1);
+    uint32 limit = start + std::min(end - start, budget - 1);
+    uint32 last = start; // Header origin + one float endpoint always forms a legal two-point move.
+    for (uint32 candidate = start + 1; candidate <= limit; ++candidate)
+    {
+        bool fits = true;
+        for (uint32 i = start; i < candidate; ++i)
+            if (!PackedOffsetFits(LinearOffset(spline.getPoint(candidate), spline.getPoint(i))))
+            { fits = false; break; }
+        // A later endpoint can fit after an earlier one failed (a returning curve).
+        if (fits) last = candidate;
+    }
     Vector3 const& destination = spline.getPoint(last);
     data << (last - start + 1);
     data << destination;
     for (uint32 i = start; i < last; ++i)
     {
-        Vector3 offset = destination - spline.getPoint(i);
-        // [-ZERO] The client freezes when it gets a zero offset.
-        if (fabs(offset.x) < 0.25 && fabs(offset.y) < 0.25 && fabs(offset.z) < 0.25)
-            offset.z += offset.z < 0 ? 0.51f : 0.26f;
+        Vector3 offset = LinearOffset(destination, spline.getPoint(i));
         data.appendPackXYZ(offset.x, offset.y, offset.z);
     }
     return last < end ? int32(last) : -1;
@@ -141,6 +170,23 @@ int PacketBuilder::WriteMonsterMove(MoveSpline const& move_spline, WorldPacket& 
         data.put<uint32>(durationPos, uint32(std::max(1, arrival - move_spline.timePassed())));
         return lastNode;
     }
+}
+
+bool PacketBuilder::WriteContinuation(MoveSpline& move, WorldPacket& data)
+{
+    return WriteContinuation(move, data, sWorld.getConfig(CONFIG_UINT32_MAX_POINTS_PER_MVT_PACKET));
+}
+
+bool PacketBuilder::WriteContinuation(MoveSpline& move, WorldPacket& data, unsigned maxPoints)
+{
+    if (!move.NeedsPacketContinuation()) return false;
+    move.MarkPacketContinuationChecked();
+    int previous = move.getLastPointSent();
+    int next = WriteMonsterMove(move, data, move._currentSplineIdx() + 1, maxPoints);
+    // A clipped prefix can still end at the same point. Only advertise actual progress.
+    if (next >= 0 && next <= previous) return false;
+    move.setLastPointSent(next);
+    return true;
 }
 
 void PacketBuilder::WriteCreate(MoveSpline const& move_spline, ByteBuffer& data)

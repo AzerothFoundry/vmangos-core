@@ -1,6 +1,7 @@
 #include "RaidCoordination.h"
 #include "PvPCombatPolicy.h"
 #include "BattleBotPolicyRuntime.h"
+#include "BattleBotAI.h"
 #include "PartyBotAI.h"
 #include "McBotTactics.h"
 #include "TemporarySummon.h"
@@ -158,6 +159,19 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             SendSysMessage("GMUI|DONE|pvp_policy");return true;
         }
         return error("Invalid fixed-path policy operation or argument count");
+    }
+    if(words.size()==3 && words[0]=="bg" && words[1]=="actor")
+    {
+        if(GetAccessLevel()<SEC_ADMINISTRATOR)return error("Administrator access required");
+        std::string name=words[2];if(!normalizePlayerName(name))return error("Invalid actor name");
+        Player* actor=ObjectAccessor::FindPlayerByName(name.c_str());
+        auto* ai=actor && actor->AI()?dynamic_cast<BattleBotAI*>(actor->AI()):nullptr;
+        if(!actor || !actor->IsInWorld() || !ai)return error("Online BattleBot required");
+        std::ostringstream out;out<<"GMUI|BGACTOR|name="<<SafeField(actor->GetName())
+           <<"|map="<<actor->GetMapId()<<"|x="<<actor->GetPositionX()<<"|y="<<actor->GetPositionY()<<"|z="<<actor->GetPositionZ()
+           <<"|speed="<<actor->GetSpeed(MOVE_RUN)<<"|mounted="<<actor->IsMounted()<<"|health="<<actor->GetHealthPercent()
+           <<"|moving="<<actor->IsMoving()<<"|combat="<<actor->IsInCombat()<<"|"<<ai->OpeningStatus();
+        SendSysMessage(out.str().c_str());SendSysMessage("GMUI|DONE|bg_actor");return true;
     }
     // Console/SOAP gets one read-only inspection action; all mutations below still
     // require an in-game administrator and are fixed to that session's own player.

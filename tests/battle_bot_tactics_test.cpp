@@ -115,6 +115,28 @@ int main()
     assert(MountSavesTime(100,7,14,0));assert(!MountSavesTime(100,7,14,10));
     assert(!RouteNeedsRefresh(true,10,6000));assert(!RouteNeedsRefresh(true,0,5999));
     assert(RouteNeedsRefresh(true,0.9f,6000));assert(RouteNeedsRefresh(false,10,0));
+    std::vector<AbOpeningMember> opening;
+    for(unsigned i=1;i<=15;++i)opening.push_back({i,(i-1)/5,i!=1,i%5==2});
+    auto ao=PlanAbOpening(opening,true);assert(ao.actualRaid&&ao.home>=11);
+    std::array<unsigned,5> openingCounts{};for(auto const& row:ao.nodes)++openingCounts[row.second];
+    assert(openingCounts[0]==1&&openingCounts[1]==5&&openingCounts[3]==5&&openingCounts[4]==4);
+    assert(ao.nodes.at(1)==1); // human receives a displayed mission, never an AI control action
+    std::reverse(opening.begin(),opening.end());assert(PlanAbOpening(opening,true).nodes==ao.nodes);
+    auto ho=PlanAbOpening(opening,false);assert(ho.nodes.at(ho.home)==2);
+    for(unsigned n:{1u,2u,5u,10u,14u}){
+        std::vector<AbOpeningMember> small;for(unsigned i=1;i<=n;++i)small.push_back({i,99,true,i==2});
+        auto plan=PlanAbOpening(small,true);assert(!plan.actualRaid&&plan.home!=0&&plan.nodes.size()==n);
+        std::array<unsigned,5> c{};for(auto const& row:plan.nodes)++c[row.second];
+        assert(c[0]==1&&c[1]+c[3]+c[4]==n-1);assert(c[1]>=c[3]&&c[3]>=c[4]&&c[1]-c[4]<=1);
+    }
+    for(auto& m:opening)m.bot=false;assert(PlanAbOpening(opening,true).home==0);
+    // Existing authored waiting positions are inside the physical gate plane.
+    assert(InsideStartingGate(1286.054f,1282.500f,1284.6f,1281.17f,1286.054f,1282.500f));
+    assert(InsideStartingGate(706.607f,707.211f,708.09f,708.448f,706.607f,707.211f));
+    assert(InsideStartingGate(1510.502f,1493.385f,1503.34f,1493.47f,1510.502f,1493.385f));
+    assert(InsideStartingGate(944.981f,1423.478f,949.166f,1423.77f,944.981f,1423.478f));
+    assert(!InsideStartingGate(1283,1280,1284.6f,1281.17f,1286.054f,1282.500f));
+    assert(!InsideStartingGate(950,1423,949.166f,1423.77f,944.981f,1423.478f));
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);
