@@ -84,6 +84,9 @@ void WorldBotAI::CompleteWorldLogin(){
  }
  if(!me->SaveToDB(true,false,true)){m_activity="preset_commit_failed";botEntry->requestRemoval=true;return;}
  if(m_profile.presetInitialize&&m_profile.specId&&m_profile.presetInitializedCallback)m_profile.presetInitializedCallback();
+ // A verified fixed level60 practice preset already includes its native class spells.
+ // Keep practice actors at the arena rather than routing them to an unnecessary trainer.
+ if(m_profile.specId&&m_profile.gearId&&me->GetLevel()==60)m_needsTrainer=false;
  m_service=30000;m_activity="ready";
 }
 bool WorldBotAI::RecoverPreset(){
