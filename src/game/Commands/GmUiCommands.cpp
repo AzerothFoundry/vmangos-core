@@ -289,7 +289,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
     }
     if (words[0] == "tele" && words.size() >= 2)
     {
-        if(words[1]=="bosses" || words[1]=="boss") {
+        if(words[1]=="bosses" || words[1]=="boss" || words[1]=="bosscheck") {
             MapEntry const* instance=sMapStorage.LookupEntry<MapEntry>(self->GetMapId());
             if(!instance || !instance->IsDungeon() || self->InBattleGround()) return error("Boss teleport requires the current dungeon instance");
             auto spawns=GmInstanceBoss::Spawns(self->GetMapId());
@@ -332,6 +332,16 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             if(!anchor && GmInstanceBoss::Fallback(spawns,self->GetMapId(),uint32(n),actual))anchor=&live;
             if(!anchor)return error("Boss has no static spawn; teleport unsupported");
             Movement::Vector3 safe;
+            if(words[1]=="bosscheck") {
+                GmInstanceBoss::Diagnostic d;bool valid=GmInstanceBoss::SafePoint(self,*anchor,spawns,safe,&d);
+                std::ostringstream a,b,c,e;
+                a<<"GMUI|BOSSCHECK|id="<<n<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId()<<"|safe="<<valid<<"|preflight="<<d.preflight<<"|candidates="<<d.candidates;
+                b<<"GMUI|BOSSCHECKREJECT|map="<<d.mapMissing<<"|height="<<d.height<<"|liquid="<<d.liquid<<"|boss="<<d.bossAggro<<"|spawn="<<d.spawnAggro<<"|actor="<<d.actorAggro<<"|los="<<d.los<<"|path="<<d.path;
+                auto const& p=anchor->data->position;
+                c<<"GMUI|BOSSCHECKANCHOR|x="<<p.x<<"|y="<<p.y<<"|z="<<p.z<<"|firstHeight="<<d.firstHeight<<"|heightRadius="<<d.firstRadius<<"|blockEntry="<<d.firstBlock<<"|aggro="<<d.firstAggro<<"|bossRange="<<GmInstanceBoss::StaticAggro(self,*anchor->data);
+                e<<"GMUI|BOSSCHECKPATH|type="<<d.firstPathType<<"|length="<<d.firstPathLength<<"|endpointError="<<d.firstPathError;
+                SendSysMessage(a.str().c_str());SendSysMessage(b.str().c_str());SendSysMessage(c.str().c_str());SendSysMessage(e.str().c_str());SendSysMessage("GMUI|DONE|bosscheck");return true;
+            }
             if(!GmInstanceBoss::SafePoint(self,*anchor,spawns,safe))return error("No verified safe Boss staging point found");
             self->SaveRecallPosition();
             if(!self->NearTeleportTo(safe.x,safe.y,safe.z,self->GetOrientation()))return error("Current instance teleport rejected");

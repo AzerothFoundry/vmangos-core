@@ -77,35 +77,41 @@ inline float StaticAggro(Player* self,CreatureData const& spawn)
     }
     return result;
 }
-inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& spawns,Movement::Vector3& found)
+struct Diagnostic {
+    uint32 candidates=0,mapMissing=0,height=0,liquid=0,bossAggro=0,spawnAggro=0,actorAggro=0,los=0,path=0,preflight=0;
+    uint32 firstBlock=0,firstPathType=0; float firstHeight=0,firstRadius=0,firstAggro=0,firstPathLength=0,firstPathError=0;
+};
+inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& spawns,Movement::Vector3& found,Diagnostic* diagnostic=nullptr)
 {
+    Diagnostic local; Diagnostic& d=diagnostic?*diagnostic:local;
     Map* map=self->GetMap();
     auto vm=VMAP::VMapFactory::createOrGetVMapManager();
-    if(!vm->isHeightCalcEnabled() || !vm->isLineOfSightCalcEnabled()) return false;
+    if(!vm->isHeightCalcEnabled() || !vm->isLineOfSightCalcEnabled()){d.preflight=1;return false;}
     auto const& p=boss.data->position;
-    if(!MapManager::ExistMapAndVMap(self->GetMapId(),p.x,p.y)) return false;
+    if(!MapManager::ExistMapAndVMap(self->GetMapId(),p.x,p.y)){d.preflight=2;return false;}
     // A living, patrolling or fighting boss can no longer be assumed at its spawn.
     Creature* loaded=map->GetCreature(boss.data->GetObjectGuid(boss.guid));
-    if(loaded && loaded->IsInCombat()) return false;
+    if(loaded && loaded->IsInCombat()){d.preflight=3;return false;}
     auto actors=map->GetLoadedCreatures();
     bool bossPresent=std::any_of(actors.begin(),actors.end(),[&](Creature* c){return c->GetEntry()==boss.data->creature_id[0];});
     for(float radius : {10.f,15.f,20.f,25.f,30.f,40.f,55.f,65.f,75.f}) for(unsigned i=0;i<16;++i) {
+        ++d.candidates;
         float angle=p.o+float(i)*float(M_PI)/8;
         float x=p.x+radius*std::cos(angle),y=p.y+radius*std::sin(angle);
-        if(!MapManager::ExistMapAndVMap(self->GetMapId(),x,y))continue;
+        if(!MapManager::ExistMapAndVMap(self->GetMapId(),x,y)){++d.mapMissing;continue;}
         float z=map->GetHeight(x,y,p.z+3,true,10);
-        if(!std::isfinite(z) || std::abs(z-p.z)>6 || !MapManager::IsValidMapCoord(self->GetMapId(),x,y,z)) continue;
+        if(!std::isfinite(z) || std::abs(z-p.z)>6 || !MapManager::IsValidMapCoord(self->GetMapId(),x,y,z)){if(!d.height){d.firstHeight=z;d.firstRadius=radius;}++d.height;continue;}
         GridMapLiquidData liquid{};
         auto liquidStatus=map->GetTerrain()->getLiquidStatus(x,y,z,MAP_ALL_LIQUIDS,&liquid);
-        if(!SafeLiquidLanding(liquidStatus,liquid))continue;
-        if(!bossPresent && std::hypot(x-p.x,y-p.y)<StaticAggro(self,*boss.data))continue;
+        if(!SafeLiquidLanding(liquidStatus,liquid)){++d.liquid;continue;}
+        if(!bossPresent && std::hypot(x-p.x,y-p.y)<StaticAggro(self,*boss.data)){++d.bossAggro;continue;}
         bool blocked=false;
         for(auto const& spawn:spawns) {
             Creature* c=map->GetCreature(spawn.data->GetObjectGuid(spawn.guid));
             if(c)continue; // Current live/dead position and faction supersede the spawn footprint.
             auto const& q=spawn.data->position;
             float aggro=StaticAggro(self,*spawn.data);
-            if(aggro>0 && std::abs(z-q.z)<20 && std::hypot(x-q.x,y-q.y)<aggro+spawn.data->wander_distance) {blocked=true;break;}
+            if(aggro>0 && std::abs(z-q.z)<20 && std::hypot(x-q.x,y-q.y)<aggro+spawn.data->wander_distance) {if(!d.firstBlock){d.firstBlock=spawn.data->creature_id[0];d.firstAggro=aggro+spawn.data->wander_distance;}++d.spawnAggro;blocked=true;break;}
         }
         if(blocked)continue;
         for(auto c:actors) {
@@ -113,15 +119,19 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
             bool hostile=self->IsGameMaster()?ThreatFactionHostile(c->GetFactionTemplateEntry(),ThreatFaction(self)):c->IsHostileTo(self);
             if(!hostile)continue;
             float aggro=c->GetAttackDistance(self)+c->GetCombatReach()+c->GetObjectBoundingRadius()+3;
-            if(std::abs(z-c->GetPositionZ())<20 && std::hypot(x-c->GetPositionX(),y-c->GetPositionY())<aggro){blocked=true;break;}
+            if(std::abs(z-c->GetPositionZ())<20 && std::hypot(x-c->GetPositionX(),y-c->GetPositionY())<aggro){if(!d.firstBlock){d.firstBlock=c->GetEntry();d.firstAggro=aggro;}++d.actorAggro;blocked=true;break;}
         }
         if(blocked)continue;
         // Reject walls/closed doors and incomplete, shortcut or non-navmesh paths.
-        if(!map->isInLineOfSight(p.x,p.y,p.z+1.5f,x,y,z+1.5f,true,false))continue;
+        if(!map->isInLineOfSight(p.x,p.y,p.z+1.5f,x,y,z+1.5f,true,false)){++d.los;continue;}
         PathInfo path(self); path.ExcludeSteepSlopes(); path.setPathLengthLimit(120);
         Movement::Vector3 start(p.x,p.y,p.z),end(x,y,z);
-        if(!path.calculate(start,end,false,false) || path.getPathType()!=PATHFIND_NORMAL ||
-           (path.getActualEndPosition()-end).length()>1 || path.Length()>120)continue;
+        bool calculated=path.calculate(start,end,false,false);
+        float endpointError=(path.getActualEndPosition()-end).length();
+        if(!calculated || path.getPathType()!=PATHFIND_NORMAL || endpointError>1 || path.Length()>120){
+            if(!d.path){d.firstPathType=path.getPathType();d.firstPathLength=path.Length();d.firstPathError=endpointError;}
+            ++d.path;continue;
+        }
         found=end;return true;
     }
     return false;

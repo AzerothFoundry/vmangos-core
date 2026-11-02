@@ -34,3 +34,14 @@ closed-door/absent-data failure and at least one collision/navmesh-validated lan
 Syntax checks alone do not validate runtime terrain or encounter behavior.
 
 Fallback anchors are source-derived only (GmInstanceBossAnchors.h records file/line), with parent-spawn references resolved on the current map. They are staging inputs, never an instruction to summon or activate an encounter.
+
+For isolated native diagnostics, `.gmui tele bosscheck <entry>` uses the same current
+instance, encounter and actor guards plus the exact production SafePoint pipeline.
+It never teleports, saves, recalls or changes the Boss. It returns four bounded
+lines: BOSSCHECK (identity, success, preflight, candidate count), BOSSCHECKREJECT
+(rejection counts by stage), BOSSCHECKANCHOR (anchor and first height/block sample),
+and BOSSCHECKPATH (first failed path flags/length/endpoint error), then DONE bosscheck.
+Preflight 1 means disabled collision queries, 2 missing anchor map/vmap data,
+3 loaded Boss combat. Counters identify the first rejecting stage for each candidate;
+subsequent stages are not run for rejected candidates. `safe=1` ends at the first
+fully validated candidate. Diagnostic lines are separate from normal addon UI rows.
