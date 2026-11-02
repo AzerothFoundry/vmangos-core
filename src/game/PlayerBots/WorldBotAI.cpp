@@ -38,20 +38,28 @@ std::list<Creature*> Nearby(Player* me,float radius){
 }
 }
 namespace {
-float FlavorNumber(char const* key,float fallback,float min,float max){float value=sConfig.GetFloatDefault(key,fallback);return std::isfinite(value)?std::max(min,std::min(max,value)):fallback;}
-WorldPvpFlavor::Config const& WorldPvpSettings(){
- static auto const settings=[](){WorldPvpFlavor::Config c;
+float FlavorNumber(char const* key,float fallback,float min,float max,bool& valid){return WorldPvpFlavor::Setting(sConfig.GetFloatDefault(key,fallback),fallback,min,max,valid);}
+WorldPvpFlavor::Config WorldPvpSettings(){
+ static std::mutex mutex;static WorldPvpFlavor::Config settings;static bool loaded=false;static uint32 checked=0;
+ std::lock_guard<std::mutex> lock(mutex);uint32 now=WorldTimer::getMSTime();
+ if(loaded&&uint32(now-checked)<1000)return settings;checked=now;
+ WorldPvpFlavor::Config c;
+
  c.enabled=sConfig.GetBoolDefault("WorldBot.WorldPvP.Enabled",true);
- c.chance=FlavorNumber("WorldBot.WorldPvP.Chance",.15f,0,1);
+ c.chance=FlavorNumber("WorldBot.WorldPvP.Chance",.15f,0,1,c.valid);
  c.intervalMs=std::max(10000,std::min(600000,sConfig.GetIntDefault("WorldBot.WorldPvP.IntervalMs",45000)));
  c.minLevel=std::max(10,std::min(60,sConfig.GetIntDefault("WorldBot.WorldPvP.MinLevel",10)));
  c.maxGap=std::max(0,std::min(10,sConfig.GetIntDefault("WorldBot.WorldPvP.MaxLevelGap",3)));
- c.radius=FlavorNumber("WorldBot.WorldPvP.Radius",40,5,60);
- c.minHealth=FlavorNumber("WorldBot.WorldPvP.MinHealth",80,80,100);
- c.minMana=FlavorNumber("WorldBot.WorldPvP.MinMana",60,0,100);
- c.leash=FlavorNumber("WorldBot.WorldPvP.Leash",60,c.radius,120);
+ c.radius=FlavorNumber("WorldBot.WorldPvP.Radius",40,5,60,c.valid);
+ c.minHealth=FlavorNumber("WorldBot.WorldPvP.MinHealth",80,80,100,c.valid);
+ c.minMana=FlavorNumber("WorldBot.WorldPvP.MinMana",60,0,100,c.valid);
+ c.leash=FlavorNumber("WorldBot.WorldPvP.Leash",60,c.radius,120,c.valid);
  c.fightMs=std::max(10000,std::min(120000,sConfig.GetIntDefault("WorldBot.WorldPvP.MaxFightMs",35000)));
- c.routeVariation=sConfig.GetBoolDefault("WorldBot.WorldMovement.RouteVariation",true);return c;}();return settings;
+ c.routeVariation=sConfig.GetBoolDefault("WorldBot.WorldMovement.RouteVariation",true);
+ // Read only the native in-memory Config map. Invalid floats fail closed for
+ // initiation without promoting NaN to chance1; no file/database IO here.
+ if(c.valid)settings=c;else {settings.enabled=false;settings.valid=false;}
+ loaded=true;return settings;
 }
 bool ProtectedWorldPvp(Player* p){
  if(!p||p->IsGameMaster()||!p->GetSession()||p->GetSession()->GetSecurity()!=SEC_PLAYER||p->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_RESTING))return true;
@@ -66,7 +74,7 @@ bool ProtectedWorldPvp(Player* p){
 }
 std::string WorldBotAI::WorldPvpFlavorReport() const {
  auto const& c=WorldPvpSettings();
- return std::string("worldPvp enabled=")+(c.enabled?"1":"0")+" config_cache=startup intervalMs="+std::to_string(c.intervalMs)+" chance="+std::to_string(c.chance)+" checks="+std::to_string(m_worldPvpClock.checks)+" rolls="+std::to_string(m_worldPvpClock.rolls)+" initiatedTarget="+std::to_string(m_voluntaryPvpTarget.GetRawValue())+" returning="+(m_voluntaryPvpReturning?"1":"0");
+ return std::string("worldPvp enabled=")+(c.enabled?"1":"0")+" config_cache=world_1s valid="+(c.valid?"1":"0")+" intervalMs="+std::to_string(c.intervalMs)+" chance="+std::to_string(c.chance)+" checks="+std::to_string(m_worldPvpClock.checks)+" rolls="+std::to_string(m_worldPvpClock.rolls)+" initiatedTarget="+std::to_string(m_voluntaryPvpTarget.GetRawValue())+" returning="+(m_voluntaryPvpReturning?"1":"0");
 }
 bool WorldBotAI::MaybeStartWorldPvp(){
  auto const& c=WorldPvpSettings();WorldPvpFlavor::Readiness r;
@@ -123,7 +131,7 @@ bool WorldBotAI::MaintainWorldPvp(uint32 diff){
   Unit* current=me->GetVictim();bool tracking=current&&current->GetAffectingPlayer()&&current->GetAffectingPlayer()->GetObjectGuid()==m_voluntaryPvpTarget;
   if(current&&!tracking){CancelWorldPvpOwnedActions();m_voluntaryPvpTarget.Clear();m_voluntaryPvpReturning=false;return false;}
   if(!me->IsInCombat()&&!tracking){CancelWorldPvpOwnedActions();m_voluntaryPvpTarget.Clear();return false;}
-  bool keep=target&&!target->m_duel&&(!target->GetGroup()||target->GetGroup()->GetMembersCount()<=1)&&target->IsInWorld()&&target->GetMap()==me->GetMap()&&target->IsAlive()&&target->IsPvP()&&me->IsValidAttackTarget(target)&&target->IsVisibleForOrDetect(me,me,false)&&me->IsWithinLOSInMap(target)&&!ProtectedWorldPvp(target)&&WorldPvpFlavor::WithinLeash(me->GetMapId()==m_voluntaryPvpMap&&target->GetMap()==me->GetMap(),me->GetDistance(m_voluntaryPvpX,m_voluntaryPvpY,m_voluntaryPvpZ),target->GetDistance(m_voluntaryPvpX,m_voluntaryPvpY,m_voluntaryPvpZ),uint32(now-m_voluntaryPvpAt),c);
+  bool keep=c.enabled&&target&&!target->m_duel&&(!target->GetGroup()||target->GetGroup()->GetMembersCount()<=1)&&target->IsInWorld()&&target->GetMap()==me->GetMap()&&target->IsAlive()&&target->IsPvP()&&me->IsValidAttackTarget(target)&&target->IsVisibleForOrDetect(me,me,false)&&me->IsWithinLOSInMap(target)&&!ProtectedWorldPvp(target)&&WorldPvpFlavor::WithinLeash(me->GetMapId()==m_voluntaryPvpMap&&target->GetMap()==me->GetMap(),me->GetDistance(m_voluntaryPvpX,m_voluntaryPvpY,m_voluntaryPvpZ),target->GetDistance(m_voluntaryPvpX,m_voluntaryPvpY,m_voluntaryPvpZ),uint32(now-m_voluntaryPvpAt),c);
   if(keep)return false;
   m_voluntaryPvpReturning=true;CancelWorldPvpOwnedActions();BattleBotPolicyRuntime::ForgetExternal(*this,m_pvpPolicy);m_externalScope=false;
  }

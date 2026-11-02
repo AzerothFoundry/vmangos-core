@@ -11,6 +11,8 @@ int main(){Config c;Readiness r;r.world=true;r.alive=true;r.level=10;r.health=80
  assert(Target(c,20,23,80,40,true,false));assert(!Target(c,20,24,80,40,true,false));assert(!Target(c,10,9,100,10,true,false));
  assert(!Target(c,20,20,79,10,true,false));assert(!Target(c,20,20,100,40.1f,true,false));assert(!Target(c,20,20,100,10,false,false));assert(!Target(c,20,20,100,10,true,true));
  Clock clock;assert(!clock.Due(100,45000));for(unsigned i=101;i<45100;++i)assert(!clock.Due(i,45000));assert(clock.Due(45100,45000));assert(!clock.Due(45101,45000));assert(clock.Due(200000,45000));assert(!clock.Due(200001,45000));assert(clock.checks==2);
+ Clock changed;assert(!changed.Due(100,45000));assert(!changed.Due(200,10000));assert(!changed.Due(10199,10000));assert(changed.Due(10200,10000));assert(!changed.Due(10201,10000));
+ bool valid=true;assert(Setting(std::numeric_limits<float>::quiet_NaN(),.15f,0,1,valid)==.15f&&!valid);valid=true;assert(Setting(2,.15f,0,1,valid)==1&&valid);
  Clock wrap;assert(!wrap.Due(0xfffffff0,45000));assert(!wrap.Due(2,45000));assert(wrap.Due(uint32_t(0xfffffff0u+45000u),45000));
  assert(!Chance(0,0));assert(!Chance(.16,.15));assert(Chance(.14,.15));assert(Chance(1,1));assert(!Chance(std::numeric_limits<double>::quiet_NaN(),1));
  assert(WithinLeash(true,60,60,34999,c));assert(!WithinLeash(true,60.1f,10,1,c));assert(!WithinLeash(true,10,60.1f,1,c));assert(!WithinLeash(true,10,10,35000,c));assert(!WithinLeash(false,10,10,1,c));
