@@ -84,6 +84,8 @@ void WorldBotAI::CompleteWorldLogin(){
   for(auto const& required:gear->second.items)if(!required.requiredTeam||required.requiredTeam==uint32(me->GetTeam()))
    if(auto prototype=sObjectMgr.GetItemPrototype(required.itemId))me->SatisfyItemRequirements(prototype);
   if((m_profile.presetInitialize||!PresetVerified())&&!RecoverPreset()){me->SaveToDB();if(m_activity!="preset_pending_owned_mail_recovery"&&m_activity!="preset_mail_lookup_failed")m_activity="preset_recovery_pending";botEntry->requestRemoval=true;return;}
+  // Requirements can teach a newly equipped weapon proficiency; train it after that.
+  me->UpdateSkillsToMaxSkillsForLevel();
   ResetSpellData();PopulateSpellData();
   if(!PresetVerified()){me->SaveToDB();m_activity="preset_actual_verification_failed";botEntry->requestRemoval=true;return;}
  }
