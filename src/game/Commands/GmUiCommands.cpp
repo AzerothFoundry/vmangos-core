@@ -334,12 +334,14 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             Movement::Vector3 safe;
             if(words[1]=="bosscheck") {
                 GmInstanceBoss::Diagnostic d;bool valid=GmInstanceBoss::SafePoint(self,*anchor,spawns,safe,&d);
-                std::ostringstream a,b,c,e;
+                std::ostringstream a,b,c,e,route;
                 a<<"GMUI|BOSSCHECK|id="<<n<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId()<<"|safe="<<valid<<"|preflight="<<d.preflight<<"|candidates="<<d.candidates;
                 b<<"GMUI|BOSSCHECKREJECT|map="<<d.mapMissing<<"|height="<<d.height<<"|liquid="<<d.liquid<<"|boss="<<d.bossAggro<<"|spawn="<<d.spawnAggro<<"|actor="<<d.actorAggro<<"|los="<<d.los<<"|path="<<d.path;
                 auto const& p=anchor->data->position;
                 c<<"GMUI|BOSSCHECKANCHOR|x="<<p.x<<"|y="<<p.y<<"|z="<<p.z<<"|firstHeight="<<d.firstHeight<<"|heightRadius="<<d.firstRadius<<"|blockEntry="<<d.firstBlock<<"|aggro="<<d.firstAggro<<"|bossRange="<<GmInstanceBoss::StaticAggro(self,*anchor->data);
                 e<<"GMUI|BOSSCHECKPATH|type="<<d.firstPathType<<"|length="<<d.firstPathLength<<"|endpointError="<<d.firstPathError<<"|failedSegment="<<d.failedSegment<<"|corner="<<d.corner;
+                route<<"GMUI|BOSSCHECKROUTE|source="<<(d.routeTele?"game_tele":"boss_anchor")<<"|id="<<d.routeTele<<"|x="<<d.route.x<<"|y="<<d.route.y<<"|z="<<d.route.z;
+                SendSysMessage(route.str().c_str());
                 SendSysMessage(a.str().c_str());SendSysMessage(b.str().c_str());SendSysMessage(c.str().c_str());SendSysMessage(e.str().c_str());SendSysMessage("GMUI|DONE|bosscheck");return true;
             }
             if(!GmInstanceBoss::SafePoint(self,*anchor,spawns,safe))return error("No verified safe Boss staging point found");

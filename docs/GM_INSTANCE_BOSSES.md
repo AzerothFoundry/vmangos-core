@@ -81,3 +81,17 @@ allows that native maximum point budget (argument 512), while independently
 requiring actual path length at most 320 yards. Complete normal paths, endpoint
 accuracy and every segment collision test remain required. Partial paths never
 become valid merely because their endpoint is near the candidate.
+
+Ragnaros route reference: native PathInfo::BuildPolyPath marks an invalid start
+polygon as NOPATH/shortcut; a lava encounter pivot is not a player walkway.
+For map409/entry11502 only, native game_tele467 (ragna3) supplies an independent
+player-platform navigation origin. It is resolved at runtime, must remain on the
+same map, within75 yards and6 height of the actual Boss anchor, and must have
+collision data, a valid native floor within2 yards of its record and safe liquid
+classification. The Boss anchor, encounter state, candidate positions and threat
+checks remain tied to the actual Boss. No coordinate or encounter is relocated.
+Normal complete navigation and every collision segment (including the first) are
+still required from this declared platform; no nearest-poly guess, partial-path
+acceptance or skipped segment is introduced. Missing/invalid platform data gives
+preflight4. BOSSCHECKROUTE separately records source=game_tele/id467 and the actual
+validated route coordinates; other encounters report source=boss_anchor/id0.

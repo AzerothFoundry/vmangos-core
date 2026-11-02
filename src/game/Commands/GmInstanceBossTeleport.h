@@ -6,6 +6,7 @@
 #include "GmBossLiquidSafety.h"
 #include "GmBossCollisionData.h"
 #include "GmBossPathSafety.h"
+#include "GmBossRouteReference.h"
 #include "GridMap.h"
 #include "GmInstanceBossAnchors.h"
 #include "PathFinder.h"
@@ -79,7 +80,7 @@ inline float StaticAggro(Player* self,CreatureData const& spawn)
 }
 struct Diagnostic {
     uint32 candidates=0,mapMissing=0,height=0,liquid=0,bossAggro=0,spawnAggro=0,actorAggro=0,los=0,path=0,preflight=0;
-    uint32 firstBlock=0,firstPathType=0,failedSegment=0,corner=0; float firstHeight=0,firstRadius=0,firstAggro=0,firstPathLength=0,firstPathError=0;
+    uint32 firstBlock=0,firstPathType=0,failedSegment=0,corner=0,routeTele=0; Movement::Vector3 route; float firstHeight=0,firstRadius=0,firstAggro=0,firstPathLength=0,firstPathError=0;
 };
 inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& spawns,Movement::Vector3& found,Diagnostic* diagnostic=nullptr)
 {
@@ -89,6 +90,18 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
     if(!vm->isHeightCalcEnabled() || !vm->isLineOfSightCalcEnabled()){d.preflight=1;return false;}
     auto const& p=boss.data->position;
     if(!CollisionDataPresent(self->GetMapId(),p.x,p.y)){d.preflight=2;return false;}
+    Movement::Vector3 route(p.x,p.y,p.z);d.route=route;
+    d.routeTele=NativeRouteReferenceId(self->GetMapId(),boss.data->creature_id[0]);
+    if(d.routeTele) {
+        auto reference=sObjectMgr.GetGameTele(d.routeTele);
+        if(!reference || !RouteReferenceInBounds(self->GetMapId(),boss.data->creature_id[0],reference->mapId,p.x,p.y,p.z,reference->x,reference->y,reference->z)) {d.preflight=4;return false;}
+        route=Movement::Vector3(reference->x,reference->y,reference->z);d.route=route;
+        if(!CollisionDataPresent(self->GetMapId(),route.x,route.y)){d.preflight=4;return false;}
+        float floor=map->GetHeight(route.x,route.y,route.z+3,true,10);
+        if(!std::isfinite(floor) || std::abs(floor-route.z)>2 || std::abs(floor-p.z)>6 || !MapManager::IsValidMapCoord(self->GetMapId(),route.x,route.y,floor)){d.preflight=4;return false;}
+        route.z=floor;d.route=route;GridMapLiquidData liquid{};
+        if(!SafeLiquidLanding(map->GetTerrain()->getLiquidStatus(route.x,route.y,route.z,MAP_ALL_LIQUIDS,&liquid),liquid)){d.preflight=4;return false;}
+    }
     // A living, patrolling or fighting boss can no longer be assumed at its spawn.
     Creature* loaded=map->GetCreature(boss.data->GetObjectGuid(boss.guid));
     if(loaded && loaded->IsInCombat()){d.preflight=3;return false;}
@@ -125,7 +138,7 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
         if(blocked)continue;
         // Native navigation must prove reachability before considering visual preference.
         PathInfo path(self); path.ExcludeSteepSlopes(); path.setPathLengthLimit(512);
-        Movement::Vector3 start(p.x,p.y,p.z),end(x,y,z);
+        Movement::Vector3 start=route,end(x,y,z);
         bool calculated=path.calculate(start,end,false,false);
         bool usable=calculated && path.getPath().size()>=2;
         float endpointError=usable?(path.getActualEndPosition()-end).length():-1.f;
