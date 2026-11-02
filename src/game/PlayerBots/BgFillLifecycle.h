@@ -2,12 +2,20 @@
 #define BG_FILL_LIFECYCLE_H
 #include <array>
 #include <cstdint>
+#include <vector>
 namespace BgFillLifecycle {
-// Queue desiredInstanceId is a client-visible id; invitations/currentInstance use internal ids.
-template<class ResolveClient>
-inline uint32_t ResolveDesiredInstance(uint32_t clientId, ResolveClient resolve)
+// Client ids are allocated independently for every (type, bracket).
+struct InstanceIdentity {uint32_t type,bracket,client,internal;bool joinable;};
+inline uint32_t ResolveDesiredInstance(uint32_t type,uint32_t bracket,uint32_t client,
+                                     std::vector<InstanceIdentity> const& instances)
 {
-    return clientId ? resolve(clientId) : 0;
+    if(!client)return 0;
+    uint32_t found=0;
+    for(auto const& bg:instances)if(bg.type==type && bg.bracket==bracket && bg.client==client && bg.joinable){
+        if(found && found!=bg.internal)return 0; // ambiguous domain fails closed
+        found=bg.internal;
+    }
+    return found;
 }
 struct Location {
     bool sameQueue=false,sameBracket=false,cancelled=false,requestMember=false;

@@ -4,16 +4,21 @@
 using namespace BgFillLifecycle;
 int main(){
  // Reproduce the real client1/internal7 mismatch, including one reserved human slot.
- auto resolve=[](uint32_t client){return client==1?7u:client==2?9u:0u;};
- assert(ResolveDesiredInstance(0,resolve)==0);
- assert(ResolveDesiredInstance(1,resolve)==7);
- assert(ResolveDesiredInstance(2,resolve)==9);
- assert(ResolveDesiredInstance(999,resolve)==0);
+ std::vector<InstanceIdentity> instances{{3,1,1,7,true},{3,2,1,9,true},{3,1,2,11,true},{2,1,1,15,true},{3,3,1,18,false}};
+ auto resolve=[&](uint32_t client){return ResolveDesiredInstance(3,1,client,instances);};
+ assert(ResolveDesiredInstance(3,2,1,instances)==9); // same client1, different bracket
+ assert(ResolveDesiredInstance(2,1,1,instances)==15); // type also isolates ids
+ assert(ResolveDesiredInstance(3,3,1,instances)==0); // ended is not joinable
+ assert(ResolveDesiredInstance(3,4,1,instances)==0);
+ assert(resolve(0)==0);
+ assert(resolve(1)==7);
+ assert(resolve(2)==11);
+ assert(resolve(999)==0);
  Location late;late.sameQueue=true;late.sameBracket=true;late.desiredInstance=1;
  assert(!PendingFor(7,late)); // The old direct comparison was wrong.
- late.desiredInstance=ResolveDesiredInstance(1,resolve);assert(PendingFor(7,late));
- late.desiredInstance=ResolveDesiredInstance(2,resolve);assert(!PendingFor(7,late));
- late.invitedInstance=7;assert(PendingFor(7,late)); // Invited id is already internal and wins.
+ late.desiredInstance=resolve(1);assert(PendingFor(7,late));
+ late.desiredInstance=resolve(2);assert(!PendingFor(7,late));
+ late.desiredInstance=0;late.invitedInstance=7;assert(PendingFor(7,late)); // Invited id is already internal and wins.
  Population reserved;reserved.target=10;reserved.humans={{1,0}};reserved.pending={{1,0}};reserved.ownBots={{9,10}};
  auto replacement=Decide(reserved);assert(!replacement.cleanup&&replacement.budget[0]==8&&replacement.retire[0]==1);
  Population p;p.target=10;p.humans={{1,0}};p.ownBots={{9,10}};

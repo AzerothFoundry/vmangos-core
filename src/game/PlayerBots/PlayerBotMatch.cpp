@@ -174,18 +174,27 @@ namespace BotMatch
         {
             return std::any_of(r.bots.begin(),r.bots.end(),[&](Spawn const& b){return b.guid==guid.GetCounter();});
         }
-        uint32 DesiredInternalInstance(BattleGroundTypeId type,uint32 clientId)
+        uint32 DesiredInternalInstance(BattleGroundTypeId type,BattleGroundBracketId bracket,uint32 clientId)
         {
-            return BgFillLifecycle::ResolveDesiredInstance(clientId,[&](uint32 id) {
-                BattleGround* bg=sBattleGroundMgr.GetBattleGroundThroughClientInstance(id,type);
-                return bg?bg->GetInstanceID():0;
-            });
+            if(!clientId)return 0;
+            std::vector<BgFillLifecycle::InstanceIdentity> instances;
+            for(auto i=sBattleGroundMgr.GetBattleGroundsBegin(type);i!=sBattleGroundMgr.GetBattleGroundsEnd(type);++i){
+                BattleGround* bg=i->second;
+                instances.push_back({uint32(type),uint32(bg->GetBracketId()),bg->GetClientInstanceID(),bg->GetInstanceID(),
+                    bg->GetStatus()==STATUS_WAIT_JOIN || bg->GetStatus()==STATUS_IN_PROGRESS});
+            }
+            return BgFillLifecycle::ResolveDesiredInstance(uint32(type),uint32(bracket),clientId,instances);
+        }
+        BattleGround* DesiredBattleGround(BattleGroundTypeId type,BattleGroundBracketId bracket,uint32 clientId)
+        {
+            uint32 internal=DesiredInternalInstance(type,bracket,clientId);
+            return internal?sBattleGroundMgr.GetBattleGround(internal,type):nullptr;
         }
         BattleGround* BoundInstance(Request& r)
         {
             auto type=BattleGroundMgr::BgTemplateId(r.profile->queue);
             if(r.instanceId)return sBattleGroundMgr.GetBattleGround(r.instanceId,type);
-            BattleGround* bg=r.clientInstance?sBattleGroundMgr.GetBattleGroundThroughClientInstance(r.clientInstance,type):nullptr;
+            BattleGround* bg=r.clientInstance?DesiredBattleGround(type,r.profile->bracket,r.clientInstance):nullptr;
             auto const& queue=sBattleGroundMgr.m_battleGroundQueues[r.profile->queue].m_queuedPlayers;
             for(auto const& human:r.humans) {
                 if(bg)break;
@@ -194,7 +203,9 @@ namespace BotMatch
                 auto q=queue.find(human.first);
                 if(!bg && q!=queue.end() && q->second.groupInfo && q->second.groupInfo->isInvitedToBgInstanceGuid)
                     bg=sBattleGroundMgr.GetBattleGround(q->second.groupInfo->isInvitedToBgInstanceGuid,type);
-                if(!bg && q!=queue.end() && q->second.groupInfo && q->second.groupInfo->desiredInstanceId)bg=sBattleGroundMgr.GetBattleGroundThroughClientInstance(q->second.groupInfo->desiredInstanceId,type);
+                if(bg && bg->GetBracketId()!=r.profile->bracket)bg=nullptr;
+                if(!bg && q!=queue.end() && q->second.groupInfo && !q->second.groupInfo->isInvitedToBgInstanceGuid && q->second.groupInfo->desiredInstanceId)
+                    bg=DesiredBattleGround(type,r.profile->bracket,q->second.groupInfo->desiredInstanceId);
             }
             if(bg && bg->GetBracketId()==r.profile->bracket) {
                 r.instanceId=bg->GetInstanceID();r.clientInstance=bg->GetClientInstanceID();return bg;
@@ -227,9 +238,9 @@ namespace BotMatch
                 location.requestMember=r.humans.count(member.first);location.sameQueue=true;location.sameBracket=p->GetBattleGroundBracketIdFromLevel(type)==r.profile->bracket;
                 location.cancelled=r.cancelledHumans.count(member.first);location.currentInstance=p->GetBattleGroundId();
                 location.invitedInstance=member.second.groupInfo->isInvitedToBgInstanceGuid;
-                location.desiredInstance=DesiredInternalInstance(type,member.second.groupInfo->desiredInstanceId);
+                location.desiredInstance=location.invitedInstance?0:DesiredInternalInstance(type,r.profile->bracket,member.second.groupInfo->desiredInstanceId);
                 // An invalid explicit destination is not an unspecified/generic queue.
-                if(member.second.groupInfo->desiredInstanceId && !location.desiredInstance)continue;
+                if(!location.invitedInstance && member.second.groupInfo->desiredInstanceId && !location.desiredInstance)continue;
                 if(BgFillLifecycle::PendingFor(r.instanceId,location)) {
                     ++pop.pending[p->GetTeam()==ALLIANCE?0:1];humans[member.first]=p->GetLevel();
                 }
@@ -407,7 +418,7 @@ namespace BotMatch
             if(!other || HumanRequest(other->GetObjectGuid()) || other->IsBot() || other->InBattleGround() || !pair.second.online || !pair.second.groupInfo || other->GetBattleGroundBracketIdFromLevel(type)!=bracket)continue;
             auto const* q=pair.second.groupInfo;
             if(!initialInstance && (q->isInvitedToBgInstanceGuid || q->desiredInstanceId))continue;
-            if(initialInstance && ((q->isInvitedToBgInstanceGuid && q->isInvitedToBgInstanceGuid!=initialInstance) || (q->desiredInstanceId && DesiredInternalInstance(type,q->desiredInstanceId)!=initialInstance)))continue;
+            if(initialInstance && (q->isInvitedToBgInstanceGuid ? q->isInvitedToBgInstanceGuid!=initialInstance : (q->desiredInstanceId && DesiredInternalInstance(type,bracket,q->desiredInstanceId)!=initialInstance)))continue;
             humans[other->GetObjectGuid()]=other->GetLevel();
         }
         BattleGround* bg = sBattleGroundMgr.GetBattleGroundTemplate(type);
