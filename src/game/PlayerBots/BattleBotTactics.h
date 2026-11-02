@@ -47,6 +47,10 @@ struct GuardCandidate
     bool healer=false;
     std::array<float,5> distance;
 };
+struct AbOpeningMember {Guid guid=0;unsigned group=99;bool bot=false,healer=false;};
+struct AbOpeningPlan {std::map<Guid,int> nodes;Guid home=0;bool actualRaid=false;};
+AbOpeningPlan PlanAbOpening(std::vector<AbOpeningMember> members,bool alliance);
+bool InsideStartingGate(float x,float y,float gateX,float gateY,float safeX,float safeY,float margin=0.4f);
 using Assignments=std::array<Guid,5>;
 Assignments AssignGuards(std::array<bool,5> const& occupied,Assignments previous,std::vector<GuardCandidate> const& candidates);
 class RollingDamage

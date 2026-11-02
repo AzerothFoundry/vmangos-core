@@ -98,6 +98,31 @@ bool MountSavesTime(float pathLength,float currentSpeed,float mountedSpeed,float
     return std::isfinite(pathLength)&&std::isfinite(currentSpeed)&&std::isfinite(mountedSpeed)&&std::isfinite(castSeconds)&&pathLength>3.0f&&currentSpeed>0&&mountedSpeed>currentSpeed&&castSeconds>=0&&
         pathLength/currentSpeed-(castSeconds+pathLength/mountedSpeed)>1.0f;
 }
+bool InsideStartingGate(float x,float y,float gx,float gy,float sx,float sy,float margin)
+{
+ if(!std::isfinite(x)||!std::isfinite(y))return false;
+ float nx=sx-gx,ny=sy-gy,length=std::sqrt(nx*nx+ny*ny);
+ return length>0.01f&&((x-gx)*nx+(y-gy)*ny)/length>=margin;
+}
+AbOpeningPlan PlanAbOpening(std::vector<AbOpeningMember> members,bool alliance)
+{
+ std::sort(members.begin(),members.end(),[](auto const& a,auto const& b){return a.guid<b.guid;});
+ members.erase(std::unique(members.begin(),members.end(),[](auto const& a,auto const& b){return a.guid==b.guid;}),members.end());
+ AbOpeningPlan out;std::array<unsigned,3> groups{};bool ui=members.size()==15;
+ for(auto const& m:members){if(m.group>=3)ui=false;else ++groups[m.group];}
+ ui=ui&&groups[0]==5&&groups[1]==5&&groups[2]==5;
+ auto pick=[&](bool third,bool nonheal){for(auto const& m:members)if(m.bot&&(!third||m.group==2)&&(!nonheal||!m.healer))return m.guid;return Guid(0);};
+ out.home=ui?pick(true,true):0;if(!out.home&&ui)out.home=pick(true,false);
+ if(!out.home){ui=false;out.home=pick(false,true);if(!out.home)out.home=pick(false,false);}
+ out.actualRaid=ui;
+ if(out.home)out.nodes[out.home]=alliance?0:2;
+ std::vector<Guid> remaining;for(auto const& m:members)if(m.guid!=out.home){
+  if(ui)out.nodes[m.guid]=m.group==0?1:m.group==1?3:4;else remaining.push_back(m.guid);
+ }
+ unsigned size=remaining.size(),bs=(size+2)/3,wood=(size+1)/3;
+ for(unsigned i=0;i<size;++i)out.nodes[remaining[i]]=i<bs?1:i<bs+wood?3:4;
+ return out;
+}
 unsigned DistanceBucket(float distance)
 {
     return std::isfinite(distance) ? unsigned(std::max(0.0f,distance)/5.0f) : std::numeric_limits<unsigned>::max();
