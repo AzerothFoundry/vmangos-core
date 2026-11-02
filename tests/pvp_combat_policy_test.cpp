@@ -32,6 +32,30 @@ int main() {
     x.numbers.erase("target.distance");
     assert(Rank(s, x).empty());
     x.numbers["target.distance"] = 20;
+    // Finisher/form/flag predicates use only observed own state; missing fields fail closed.
+    {
+        auto extended=j;extended["rules"][1]["enabled"]=false;
+        extended["rules"][0]["when"]=J::array({
+            J{{"field","self.combo_points"},{"op","gte"},{"value",4}},
+            J{{"field","self.form"},{"op","eq"},{"value",1}},
+            J{{"field","self.combat"},{"op","eq"},{"value",true}},
+            J{{"field","self.stealthed"},{"op","eq"},{"value",false}},
+            J{{"field","self.carrying_flag"},{"op","eq"},{"value",false}},
+            J{{"field","self.opening_flag"},{"op","eq"},{"value",false}}});
+        Snapshot own;assert(Parse(extended.dump(),own).ok);Context q=x;
+        assert(Rank(own,q).empty());q.numbers["self.combo_points"]=5;q.numbers["self.form"]=1;
+        q.flags["self.combat"]=true;q.flags["self.stealthed"]=false;
+        q.flags["self.carrying_flag"]=false;q.flags["self.opening_flag"]=false;
+        assert(Rank(own,q).size()==1);
+        q.numbers["self.combo_points"]=1;assert(Rank(own,q).empty());q.numbers["self.combo_points"]=5;
+        q.numbers["self.form"]=0;assert(Rank(own,q).empty());q.numbers["self.form"]=1;
+        for(auto field:{"self.stealthed","self.carrying_flag","self.opening_flag"}) {
+            q.flags[field]=true;assert(Rank(own,q).empty());q.flags[field]=false;
+            q.flags.erase(field);assert(Rank(own,q).empty());q.flags[field]=false;
+        }
+        auto badOwn=extended;badOwn["rules"][0]["when"][0]["value"]=true;assert(!Parse(badOwn.dump(),own).ok);
+        badOwn=extended;badOwn["rules"][0]["when"][2]["value"]=1;assert(!Parse(badOwn.dump(),own).ok);
+    }
     J dynamic = j;
     dynamic["rules"][1]["adjust"] =
         J::array({J{{"when", J::array({J{{"field", "self.moving"}, {"op", "eq"}, {"value", true}}})}, {"add", 10}}});
