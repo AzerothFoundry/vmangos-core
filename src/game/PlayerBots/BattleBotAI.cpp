@@ -164,12 +164,11 @@ bool BattleBotAI::AllowLegacySpell(SpellEntry const* spell) const
 bool BattleBotAI::CanTryToCastSpell(Unit const* target,SpellEntry const* spell) const
 {
     if(!BattleBotPolicyRuntime::CanLegacy(*this,spell))return false;
-    auto policy=PvPCombatPolicy::Current();
-    if(policy && policy->enabled && m_initialized && me->GetBattleGround() && me->GetBattleGround()->GetStatus()==STATUS_IN_PROGRESS){
-        std::string reason;return !m_preventCasting && BattleBotPolicyRuntime::NativeCheck(me,const_cast<Unit*>(target),spell,reason);
-    }
+    // Unmanaged utility preserves every native legacy guard, including duplicate
+    // aura prevention. Managed casts never pass this path or its base-range limit.
     return CombatBotBaseAI::CanTryToCastSpell(target,spell);
 }
+
 SpellCastResult BattleBotAI::PolicyAwareCast(Unit* target,uint32 id,bool triggered)
 {return PolicyAwareCast(target,sSpellMgr.GetSpellEntry(id),triggered);}
 SpellCastResult BattleBotAI::PolicyAwareCast(Unit* target,SpellEntry const* spell,bool triggered)
@@ -1345,14 +1344,15 @@ void BattleBotAI::UpdateAI(uint32 const diff)
     // heal on every tick while the carrier disappears beyond support range.
     bool regroup=me->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS && m_wsgGoalValid &&
         BattleBotTactics::WsgNeedsRegroup(m_wsgTask,me->GetDistance(m_wsgGoal));
-    if(IsTacticalBattleGround() && GetRole()==ROLE_HEALER && !regroup && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL) && !me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
-        if(FindAndHealInjuredAlly(40.0f,70.0f))return;
+
 
     if(UpdateWarsongMovement())return;
     if(UpdateTacticalTarget())return;
     if(me->IsInCombat() && CheckForUnreachableTarget())return;
 
     if(BattleBotPolicyRuntime::Tick(*this,false))return;
+    if(IsTacticalBattleGround() && GetRole()==ROLE_HEALER && !regroup && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL) && !me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
+        if(FindAndHealInjuredAlly(40.0f,70.0f))return;
     if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
     {
         // Stop auto shot if no target.

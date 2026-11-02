@@ -1,11 +1,13 @@
 #ifndef BATTLEBOT_POLICY_RUNTIME_H
 #define BATTLEBOT_POLICY_RUNTIME_H
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <deque>
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 class BattleBotAI;
 class Player;
 class Unit;
@@ -39,6 +41,22 @@ struct State
     uint64_t petGuid = 0, ally = 0;
     uint32_t cacheAt = 0, fastAt = 0;
     unsigned enemies = 0;
+    std::vector<uint64_t> sensedEnemies;
+    enum Counter
+    {
+        OwnerCast,
+        PetCast,
+        RejectCooldown,
+        RejectGcd,
+        RejectRange,
+        RejectResource,
+        RejectControl,
+        RejectShape,
+        RejectUnknown,
+        RejectOther,
+        CounterCount
+    };
+    std::array<uint64_t, CounterCount> counters{};
     std::string last = "尚无决策", lastCast, legacy;
     bool executing = false;
     uint32_t permitRoot = 0;
@@ -53,6 +71,7 @@ void EnsureConfigured();
 bool Tick(BattleBotAI &, bool fast);
 void ObservePacket(BattleBotAI &, WorldPacket const *);
 bool CanLegacy(BattleBotAI const &, SpellEntry const *);
+uint32_t ActualCastTime(Unit *, SpellEntry const *);
 bool NativeCheck(Unit *, Unit *, SpellEntry const *, std::string &);
 void Forget(BattleBotAI &);
 std::string Explain(Player *);

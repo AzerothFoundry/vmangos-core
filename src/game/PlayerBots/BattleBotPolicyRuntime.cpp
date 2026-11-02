@@ -2,6 +2,7 @@
 #include "BattleBotAI.h"
 #include "BattleGround.h"
 #include "BattleGroundWS.h"
+#include "Config/Config.h"
 #include "GameObject.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
@@ -26,8 +27,8 @@ uint32 Now() { return WorldTimer::getMSTime(); }
 uint32 Root(uint32 id) { return sSpellMgr.GetFirstSpellInChain(id); }
 bool Eligible(BattleBotAI const &ai)
 {
-    return (!ai.botEntry || !ai.botEntry->requestRemoval) && ai.me && ai.m_initialized && ai.me->IsInWorld() &&
-           !ai.me->IsBeingTeleported() && ai.me->IsAlive() && ai.me->GetBattleGround() &&
+    return (!ai.botEntry || !ai.botEntry->requestRemoval) && ai.me && ai.m_initialized && !ai.m_doingGraveyardJump &&
+           ai.me->IsInWorld() && !ai.me->IsBeingTeleported() && ai.me->IsAlive() && ai.me->GetBattleGround() &&
            ai.me->GetBattleGround()->GetStatus() == STATUS_IN_PROGRESS;
 }
 Unit *Resolve(BattleBotAI const &ai, uint64 guid)
@@ -44,7 +45,7 @@ bool LegalEnemy(BattleBotAI const &ai, Unit *target)
     if (!target)
         return false;
     BattleBotTactics::Rank rank;
-    if (ai.TacticalRank(target, rank))
+    if (Seen(ai, target) && ai.TacticalRank(target, rank))
         return true;
     // AV already chose this PvE objective through its native route logic. Never scan
     // or invent NPC targets here, and never restore a disabled skill through legacy.
@@ -110,8 +111,8 @@ void Auras(PvPCombatPolicy::Context &c, std::string const &key, Unit *u, Player 
         auto *h = a.second;
         if (u == owner || h->GetAuraSlot() < MAX_AURAS)
             c.sets[key].insert(Root(h->GetId()));
-        if (key == "target.aura" && h->GetCasterGuid() == owner->GetObjectGuid())
-            c.sets["target.own_aura"].insert(Root(h->GetId()));
+        if ((key == "target.aura" || key == "ally.aura") && h->GetCasterGuid() == owner->GetObjectGuid())
+            c.sets[key == "target.aura" ? "target.own_aura" : "ally.own_aura"].insert(Root(h->GetId()));
     }
 }
 bool Teaching(SpellEntry const *spell, std::set<uint32> &seen)
@@ -129,35 +130,14 @@ bool Teaching(SpellEntry const *spell, std::set<uint32> &seen)
             return true;
     return false;
 }
-struct SharedCast
-{
-    uint32 spell = 0, time = 0;
-    uint64 serial = 0;
-};
 struct Roll
 {
     double chance = 0, depth = 0;
     uint32 reaction = 0, created = 0;
 };
 std::mutex sharedMutex;
-std::map<std::pair<uint32, uint64>, SharedCast> sharedCasts;
 std::map<std::string, Roll> rolls;
 std::map<std::string, std::pair<uint64, uint32>> leases;
-uint64 sequence = 0;
-uint64 CastStart(uint32 instance, uint64 target, uint32 spell, uint32 time)
-{
-    std::lock_guard<std::mutex> lock(sharedMutex);
-    auto &s = sharedCasts[{instance, target}];
-    if (s.serial && int32(time - s.time) < -50)
-        return 0;
-    if (s.spell != spell || int32(time - s.time) > 50)
-    {
-        s = {spell, time, ++sequence};
-    }
-    if (sharedCasts.size() > 1024)
-        sharedCasts.erase(sharedCasts.begin());
-    return s.serial;
-}
 void Drain(BattleBotAI &ai)
 {
     auto &s = ai.m_policy;
@@ -178,11 +158,12 @@ void Drain(BattleBotAI &ai)
             continue;
         if (e.start)
         {
-            if (uint64 serial = CastStart(ai.me->GetInstanceId(), e.caster, e.spell, e.time))
-            {
-                s.starts[e.caster] = serial;
-                s.startSpells[e.caster] = e.spell;
-            }
+            if (Spell *current = Casting(u))
+                if (current->m_spellInfo->Id == e.spell)
+                {
+                    s.starts[e.caster] = current->GetCastInstanceId();
+                    s.startSpells[e.caster] = e.spell;
+                }
         }
         else
         {
@@ -205,7 +186,7 @@ PvPCombatPolicy::Context Context(BattleBotAI &ai, Unit *target, bool fast)
     auto &s = ai.m_policy;
     PvPCombatPolicy::Context c;
     auto *me = ai.me;
-    for (auto key : {"self.aura", "target.aura", "target.own_aura", "self.knows", "pet.knows"})
+    for (auto key : {"self.aura", "self.knows", "pet.knows"})
         c.sets[key];
     auto unit = [&](Unit *u, std::string p)
     {
@@ -216,7 +197,12 @@ PvPCombatPolicy::Context Context(BattleBotAI &ai, Unit *target, bool fast)
         c.flags[p + "controlled"] = u && u->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL);
     };
     unit(me, "self.");
-    unit(target, "target.");
+    if (target)
+    {
+        unit(target, "target.");
+        c.sets["target.aura"];
+        c.sets["target.own_aura"];
+    }
     c.numbers["self.combo_points"] =
         target && me->GetComboTargetGuid() == target->GetObjectGuid() ? me->GetComboPoints() : 0;
     c.numbers["self.form"] = me->GetShapeshiftForm();
@@ -246,23 +232,29 @@ PvPCombatPolicy::Context Context(BattleBotAI &ai, Unit *target, bool fast)
     c.flags["self.mounted"] = me->IsMounted();
     c.flags["self.has_pet"] = me->GetPet();
     c.flags["self.has_shield"] = ai.IsWearingShield(me);
-    c.numbers["target.distance"] = target ? me->GetCombatDistance(target) : 99999;
-    c.flags["target.player"] = target && target->IsPlayer();
-    c.flags["target.pet"] = target && target->GetAffectingPlayer() && !target->IsPlayer();
-    Spell *cast = Casting(target);
-    c.flags["target.casting"] = cast;
-    c.flags["target.healing"] = cast && cast->m_spellInfo->IsHealSpell();
-    c.flags["target.interruptible"] =
-        cast && cast->m_spellInfo->PreventionType == SPELL_PREVENTION_TYPE_SILENCE &&
-        (cast == target->GetCurrentSpell(CURRENT_GENERIC_SPELL)
-             ? cast->m_spellInfo->HasSpellInterruptFlag(SPELL_INTERRUPT_FLAG_DAMAGE_PUSHBACK)
-             : cast->m_spellInfo->HasChannelInterruptFlag(AURA_INTERRUPT_ACTION_CANCELS));
-    c.numbers["target.cast_remaining_ms"] = cast ? cast->GetCastedTime() : 0;
-    c.numbers["target.cast_progress_pct"] =
-        cast && CastLength(ai, target, cast) > 0
-            ? std::max(0.0,
-                       std::min(100.0, 100.0 * (1.0 - double(cast->GetCastedTime()) / CastLength(ai, target, cast))))
-            : 0;
+    if (target)
+    {
+        c.numbers["target.distance"] = target ? me->GetCombatDistance(target) : 99999;
+        c.flags["target.player"] = target && target->IsPlayer();
+        c.flags["target.pet"] = target && target->GetAffectingPlayer() && !target->IsPlayer();
+        Spell *cast = Casting(target);
+        c.flags["target.casting"] = cast;
+        c.flags["target.healing"] = cast && cast->m_spellInfo->IsHealSpell();
+        c.flags["target.interruptible"] =
+            cast &&
+            (cast->getState() == SPELL_STATE_CASTING ||
+             (cast->getState() == SPELL_STATE_PREPARING && cast->GetCastTime() > 0)) &&
+            cast->m_spellInfo->PreventionType == SPELL_PREVENTION_TYPE_SILENCE &&
+            (cast == target->GetCurrentSpell(CURRENT_GENERIC_SPELL)
+                 ? cast->m_spellInfo->HasSpellInterruptFlag(SPELL_INTERRUPT_FLAG_DAMAGE_PUSHBACK)
+                 : cast->m_spellInfo->HasChannelInterruptFlag(AURA_INTERRUPT_ACTION_CANCELS));
+        c.numbers["target.cast_remaining_ms"] = cast ? cast->GetCastedTime() : 0;
+        c.numbers["target.cast_progress_pct"] =
+            cast && CastLength(ai, target, cast) > 0
+                ? std::max(0.0, std::min(100.0,
+                                         100.0 * (1.0 - double(cast->GetCastedTime()) / CastLength(ai, target, cast))))
+                : 0;
+    }
     for (auto const &r : s.ownerRanks)
         c.sets["self.knows"].insert(r.first);
     for (auto const &r : s.petRanks)
@@ -274,13 +266,20 @@ PvPCombatPolicy::Context Context(BattleBotAI &ai, Unit *target, bool fast)
         std::list<Player *> near;
         me->GetAlivePlayerListInRange(me, near, 80);
         s.enemies = 0;
+        s.sensedEnemies.clear();
         s.ally = me->GetGUID();
         float hp = me->GetHealthPercent();
         for (auto *p : near)
             if (Seen(ai, p) && p->GetBattleGround() == me->GetBattleGround())
             {
                 if (me->IsValidAttackTarget(p))
+                {
                     ++s.enemies;
+                    s.sensedEnemies.push_back(p->GetGUID());
+                    if (Pet *pet = p->GetPet())
+                        if (Seen(ai, pet))
+                            s.sensedEnemies.push_back(pet->GetGUID());
+                }
                 else if (p->GetBGTeam() == me->GetBGTeam() && p->GetHealthPercent() < hp)
                 {
                     hp = p->GetHealthPercent();
@@ -288,14 +287,82 @@ PvPCombatPolicy::Context Context(BattleBotAI &ai, Unit *target, bool fast)
                 }
             }
     }
+    if (!fast)
+    {
+        for (Unit *enemy : me->GetAttackers())
+            if (Seen(ai, enemy) && me->IsValidAttackTarget(enemy))
+                s.sensedEnemies.push_back(enemy->GetGUID());
+        if (target && me->IsValidAttackTarget(target))
+            s.sensedEnemies.push_back(target->GetGUID());
+        std::sort(s.sensedEnemies.begin(), s.sensedEnemies.end());
+        s.sensedEnemies.erase(std::unique(s.sensedEnemies.begin(), s.sensedEnemies.end()), s.sensedEnemies.end());
+        if (s.sensedEnemies.size() > 64)
+            s.sensedEnemies.resize(64);
+    }
+    unsigned observed = 0;
+    for (uint64 id : s.sensedEnemies)
+        if (Unit *enemy = Resolve(ai, id))
+            if (Seen(ai, enemy) && me->IsValidAttackTarget(enemy))
+                ++observed;
     Unit *ally = Resolve(ai, s.ally);
-    c.numbers["ally.health_pct"] = Seen(ai, ally) ? ally->GetHealthPercent() : 100;
-    c.numbers["enemies.nearby"] = s.enemies;
+    if (Seen(ai, ally))
+    {
+        c.numbers["ally.health_pct"] = ally->GetHealthPercent();
+        c.sets["ally.aura"];
+        c.sets["ally.own_aura"];
+        Auras(c, "ally.aura", ally, me);
+    }
+    c.numbers["enemies.nearby"] = observed;
     if (target)
         for (auto const &e : s.history)
             if (e.caster == target->GetGUID())
                 c.recentTargetSpellsMs[Root(e.spell)] = uint32(Now() - e.time);
     return c;
+}
+bool AreaSafe(BattleBotAI &ai, Unit *actor, Unit *center, SpellEntry const *spell, std::string &why, Unit *&aim)
+{
+    if (spell->IsPositiveSpell() || !spell->IsAreaOfEffectSpell())
+        return true;
+    float radius = 0;
+    for (unsigned i = 0; i < 3; ++i)
+        if (spell->EffectRadiusIndex[i])
+            if (auto *row = sSpellRadiusStore.LookupEntry(spell->EffectRadiusIndex[i]))
+                radius = std::max(radius, Spells::GetSpellRadius(row));
+    if (Player *owner = actor->GetSpellModOwner())
+        owner->ApplySpellMod(spell->Id, SPELLMOD_RADIUS, radius, nullptr, false);
+    if (radius <= 0)
+    {
+        why = "aoe_radius_unsupported";
+        return false;
+    }
+    bool legal = false;
+    for (uint64 guid : ai.m_policy.sensedEnemies)
+    {
+        Unit *enemy = Resolve(ai, guid);
+        if (!Seen(ai, enemy) || !enemy->IsAlive() || !actor->IsValidAttackTarget(enemy) ||
+            !enemy->IsWithinDistInMap(center, radius))
+            continue;
+        if (enemy->IsImmuneToSpell(spell, false))
+            continue;
+        if (enemy->HasBreakableByDamageCrowdControlAura() || enemy->HasAuraType(SPELL_AURA_MOD_CHARM) ||
+            enemy->HasAuraType(SPELL_AURA_MOD_POSSESS))
+        {
+            why = "aoe_would_break_cc";
+            return false;
+        }
+        if (LegalEnemy(ai, enemy))
+        {
+            legal = true;
+            if (!aim || enemy == ai.me->GetVictim())
+                aim = enemy;
+        }
+    }
+    if (!legal)
+    {
+        why = "aoe_no_legal_observed_victim";
+        return false;
+    }
+    return true;
 }
 bool Managed(PvPCombatPolicy::Snapshot const &p, BattleBotAI const &ai, uint32 root, std::string const &actor)
 {
@@ -359,7 +426,14 @@ bool TimingReady(double u, double v, uint32_t reaction, double chance, double mi
 void EnsureConfigured()
 {
     static std::once_flag once;
-    std::call_once(once, [] { PvPCombatPolicy::Configure("/workspace/vmangos/_install/etc/pvp-combat-policy.json"); });
+    std::call_once(
+        once,
+        []
+        {
+            std::string path = sConfig.GetStringDefault("BattleBot.PvPPolicy.File",
+                                                        "/workspace/vmangos/_install/etc/pvp-combat-policy.json");
+            PvPCombatPolicy::Configure(path.empty() ? "/workspace/vmangos/_install/etc/pvp-combat-policy.json" : path);
+        });
 }
 void ObservePacket(BattleBotAI &ai, WorldPacket const *packet)
 {
@@ -383,6 +457,33 @@ void ObservePacket(BattleBotAI &ai, WorldPacket const *packet)
     catch (...)
     {
     }
+}
+uint32_t ActualCastTime(Unit *actor, SpellEntry const *spell)
+{
+    if (!actor || !spell)
+        return 0;
+    auto *row = sSpellCastTimesStore.LookupEntry(spell->CastingTimeIndex);
+    if (!row)
+        return 0;
+    int32 rank = actor->GetSpellRank(spell);
+    int32 time = row->CastTime + row->CastTimePerLevel * (rank / 5 - spell->baseLevel);
+    time = std::max(time, row->MinCastTime);
+    if (time)
+        if (Player *owner = actor->GetSpellModOwner())
+            owner->ApplySpellMod(spell->Id, SPELLMOD_CASTING_TIME, time, nullptr, false);
+    if (!(spell->Attributes & (SPELL_ATTR_IS_ABILITY | SPELL_ATTR_IS_TRADESKILL)))
+    {
+#if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_11_2
+        time = int32(time * actor->GetFloatValue(UNIT_MOD_CAST_SPEED));
+#else
+        time = int32(time * (1.0f + actor->GetInt32Value(UNIT_MOD_CAST_SPEED) / 100.0f));
+#endif
+    }
+    else if (spell->IsRangedSpell() && !spell->IsAutoRepeatRangedSpell())
+        time = int32(time * actor->m_modAttackSpeedPct[RANGED_ATTACK]);
+    if ((spell->Attributes & SPELL_ATTR_USES_RANGED_SLOT) && !spell->IsAutoRepeatRangedSpell())
+        time += 500;
+    return time > 0 ? uint32(time) : 0;
 }
 bool NativeCheck(Unit *actor, Unit *target, SpellEntry const *spell, std::string &why)
 {
@@ -413,14 +514,36 @@ bool NativeCheck(Unit *actor, Unit *target, SpellEntry const *spell, std::string
         why = "gcd";
         return false;
     }
-    uint32 cost = Spell::CalculatePowerCost(spell, actor);
-    if ((spell->powerType == POWER_HEALTH ? actor->GetHealth() <= cost
-                                          : actor->GetPower(Powers(spell->powerType)) < cost))
+    uint32 cost = Spell::CalculatePowerCost(spell, actor, nullptr, nullptr, false);
+    if (spell->powerType == POWER_HEALTH ? actor->GetHealth() <= cost
+                                         : actor->GetPower(Powers(spell->powerType)) < cost)
     {
         why = "resource";
         return false;
     }
-    if (target->IsImmuneToSpell(spell, false))
+    if (spell->TargetAuraState && !target->HasAuraState(AuraState(spell->TargetAuraState)))
+    {
+        why = "target_aura_state";
+        return false;
+    }
+    if (spell->CasterAuraState && !actor->HasAuraState(AuraState(spell->CasterAuraState)))
+    {
+        why = "caster_aura_state";
+        return false;
+    }
+    if (spell->GetErrorAtShapeshiftedCast(actor->GetShapeshiftForm()) != SPELL_CAST_OK)
+    {
+        why = "shape";
+        return false;
+    }
+    auto control = Spell::CheckCasterAurasFor(actor, spell, ActualCastTime(actor, spell));
+    if (control != SPELL_CAST_OK)
+    {
+        why = "control native=" + std::to_string(control);
+        return false;
+    }
+    // Caster-source Nova/Scream does not hit self: never test self immunity.
+    if (actor != target && target->IsImmuneToSpell(spell, false))
     {
         why = "immune";
         return false;
@@ -429,6 +552,40 @@ bool NativeCheck(Unit *actor, Unit *target, SpellEntry const *spell, std::string
     {
         why = "los";
         return false;
+    }
+    if (actor != target && spell->rangeIndex != SPELL_RANGE_IDX_SELF_ONLY)
+    {
+        if (spell->rangeIndex == SPELL_RANGE_IDX_COMBAT)
+        {
+            float mod = 1, base = ATTACK_DISTANCE;
+            if (Player *owner = actor->GetSpellModOwner())
+                mod += owner->ApplySpellMod(spell->Id, SPELLMOD_RANGE, base, nullptr, false);
+            if (!spell->IsNextMeleeSwingSpell() && !actor->CanReachWithMeleeSpellAttack(target, mod))
+            {
+                why = "range melee";
+                return false;
+            }
+        }
+        else
+        {
+            auto *range = sSpellRangeStore.LookupEntry(spell->rangeIndex);
+            if (!range)
+            {
+                why = "range_missing";
+                return false;
+            }
+            float max = Spells::GetSpellMaxRange(range), min = Spells::GetSpellMinRange(range);
+            if (Player *owner = actor->GetSpellModOwner())
+                owner->ApplySpellMod(spell->Id, SPELLMOD_RANGE, max, nullptr, false);
+            max += (actor->IsPlayer() ? 1.25f : 0.0f) + actor->GetLeewayBonusRange(target, true);
+            float distance = actor->GetCombatDistance(target);
+            if (distance > max || (min && distance < min))
+            {
+                why = "range distance=" + std::to_string(distance) + " min=" + std::to_string(min) +
+                      " max=" + std::to_string(max);
+                return false;
+            }
+        }
     }
     if (Spell *current = actor->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
         if (current->m_spellInfo->Id == spell->Id)
@@ -442,20 +599,15 @@ bool NativeCheck(Unit *actor, Unit *target, SpellEntry const *spell, std::string
             why = "next_melee_already_queued";
             return false;
         }
-    Spell check(actor, spell, false);
-    check.m_targets.setUnitTarget(target);
-    auto result = actor->IsPet() ? check.CheckPetCast(target) : check.CheckCast(true);
-    if (result != SPELL_CAST_OK)
+    if (ActualCastTime(actor, spell) > 0 && actor->IsMoving())
     {
-        why = (result == SPELL_FAILED_OUT_OF_RANGE || result == SPELL_FAILED_TOO_CLOSE
-                   ? "range distance=" + std::to_string(actor->GetCombatDistance(target)) + " "
-                   : std::string()) +
-              "native=" + std::to_string(result);
+        why = "moving_cast";
         return false;
     }
-    why = "native_ok";
+    why = "readonly_preflight_ok_final_native_pending";
     return true;
 }
+
 bool CanLegacy(BattleBotAI const &ai, SpellEntry const *spell)
 {
     if (!spell || !Eligible(ai))
@@ -503,8 +655,16 @@ std::string Explain(Player *p)
     if (!ai)
         return "非战场BattleBot";
     std::lock_guard<std::recursive_mutex> lock(ai->m_policy.mutex);
+    auto const &n = ai->m_policy.counters;
     return "lastDecision=" + ai->m_policy.last + " lastCast=" + ai->m_policy.lastCast +
-           " legacy=" + ai->m_policy.legacy;
+           " legacy=" + ai->m_policy.legacy + " ownerCasts=" + std::to_string(n[State::OwnerCast]) +
+           " petCasts=" + std::to_string(n[State::PetCast]) + " rejectCD=" + std::to_string(n[State::RejectCooldown]) +
+           " rejectGCD=" + std::to_string(n[State::RejectGcd]) +
+           " rejectRange=" + std::to_string(n[State::RejectRange]) +
+           " rejectResource=" + std::to_string(n[State::RejectResource]) +
+           " rejectControl=" + std::to_string(n[State::RejectControl]) +
+           " rejectShape=" + std::to_string(n[State::RejectShape]) +
+           " rejectUnknown=" + std::to_string(n[State::RejectUnknown]);
 }
 bool Tick(BattleBotAI &ai, bool fast)
 {
@@ -541,6 +701,8 @@ bool Tick(BattleBotAI &ai, bool fast)
     BattleBotTactics::Rank rank;
     if (!LegalEnemy(ai, target))
         target = fast ? nullptr : ai.SelectTacticalTarget();
+    if (!LegalEnemy(ai, target))
+        target = nullptr;
     auto c = Context(ai, target, fast);
     for (auto candidate : PvPCombatPolicy::Rank(*p, c, fast))
     {
@@ -561,6 +723,15 @@ bool Tick(BattleBotAI &ai, bool fast)
         auto reject = [&](std::string const &reason)
         {
             s.last = "rule=" + r.id + " rejected=" + reason + " revision=" + std::to_string(p->revision);
+            auto slot = reason == "cooldown"          ? State::RejectCooldown
+                        : reason == "gcd"             ? State::RejectGcd
+                        : reason.find("range") == 0   ? State::RejectRange
+                        : reason == "resource"        ? State::RejectResource
+                        : reason.find("control") == 0 ? State::RejectControl
+                        : reason == "shape"           ? State::RejectShape
+                        : reason == "unknown_rank"    ? State::RejectUnknown
+                                                      : State::RejectOther;
+            ++s.counters[slot];
             if (target && target->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
                 s.last += " channel_progress=first_observed_estimate";
         };
@@ -590,7 +761,8 @@ bool Tick(BattleBotAI &ai, bool fast)
             reject("map_objective_target_gate");
             continue;
         }
-        bool hostile = actor->IsValidAttackTarget(to);
+        bool harmfulArea = !spell->IsPositiveSpell() && spell->IsAreaOfEffectSpell();
+        bool hostile = actor->IsValidAttackTarget(to) || harmfulArea;
         if (actor == ai.me && hostile && (c.flags["self.carrying_flag"] || ai.m_wsgTravel))
         {
             reject("flag_or_regroup_movement");
@@ -615,7 +787,8 @@ bool Tick(BattleBotAI &ai, bool fast)
                 continue;
             }
             auto episode = s.starts.find(target->GetGUID());
-            if (episode == s.starts.end() || s.startSpells[target->GetGUID()] != enemy->m_spellInfo->Id)
+            if (episode == s.starts.end() || s.startSpells[target->GetGUID()] != enemy->m_spellInfo->Id ||
+                episode->second != enemy->GetCastInstanceId())
             {
                 reject("cast_start_not_observed");
                 continue;
@@ -657,12 +830,20 @@ bool Tick(BattleBotAI &ai, bool fast)
                 continue;
             }
         }
-        if (actor == ai.me)
-            actor->SetFacingToObject(to);
+        Unit *areaAim = nullptr;
+        if (harmfulArea)
+        {
+            Unit *center = (to == actor || spell->rangeIndex == SPELL_RANGE_IDX_SELF_ONLY) ? actor : to;
+            if (!AreaSafe(ai, actor, center, spell, why, areaAim))
+            {
+                reject(why);
+                continue;
+            }
+        }
         if (!NativeCheck(actor, to, spell, why))
         {
-            if (actor == ai.me && spell->GetCastTime(actor) > 0 && ai.me->IsMoving() &&
-                why == "native=" + std::to_string(SPELL_FAILED_MOVING) && !ai.m_wsgTravel)
+            if (actor == ai.me && ActualCastTime(actor, spell) > 0 && ai.me->IsMoving() && why == "moving_cast" &&
+                !ai.m_wsgTravel)
             {
                 ai.me->StopMoving();
                 if (!NativeCheck(actor, to, spell, why))
@@ -679,12 +860,16 @@ bool Tick(BattleBotAI &ai, bool fast)
         }
         if (actor == ai.me)
         {
-            if (spell->GetCastTime(actor) > 0 && ai.me->IsMoving())
+            if (ActualCastTime(actor, spell) > 0 && ai.me->IsMoving())
             {
                 reject("moving_cast");
                 continue;
             }
-            ai.me->SetFacingToObject(to);
+            // Facing is committed only after all non-mutating preflight gates.
+            if (to != actor)
+                actor->SetFacingToObject(to);
+            else if (harmfulArea && areaAim)
+                actor->SetFacingToObject(areaAim);
         }
         if (!leaseKey.empty())
         {
@@ -727,9 +912,11 @@ bool Tick(BattleBotAI &ai, bool fast)
             reject("cast_result=" + std::to_string(result));
             continue;
         }
+        ++s.counters[r.action.actor == "pet" ? State::PetCast : State::OwnerCast];
         s.lastUse[r.id] = now;
         s.last = "rule=" + r.id + " cast=" + std::to_string(spell->Id) + " actor=" + r.action.actor +
-                 " target=" + std::to_string(to->GetGUID()) + " revision=" + std::to_string(p->revision);
+                 " target=" + std::to_string(to->GetGUID()) + " revision=" + std::to_string(p->revision) +
+                 " generation=" + std::to_string(p->generation) + " score=" + std::to_string(candidate.score);
         if (target && target->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
             s.last += " channel_progress=first_observed_estimate";
         s.lastCast = s.last;
