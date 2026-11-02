@@ -100,7 +100,7 @@ std::set<std::string> const Flags = {"self.combat", "self.stealthed", "self.carr
                                      "self.has_pet",         "self.has_shield", "target.casting",  "target.healing",
                                      "target.interruptible", "target.player",   "target.pet",      "target.controlled",
                                      "target.moving"};
-std::set<std::string> const Sets = {"self.aura", "target.aura", "target.own_aura", "self.knows", "pet.knows"};
+std::set<std::string> const Sets = {"ally.aura", "ally.own_aura", "self.aura", "target.aura", "target.own_aura", "self.knows", "pet.knows"};
 Condition condition(J const &j) {
     keys(j, {"field", "op", "value", "within_ms"});
     Condition c;

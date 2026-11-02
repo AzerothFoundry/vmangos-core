@@ -88,6 +88,18 @@ int main() {
     assert(Rank(s, x).size() == 2);
     x.recentTargetSpellsMs[1953] = 15001;
     assert(Rank(s, x).size() == 1);
+    // Ally HoTs distinguish any caster from this bot; absent perception is not an empty set.
+    for (auto field : {"ally.aura", "ally.own_aura"}) {
+        auto heal=j;heal["rules"][1]["enabled"]=false;
+        heal["rules"][0]["when"]=J::array({J{{"field",field},{"op","lacks"},{"value",139}}});
+        Snapshot hot;assert(Parse(heal.dump(),hot).ok);Context ally=x;
+        assert(Rank(hot,ally).empty());
+        ally.sets[field]={};assert(Rank(hot,ally).size()==1);
+        ally.sets[field].insert(139);assert(Rank(hot,ally).empty());
+        heal["rules"][0]["when"][0]["op"]="has";assert(Parse(heal.dump(),hot).ok);
+        assert(Rank(hot,ally).size()==1);ally.sets[field].clear();assert(Rank(hot,ally).empty());
+        heal["rules"][0]["when"][0]["value"]=false;assert(!Parse(heal.dump(),hot).ok);
+    }
     auto setRule = j;
     setRule["rules"][0]["when"] = J::array({J{{"field", "self.knows"}, {"op", "has"}, {"value", 5782}}});
     setRule["rules"][0]["any"] = J::array({J{{"field", "target.casting"}, {"op", "eq"}, {"value", true}},
