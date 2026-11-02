@@ -2,6 +2,7 @@
 #ifndef GM_INSTANCE_BOSS_TELEPORT_H
 #define GM_INSTANCE_BOSS_TELEPORT_H
 #include "GmInstanceBossCatalog.h"
+#include "GmBossThreatFaction.h"
 #include "GmInstanceBossAnchors.h"
 #include "PathFinder.h"
 #include "GridSearchers.h"
@@ -53,14 +54,18 @@ inline bool Fallback(std::vector<Spawn> const& spawns,uint32 map,uint32 entry,Cr
     }
     return false;
 }
+inline FactionTemplateEntry const* ThreatFaction(Player* self)
+{
+    uint32 id=ThreatFactionId(self->IsGameMaster(),self->GetFactionTemplateId(),Player::GetFactionForRace(self->GetRace()));
+    return sObjectMgr.GetFactionTemplateEntry(id);
+}
 inline float StaticAggro(Player* self,CreatureData const& spawn)
 {
     float result=0;
     for(uint32 id:spawn.creature_id) {
         auto info=sObjectMgr.GetCreatureTemplate(id);if(!info)continue;
         auto faction=sObjectMgr.GetFactionTemplateEntry(info->faction);
-        auto playerFaction=self->GetFactionTemplateEntry();
-        if(faction && playerFaction && !faction->IsHostileTo(*playerFaction))continue;
+        if(!ThreatFactionHostile(faction,ThreatFaction(self)))continue;
         if(info->detection_range<1)continue;
         int difference=std::max(-MAX_LEVEL_DIFF_FOR_AGGRO_RANGE,int(self->GetLevel())-int(info->rank==3?std::max(info->level_max,self->GetLevel()+3):info->level_max));
         float range=std::max(std::min(info->detection_range,5.f),info->detection_range-float(difference)+self->GetTotalAuraModifier(SPELL_AURA_MOD_DETECTED_RANGE));
@@ -99,7 +104,9 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
         }
         if(blocked)continue;
         for(auto c:actors) {
-            if(!c->IsAlive() || !c->IsHostileTo(self))continue;
+            if(!c->IsAlive())continue;
+            bool hostile=self->IsGameMaster()?ThreatFactionHostile(c->GetFactionTemplateEntry(),ThreatFaction(self)):c->IsHostileTo(self);
+            if(!hostile)continue;
             float aggro=c->GetAttackDistance(self)+c->GetCombatReach()+c->GetObjectBoundingRadius()+3;
             if(std::abs(z-c->GetPositionZ())<20 && std::hypot(x-c->GetPositionX(),y-c->GetPositionY())<aggro){blocked=true;break;}
         }
