@@ -78,7 +78,7 @@ void WorldBotAI::CompleteWorldLogin(){
   auto spec=specs.find(m_profile.specId);auto gear=gears.find(m_profile.gearId);
   if(spec==specs.end()||gear==gears.end()||me->GetLevel()!=60||spec->second.level!=60||gear->second.level!=60||spec->second.requiredClass!=me->GetClass()||gear->second.requiredClass!=me->GetClass()||spec->second.role!=gear->second.role){m_activity="preset_identity_rejected";botEntry->requestRemoval=true;return;}
   m_role=spec->second.role;
-  if((m_profile.presetInitialize||!PresetVerified())&&!RecoverPreset()){me->SaveToDB();m_activity="preset_recovery_pending";botEntry->requestRemoval=true;return;}
+  if((m_profile.presetInitialize||!PresetVerified())&&!RecoverPreset()){me->SaveToDB();if(m_activity!="preset_pending_owned_mail_recovery"&&m_activity!="preset_mail_lookup_failed")m_activity="preset_recovery_pending";botEntry->requestRemoval=true;return;}
   ResetSpellData();PopulateSpellData();
   if(!PresetVerified()){me->SaveToDB();m_activity="preset_actual_verification_failed";botEntry->requestRemoval=true;return;}
  }
@@ -101,7 +101,15 @@ bool WorldBotAI::RecoverPreset(){
  std::set<uint64> used;
  for(auto const& pair:expected){auto const& row=*pair.second;auto proto=sObjectMgr.GetItemPrototype(row.itemId);me->SatisfyItemRequirements(proto);
   auto find=[&](){for(Item* item:inventory())if(!used.count(item->GetGUID())&&item->GetEntry()==row.itemId&&item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT)==row.enchantId)return item;return static_cast<Item*>(nullptr);};
-  Item* item=find();if(!item){if(!me->StoreNewItemInBestSlots(row.itemId,1,row.enchantId))return false;item=find();}if(!item)return false;
+  Item* item=find();if(!item){
+   // A native inventory-recovery mail is still owned stock, not a missing item.
+   // Never mint another copy while it awaits a safe mailbox/repair operation.
+   std::unique_ptr<QueryResult> ownedMail(CharacterDatabase.PQuery("SELECT COUNT(*) FROM mail_items WHERE receiver_guid=%u AND item_id=%u",me->GetGUIDLow(),row.itemId));
+   if(!ownedMail){m_activity="preset_mail_lookup_failed";return false;}
+   if(ownedMail->Fetch()[0].GetUInt32()){m_activity="preset_pending_owned_mail_recovery";sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBot] character %u preset item %u exists in owned mail; refusing replacement",me->GetGUIDLow(),row.itemId);return false;}
+   if(!me->StoreNewItemInBestSlots(row.itemId,1,row.enchantId))return false;
+   item=find();
+  }if(!item)return false;
   uint16 destination=uint16(INVENTORY_SLOT_BAG_0)<<8|pair.first;
   if(item->GetPos()!=destination){uint16 checked=0;if(me->CanEquipItem(pair.first,checked,item,true)!=EQUIP_ERR_OK)return false;me->SwapItem(item->GetPos(),destination);}
   if(me->GetItemByPos(INVENTORY_SLOT_BAG_0,pair.first)!=item)return false;
