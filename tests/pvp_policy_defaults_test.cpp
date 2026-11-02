@@ -15,7 +15,7 @@ int main(int argc,char** argv) {
     Context c;
     c.numbers={{"self.class",9},{"self.role",3},{"self.health_pct",100},
       {"self.mana_pct",100},{"target.health_pct",100},{"target.distance",25},{"target.class",8}};
-    c.flags={{"target.casting",false},{"target.controlled",false},{"self.moving",false}};
+    c.flags={{"target.player",true},{"target.casting",false},{"target.controlled",false},{"self.moving",false}};
     c.sets["target.own_aura"]={}; c.sets["target.aura"]={};
     assert(score(p,c,"warlock-corruption")>score(p,c,"warlock-agony"));
     c.numbers["target.class"]=5;
