@@ -193,6 +193,16 @@ bool PartyBotAI::RunAwayFromTarget(Unit* pEnemy)
     return me->GetMotionMaster()->MoveDistance(pEnemy, 15.0f);
 }
 
+SpellCastResult PartyBotAI::CastPartySpell(Unit* target, SpellEntry const* spell, bool triggered)
+{
+    if(!spell || !AllowLegacySpell(spell))return SPELL_FAILED_DONT_REPORT;
+    return me->CastSpell(target,spell,triggered);
+}
+SpellCastResult PartyBotAI::CastPartySpell(Unit* target, uint32 spellId, bool triggered)
+{
+    return CastPartySpell(target,sSpellMgr.GetSpellEntry(spellId),triggered);
+}
+
 bool PartyBotAI::DrinkAndEat()
 {
     if (m_isBuffing)
@@ -220,7 +230,7 @@ bool PartyBotAI::DrinkAndEat()
         }
         if (SpellEntry const* pSpellEntry = sSpellMgr.GetSpellEntry(PB_SPELL_FOOD))
         {
-            me->CastSpell(me, pSpellEntry, true);
+            CastPartySpell(me, pSpellEntry, true);
             me->RemoveSpellCooldown(pSpellEntry);
         }
         return true;
@@ -236,7 +246,7 @@ bool PartyBotAI::DrinkAndEat()
         }
         if (SpellEntry const* pSpellEntry = sSpellMgr.GetSpellEntry(PB_SPELL_DRINK))
         {
-            me->CastSpell(me, pSpellEntry, true);
+            CastPartySpell(me, pSpellEntry, true);
             me->RemoveSpellCooldown(pSpellEntry);
         }
         return true;
@@ -1086,7 +1096,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
             {
                 me->ResurrectPlayer(0.5f);
                 me->SpawnCorpseBones();
-                me->CastSpell(me, PB_SPELL_HONORLESS_TARGET, true);
+                CastPartySpell(me, PB_SPELL_HONORLESS_TARGET, true);
             }
         }
 
@@ -1255,7 +1265,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
                     bool oldStatePower = me->HasCheatOption(PLAYER_CHEAT_NO_POWER);
                     me->SetCheatOption(PLAYER_CHEAT_NO_CAST_TIME, true);
                     me->SetCheatOption(PLAYER_CHEAT_NO_POWER, true);
-                    me->CastSpell(me, (*auraList.begin())->GetId(), true);
+                    CastPartySpell(me, (*auraList.begin())->GetId(), true);
                     me->SetCheatOption(PLAYER_CHEAT_NO_CAST_TIME, oldStateCastTime);
                     me->SetCheatOption(PLAYER_CHEAT_NO_POWER, oldStatePower);
                 }
@@ -1740,7 +1750,7 @@ void PartyBotAI::UpdateInCombatAI_Paladin()
             m_spells.paladin.pSeal &&
             CanTryToCastSpell(me, m_spells.paladin.pSeal))
         {
-            me->CastSpell(me, m_spells.paladin.pSeal, false);
+            CastPartySpell(me, m_spells.paladin.pSeal, false);
         }
 
         if (Unit* pVictim = me->GetVictim())
@@ -2005,7 +2015,7 @@ void PartyBotAI::UpdateInCombatAI_Hunter()
             (me->GetCombatDistance(pVictim) > 8.0f) &&
             !me->IsNonMeleeSpellCasted())
         {
-            switch (me->CastSpell(pVictim, PB_SPELL_AUTO_SHOT, false))
+            switch (CastPartySpell(pVictim, PB_SPELL_AUTO_SHOT, false))
             {
                 case SPELL_FAILED_NEED_AMMO:
                 case SPELL_FAILED_NO_AMMO:
@@ -2371,7 +2381,7 @@ void PartyBotAI::UpdateInCombatAI_Mage()
            !me->IsMoving() &&
            (me->GetPowerPercent(POWER_MANA) < 5.0f) &&
            !me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
-            me->CastSpell(pVictim, PB_SPELL_SHOOT_WAND, false);
+            CastPartySpell(pVictim, PB_SPELL_SHOOT_WAND, false);
     }
 }
 
@@ -2607,7 +2617,7 @@ void PartyBotAI::UpdateInCombatAI_Priest()
            !me->IsMoving() &&
            (me->GetPowerPercent(POWER_MANA) < 10.0f) &&
            !me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
-            me->CastSpell(pVictim, PB_SPELL_SHOOT_WAND, false);
+            CastPartySpell(pVictim, PB_SPELL_SHOOT_WAND, false);
     }
 }
 
@@ -2811,7 +2821,7 @@ void PartyBotAI::UpdateInCombatAI_Warlock()
            !me->IsMoving() &&
            (me->GetPowerPercent(POWER_MANA) < 5.0f) &&
            !me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
-            me->CastSpell(pVictim, PB_SPELL_SHOOT_WAND, false);
+            CastPartySpell(pVictim, PB_SPELL_SHOOT_WAND, false);
     }
 }
 

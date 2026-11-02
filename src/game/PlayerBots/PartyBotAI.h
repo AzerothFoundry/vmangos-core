@@ -62,6 +62,8 @@ public:
     Player* SelectShieldTarget() const;
     Unit* GetMarkedTarget(RaidTargetIcon mark) const;
     bool CanUseCrowdControl(SpellEntry const* pSpellEntry, Unit* pTarget) const;
+    SpellCastResult CastPartySpell(Unit* target, SpellEntry const* spell, bool triggered);
+    SpellCastResult CastPartySpell(Unit* target, uint32 spellId, bool triggered);
     bool DrinkAndEat();
     bool TryResurrectParty();
     bool OwnsResurrectionApproach() const;
