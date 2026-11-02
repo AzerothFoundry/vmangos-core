@@ -128,9 +128,11 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
         PathInfo path(self); path.ExcludeSteepSlopes(); path.setPathLengthLimit(120);
         Movement::Vector3 start(p.x,p.y,p.z),end(x,y,z);
         bool calculated=path.calculate(start,end,false,false);
-        float endpointError=(path.getActualEndPosition()-end).length();
-        if(!calculated || path.getPathType()!=PATHFIND_NORMAL || endpointError>1 || path.Length()>120){
-            if(!d.path){d.firstPathType=path.getPathType();d.firstPathLength=path.Length();d.firstPathError=endpointError;}
+        bool usable=calculated && !path.getPath().empty();
+        float endpointError=usable?(path.getActualEndPosition()-end).length():-1.f;
+        float pathLength=usable?path.Length():0.f;
+        if(!usable || path.getPathType()!=PATHFIND_NORMAL || endpointError>1 || pathLength>120){
+            if(!d.path){d.firstPathType=path.getPathType();d.firstPathLength=pathLength;d.firstPathError=endpointError;}
             ++d.path;continue;
         }
         found=end;return true;
