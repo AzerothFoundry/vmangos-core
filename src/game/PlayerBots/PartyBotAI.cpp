@@ -162,6 +162,7 @@ Unit* PartyBotAI::GetDistancingTarget(Unit* pEnemy)
 
     Unit* pNonTank = nullptr;
     Group* pGroup = me->GetGroup();
+    if(!pGroup)return nullptr;
     for (GroupReference* itr = pGroup->GetFirstMember(); itr != nullptr; itr = itr->next())
     {
         if (Player* pMember = itr->getSource())
@@ -340,7 +341,7 @@ bool PartyBotAI::CanTryToCastSpell(Unit const* pTarget, SpellEntry const* pSpell
 
 bool PartyBotAI::CanUseCrowdControl(SpellEntry const* pSpellEntry, Unit* pTarget) const
 {
-    if (IsInDuel())
+    if (IsInDuel() || !me->GetGroup())
         return true;
 
     if (pSpellEntry->HasAuraInterruptFlag(AURA_INTERRUPT_DAMAGE_CANCELS) &&
@@ -378,6 +379,7 @@ bool PartyBotAI::AttackStart(Unit* pVictim)
 
 Unit* PartyBotAI::GetMarkedTarget(RaidTargetIcon mark) const
 {
+    if(!me->GetGroup())return nullptr;
     ObjectGuid targetGuid = me->GetGroup()->GetTargetWithIcon(mark);
     if (targetGuid.IsUnit())
         return me->GetMap()->GetUnit(targetGuid);
@@ -444,6 +446,7 @@ Unit* PartyBotAI::SelectPartyAttackTarget() const
 {
     if(RaidCoordination::Enabled(me) && m_role==ROLE_TANK)return RaidCoordination::TankTarget(*this);
     Group* pGroup = me->GetGroup();
+    if(!pGroup)return nullptr;
     for (GroupReference* itr = pGroup->GetFirstMember(); itr != nullptr; itr = itr->next())
     {
         if (Player* pMember = itr->getSource())
@@ -790,6 +793,7 @@ Player* PartyBotAI::SelectShieldTarget() const
         return nullptr;
 
     Group* pGroup = me->GetGroup();
+    if(!pGroup)return nullptr;
     for (GroupReference* itr = pGroup->GetFirstMember(); itr != nullptr; itr = itr->next())
     {
         if (Player* pMember = itr->getSource())

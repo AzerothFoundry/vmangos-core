@@ -3,6 +3,9 @@
 #include "PartyBotAI.h"
 #include "BattleBotPolicyRuntime.h"
 #include <functional>
+#include <atomic>
+#include <mutex>
+#include <deque>
 struct WorldBotProfile {
  std::string id; uint32 characterGuid=0,accountId=0; uint64 createdAt=0; uint8 seedLevel=1; uint32 map=0;
  float x=0,y=0,z=0,radius=120; bool initialize=false,allowLevel60=false; uint32 specId=0,gearId=0,ammoItem=0; bool presetInitialize=false;
@@ -19,6 +22,7 @@ public:
  void OnPlayerLogin() override;
  void OnPacketReceived(WorldPacket const*) override;
  void UpdateAI(uint32 diff) override;
+ void UpdateWorld(uint32 diff);
  void MovementInform(uint32 type,uint32 data) override;
  Player* GetPartyLeader() const override;
  bool ExternalPvpScope() const;
@@ -34,9 +38,13 @@ public:
  std::string const& GetActivity() const{return m_activity;}
 private:
  Item* StackHearth();
+ void CompleteWorldLogin();
+ void HandleWorldPacket(WorldPacket const*);
+ std::atomic<bool> m_worldLoginPending{false};
+ std::mutex m_worldPacketMutex;std::deque<std::unique_ptr<WorldPacket>> m_worldPackets;
  bool RecoverPreset();
  bool Navigate(float x,float y,float z);
- bool Bootstrap(); void EnsureSoloGroup(); void RefreshGrowth(); bool ServiceNearby(); bool LootNearby();
+ bool Bootstrap();  void RefreshGrowth(); bool ServiceNearby(); bool LootNearby();
  mutable BattleBotPolicyRuntime::State m_pvpPolicy;
  bool m_externalScope=false,m_externalDuel=false;uint32 m_fastElapsed=0;
  bool m_navGoalValid=false;float m_navX=0,m_navY=0,m_navZ=0;

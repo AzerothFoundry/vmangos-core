@@ -39,12 +39,6 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
  if(!identity || identity->Fetch()[0].GetUInt32()!=m_profile.accountId || identity->Fetch()[1].GetUInt64()!=m_profile.createdAt)return false;
  session->LoginPlayer(entry->playerGUID);return true;
 }
-void WorldBotAI::EnsureSoloGroup(){
- if(me->GetGroup())return;
- Group* group=new Group;
- if(!group->Create(me->GetObjectGuid(),me->GetName())){delete group;return;}
- sObjectMgr.AddGroup(group);
-}
 bool WorldBotAI::Navigate(float x,float y,float z){
  if(!me||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z))return false;
  if(m_navGoalValid&&std::fabs(x-m_navX)<1&&std::fabs(y-m_navY)<1&&std::fabs(z-m_navZ)<1&&me->IsMoving()&&me->GetMotionMaster()->GetCurrentMovementGeneratorType()==POINT_MOTION_TYPE)return true;
@@ -72,7 +66,8 @@ bool WorldBotAI::Bootstrap(){
  if(m_profile.initializedCallback)m_profile.initializedCallback();
  return true;
 }
-void WorldBotAI::OnPlayerLogin(){
+void WorldBotAI::OnPlayerLogin(){m_worldLoginPending.store(true);}
+void WorldBotAI::CompleteWorldLogin(){
  if(!me || m_profile.id.empty())return;
  m_leaderGuid=me->GetObjectGuid();m_role=IsRangedDamageClass(me->GetClass())?ROLE_RANGE_DPS:ROLE_MELEE_DPS;
  m_initialized=true;
@@ -154,6 +149,12 @@ bool WorldBotAI::PresetVerified() const {
 }
 void WorldBotAI::MovementInform(uint32 type,uint32 data){WorldBotModes::MovementInform(*this,type,data);}
 void WorldBotAI::OnPacketReceived(WorldPacket const* packet){
+ if(!packet)return;
+ std::lock_guard<std::mutex> lock(m_worldPacketMutex);
+ if(m_worldPackets.size()>=256)m_worldPackets.pop_front();
+ m_worldPackets.emplace_back(new WorldPacket(*packet));
+}
+void WorldBotAI::HandleWorldPacket(WorldPacket const* packet){
  if(m_externalScope)BattleBotPolicyRuntime::ObserveExternal(m_pvpPolicy,packet);
  if(WorldBotModes::Packet(*this,*packet))return;
  if(packet->GetOpcode()==SMSG_TRADE_STATUS)return;
@@ -178,7 +179,7 @@ void WorldBotAI::RefreshGrowth(){
  }
  // Spend only native available talent points. LearnTalent enforces row/prerequisites.
  unsigned preferred=me->GetClass()==CLASS_WARRIOR?1:me->GetClass()==CLASS_PALADIN?2:me->GetClass()==CLASS_HUNTER?1:me->GetClass()==CLASS_ROGUE?1:me->GetClass()==CLASS_PRIEST?2:me->GetClass()==CLASS_SHAMAN?0:me->GetClass()==CLASS_MAGE?2:me->GetClass()==CLASS_WARLOCK?0:1;
- for(unsigned pass=0;pass<60&&me->GetFreeTalentPoints();++pass){
+ for(unsigned pass=0;!m_profile.specId&&pass<60&&me->GetFreeTalentPoints();++pass){
   uint32 before=me->GetFreeTalentPoints();
   for(uint32 id=0;id<sTalentStore.GetNumRows()&&me->GetFreeTalentPoints();++id)if(TalentEntry const* talent=sTalentStore.LookupEntry(id)){
    TalentTabEntry const* tab=sTalentTabStore.LookupEntry(talent->TalentTab);if(!tab||!(tab->ClassMask&me->GetClassMask())||tab->tabpage!=preferred)continue;
@@ -187,7 +188,7 @@ void WorldBotAI::RefreshGrowth(){
   }
   if(before==me->GetFreeTalentPoints())break;
  }
- LearnArmorProficiencies();ResetSpellData();PopulateSpellData();AddAllSpellReagents();SummonPetIfNeeded();me->SaveToDB();
+ LearnArmorProficiencies();ResetSpellData();PopulateSpellData();AddAllSpellReagents();SummonPetIfNeeded();
 }
 Item* WorldBotAI::StackHearth(){
  for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END;++slot)if(Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))if(item->GetEntry()==6948)return item;
@@ -243,8 +244,13 @@ bool WorldBotAI::LootNearby(){
  }
  return false;
 }
-void WorldBotAI::UpdateAI(uint32 diff){
- if(!me || !m_initialized)return;
+void WorldBotAI::UpdateAI(uint32 /*diff*/){}
+void WorldBotAI::UpdateWorld(uint32 diff){
+ if(!me)return;
+ if(m_worldLoginPending.exchange(false))CompleteWorldLogin();
+ if(!m_initialized || (botEntry&&botEntry->requestRemoval))return;
+ std::deque<std::unique_ptr<WorldPacket>> packets;{std::lock_guard<std::mutex> lock(m_worldPacketMutex);packets.swap(m_worldPackets);}
+ for(auto const& packet:packets)HandleWorldPacket(packet.get());
  PlayerBotAI::UpdateAI(diff);
  m_tick+=diff;m_save+=diff;m_service+=diff;m_roam+=diff;m_fastElapsed+=diff;
  if(me->IsAlive()&&IsInDuel()&&WorldBotModes::Update(*this,diff))return;
@@ -258,13 +264,13 @@ void WorldBotAI::UpdateAI(uint32 diff){
  if(me->IsBeingTeleported())return;
  if(WorldBotModes::Update(*this,diff))return;
  if(m_externalScope&&BattleBotPolicyRuntime::TickExternal(*this,m_pvpPolicy,m_externalDuel,false))return;
- if(IsInDuel()){m_leaderGuid=me->GetObjectGuid();EnsureSoloGroup();PartyBotAI::UpdateAI(1000);return;}
+ if(IsInDuel()){m_leaderGuid=me->GetObjectGuid();if(me->GetVictim()&&me->GetVictim()->IsAlive())UpdateInCombatAI();return;}
  if(me->InBattleGround()){m_activity="battleground_adapter_pending";return;}
  if(me->GetGroup() && me->GetGroup()->GetLeaderGuid()!=me->GetObjectGuid()){
   m_leaderGuid=me->GetGroup()->GetLeaderGuid();PartyBotAI::UpdateAI(1000);return;
  }
  m_leaderGuid=me->GetObjectGuid();
- if(!me->IsInCombat() && me->GetGroup() && me->GetGroup()->GetMembersCount()==1)me->RemoveFromGroup();
+
  if(me->IsDead()){
   m_activity="corpse_recovery";
   if(!me->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST)){NullClientPacket request(CMSG_REPOP_REQUEST);me->GetSession()->HandleRepopRequestOpcode(request);return;}
@@ -279,7 +285,6 @@ void WorldBotAI::UpdateAI(uint32 diff){
  if(me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)){BreakCrowdControlEffects();return;}
  Unit* victim=me->GetVictim();
  if(me->IsInCombat()){
-  EnsureSoloGroup();
   if(!victim || !victim->IsAlive()){if(Unit* attacker=me->GetAttackerForHelper())AttackStart(attacker);else me->AttackStop();}
   if(me->GetVictim()){m_activity="combat";UpdateInCombatAI();}return;
  }
@@ -299,8 +304,7 @@ void WorldBotAI::UpdateAI(uint32 diff){
  }
  if(LootNearby())return;
  if(me->GetVictim()&&!me->GetVictim()->IsAlive())me->AttackStop();
- EnsureSoloGroup();UpdateOutOfCombatAI();
- if(me->GetGroup()&&me->GetGroup()->GetMembersCount()==1)me->RemoveFromGroup();
+ UpdateOutOfCombatAI();
  if(me->IsNonMeleeSpellCasted()||m_isBuffing){m_activity="self_buffing";return;}
 
  if(!m_profile.gearId)for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END;++slot)if(Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot)){
@@ -336,6 +340,6 @@ void WorldBotAI::UpdateAI(uint32 diff){
   if(candidate->GetDistance(m_profile.x,m_profile.y,m_profile.z)>m_profile.radius || !me->IsWithinLOSInMap(candidate))continue;
   float distance=me->GetDistance(candidate);if(distance<closest){best=candidate;closest=distance;}
  }
- if(best){EnsureSoloGroup();m_activity="pulling";AttackStart(best);return;}
+ if(best){m_activity="pulling";AttackStart(best);return;}
  if(me->GetDistance(m_profile.x,m_profile.y,m_profile.z)>15){m_activity="camp_travel";Navigate(m_profile.x,m_profile.y,m_profile.z);}else m_activity="waiting_safe_target";
 }

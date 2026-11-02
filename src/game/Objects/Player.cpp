@@ -16380,6 +16380,10 @@ void Player::UpdateCharacterFlags()
 
 bool Player::SaveToDB(bool online, bool force, bool synchronous)
 {
+    // Persistent World actors must not reorder map-phase auto-save and world
+    // initialization checkpoints through the asynchronous serial queue.
+    if(IsBot() && GetSession()->GetBot() && GetSession()->GetBot()->ai &&
+       GetSession()->GetBot()->ai->AllowsPersistentSave())synchronous=true;
     // we should assure this: ASSERT((m_nextSave != sWorld.getConfig(CONFIG_UINT32_INTERVAL_SAVE)));
     // delay auto save at any saves (manual, in code, or autosave)
     m_nextSave = sWorld.getConfig(CONFIG_UINT32_INTERVAL_SAVE);

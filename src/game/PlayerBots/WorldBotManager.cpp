@@ -29,7 +29,7 @@
 using json=nlohmann::json;
 namespace WorldBotManager {namespace {
 struct Profile {WorldBotProfile ai;unsigned race=0,cls=0,low=1,high=9,level=1;unsigned destinationLevel=0;bool withdrawn=false;std::string routeWarning;std::string identity,purpose="grinding",city;};
-struct State {uint32 elapsed=5000,revision=0;bool enabled=false;unsigned cap=320,perSlot=1,cap60=50,sessionMin60=10800,sessionMax60=18000,cooldown60=1800;std::string error;std::vector<Profile> profiles;std::set<uint32> managed;json seeded=json::object();bool seedLoaded=false,ledgerDirty=false;std::string inventorySignature;std::set<std::string> legalSlots;std::map<std::string,unsigned> targets,cityTargets;std::map<uint32,uint32> loadingAt,retryAt,sessionAt,cooldownAt,sessionLength;};
+struct State {uint32 elapsed=5000,revision=0;bool enabled=false;unsigned cap=320,perSlot=1,cap60=50,sessionMin60=10800,sessionMax60=18000,cooldown60=1800;std::string error;std::vector<Profile> profiles;std::set<uint32> managed;json seeded=json::object();bool seedLoaded=false,ledgerDirty=false;std::string inventorySignature;std::set<std::string> legalSlots;std::map<std::string,unsigned> targets,cityTargets;std::map<uint32,std::string> lastFailure;std::map<uint32,uint32> loadingAt,retryAt,sessionAt,cooldownAt,sessionLength;};
 State& state(){static State s;return s;}
 std::string ConfigPath(){return sConfig.GetStringDefault("WorldBot.ConfigFile","/workspace/vmangos/_install/etc/world-bots.json");}
 std::string InventoryPath(){return sConfig.GetStringDefault("WorldBot.ProfilesFile","/workspace/vmangos/_install/etc/world-bot-profiles.json");}
@@ -131,7 +131,11 @@ bool Load(){auto& s=state();
  s.profiles.swap(profiles);s.inventorySignature=signature;return true;
 }
 }
-void Update(uint32 diff){auto& s=state();s.elapsed+=diff;if(s.elapsed<5000)return;s.elapsed=0;
+void Update(uint32 diff){auto& s=state();
+ // World.cpp calls after map-worker barriers. Never dereference actors in map callbacks.
+ for(auto const& profile:s.profiles)if(Player* player=ObjectAccessor::FindPlayer(ObjectGuid(HIGHGUID_PLAYER,profile.ai.characterGuid)))
+  if(player->IsBot()&&player->AI())if(auto ai=dynamic_cast<WorldBotAI*>(player->AI())){ai->UpdateWorld(diff);if(ai->botEntry&&ai->botEntry->requestRemoval){std::string reason=ai->GetActivity();if(s.lastFailure[profile.ai.characterGuid]!=reason)sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBot] character %u requested removal: %s",profile.ai.characterGuid,reason.c_str());s.lastFailure[profile.ai.characterGuid]=reason;}else if(ai->m_initialized)s.lastFailure.erase(profile.ai.characterGuid);}
+ s.elapsed+=diff;if(s.elapsed<5000)return;s.elapsed=0;
  try{Load();LoadRoutes();if(s.ledgerDirty){Write(SeedPath(),s.seeded);s.ledgerDirty=false;}s.error.clear();}catch(std::exception const& e){s.error=e.what();s.enabled=false;}
  static std::mt19937 random(std::random_device{}());
  uint32 now=WorldTimer::getMSTime();unsigned total=0,online60=0,ready60=0;std::map<std::string,unsigned> occupied,cityClasses;
@@ -142,6 +146,7 @@ void Update(uint32 diff){auto& s=state();s.elapsed+=diff;if(s.elapsed<5000)retur
  for(auto& p:s.profiles){
   Player* player=ObjectAccessor::FindPlayer(ObjectGuid(HIGHGUID_PLAYER,p.ai.characterGuid));
   json row={{"id",p.ai.id},{"char_guid",p.ai.characterGuid},{"race",p.race},{"class_id",p.cls},{"purpose",p.purpose},{"effective_purpose",p.purpose=="grinding"&&p.level>=60?"city_ambient":p.purpose},{"city",p.city},{"band_min",p.low},{"band_max",p.high},{"withdrawn",p.withdrawn},{"level",p.level},{"state","offline"},{"spec_id",p.ai.specId},{"gear_id",p.ai.gearId}};
+  if(s.lastFailure.count(p.ai.characterGuid))row["last_error"]=s.lastFailure[p.ai.characterGuid];
   if(player){
    // Never adopt or mutate an ordinary session merely because a profile mentions it.
    auto ai=player->IsBot()&&player->AI()?dynamic_cast<WorldBotAI*>(player->AI()):nullptr;
