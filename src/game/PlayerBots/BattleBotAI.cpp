@@ -428,12 +428,18 @@ bool BattleBotAI::UpdateBattleGroundPreparation()
     ClearPath();StopMoving();me->GetMotionMaster()->MovePoint(0,stage.x,stage.y,stage.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES,0,stage.o);
     // Validate the exact launched control path as well as the preflight path:
     // generator flags or dynamic obstacles must not choose a different exit.
-    auto const& actual=me->movespline->getPath();bool safe=!actual.empty();
-    for(auto const& point:actual){
-        float dx=point.x-sx,dy=point.y-sy,dz=point.z-sz;
-        if(dx*dx+dy*dy+dz*dz>10000 || !BattleBotTactics::InsideStartingGate(point.x,point.y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y)){safe=false;break;}
+    if(me->movespline->Initialized() && !me->movespline->Finalized()){
+        auto safePoint=[&](float x,float y,float z){
+            float dx=x-sx,dy=y-sy,dz=z-sz;
+            return dx*dx+dy*dy+dz*dz<=10000 && BattleBotTactics::InsideStartingGate(x,y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y);
+        };
+        auto current=me->movespline->ComputePosition();bool safe=safePoint(current.x,current.y,current.z);
+        // Only active remaining points; padded spline control points are not travelled.
+        for(int32 i=me->movespline->_currentSplineIdx()+1;safe && i<=int32(me->movespline->CountSplinePoints());++i){
+            auto const point=me->movespline->GetPoint(i);safe=safePoint(point.x,point.y,point.z);
+        }
+        if(!safe){ClearPath();StopMoving();me->GetMotionMaster()->MoveIdle();}
     }
-    if(!safe){ClearPath();StopMoving();}
     return true;
 }
 void BattleBotAI::RefreshWarsongTask()
