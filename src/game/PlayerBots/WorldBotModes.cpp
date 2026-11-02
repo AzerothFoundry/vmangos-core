@@ -59,10 +59,13 @@ bool Update(WorldBotAI& ai,uint32 /*diff*/){
  if(ai.me->m_duel && ai.me->m_duel->startTime && !ai.me->HasUnitState(UNIT_STATE_NO_FREE_MOVE))
   if(GameObject* flag=ai.me->GetMap()->GetGameObject(ai.me->GetGuidValue(PLAYER_DUEL_ARBITER)))
    {
+    // Envelope points use raw center distances; GetDistance subtracts object radii.
+    float ox=ai.me->GetPositionX()-flag->GetPositionX(),oy=ai.me->GetPositionY()-flag->GetPositionY(),oz=ai.me->GetPositionZ()-flag->GetPositionZ();
+    float originDistance=std::sqrt(ox*ox+oy*oy+oz*oz);
     if(WorldBotDuelPolicy::ReturnToCenter(ai.me->GetDistance(flag),returning.count(ai.me->GetGUIDLow())))returning.insert(ai.me->GetGUIDLow());else returning.erase(ai.me->GetGUIDLow());
     if(returning.count(ai.me->GetGUIDLow())){
     PathInfo route(ai.me);route.ExcludeSteepSlopes();route.calculate(flag->GetPositionX(),flag->GetPositionY(),flag->GetPositionZ());
-    bool envelope=true;for(auto const& point:route.getPath()){float dx=point.x-flag->GetPositionX(),dy=point.y-flag->GetPositionY(),dz=point.z-flag->GetPositionZ();if(!WorldBotDuelPolicy::InsideReturnEnvelope(std::sqrt(dx*dx+dy*dy+dz*dz),ai.me->GetDistance(flag)))envelope=false;}
+    bool envelope=true;for(auto const& point:route.getPath()){float dx=point.x-flag->GetPositionX(),dy=point.y-flag->GetPositionY(),dz=point.z-flag->GetPositionZ();if(!WorldBotDuelPolicy::InsideReturnEnvelope(std::sqrt(dx*dx+dy*dy+dz*dz),originDistance))envelope=false;}
     if(route.getPathType()==PATHFIND_NORMAL&&envelope){
      ai.me->AttackStop();
      auto point=dynamic_cast<PointMovementGenerator<Player> const*>(ai.me->GetMotionMaster()->GetCurrent());
@@ -71,7 +74,7 @@ bool Update(WorldBotAI& ai,uint32 /*diff*/){
      // Check the launched path, not Catmull control-array padding or stale roam points.
      auto spline=ai.me->movespline;
      bool actual=spline->Initialized();
-     auto inside=[&](float x,float y,float z){float dx=x-flag->GetPositionX(),dy=y-flag->GetPositionY(),dz=z-flag->GetPositionZ();return WorldBotDuelPolicy::InsideReturnEnvelope(std::sqrt(dx*dx+dy*dy+dz*dz),ai.me->GetDistance(flag));};
+     auto inside=[&](float x,float y,float z){float dx=x-flag->GetPositionX(),dy=y-flag->GetPositionY(),dz=z-flag->GetPositionZ();return WorldBotDuelPolicy::InsideReturnEnvelope(std::sqrt(dx*dx+dy*dy+dz*dz),originDistance);};
      if(actual){auto position=spline->ComputePosition();actual=inside(position.x,position.y,position.z);for(int32 i=spline->_currentSplineIdx()+1;actual&&i<=int32(spline->CountSplinePoints());++i){auto next=spline->GetPoint(i);actual=inside(next.x,next.y,next.z);}}
      if(!actual){ai.me->StopMoving();ai.me->GetMotionMaster()->Clear();ai.me->GetMotionMaster()->MoveIdle();}
      return true;
