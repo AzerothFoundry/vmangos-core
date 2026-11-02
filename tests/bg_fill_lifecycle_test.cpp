@@ -39,6 +39,23 @@ int main(){
  p.humans={{1,1}};p.ended=true;assert(Decide(p).cleanup); // normal match end
  p.ended=false;p.humans={{10,0}};p.foreignBots={{1,0}};plan=Decide(p);assert(plan.budget[0]==0&&plan.retire[0]==1&&!plan.add[0]);
  p.humans={{1,0}};p.foreignBots={{0,0}};p.ownBots={{0,0}};plan=Decide(p);assert(plan.add[0]==1&&plan.add[1]==1); // bounded refill, not a new full batch
+ // Validated late B port: queue consumed before AddPlayer, and creator A leaves in the gap.
+ std::map<uint32_t,uint32_t> observed{{100,60}};
+ assert(ObserveHumanPort(observed,200u,60,7,7,false,true,true));
+ assert(observed.count(200));observed.erase(100); // creator A no longer participates
+ Population porting;porting.target=10;porting.ownBots={{8,10}};
+ bool queueStillContainsB=false,instanceAlreadyContainsB=false,actorInWorld=false;
+ assert(!queueStillContainsB&&!instanceAlreadyContainsB&&!actorInWorld); // production must use FindPlayerNotInWorld during this window
+ if(observed.count(200) && InFlightArrival(7,7,true))++porting.pending[0];
+ assert(!Decide(porting).cleanup); // production in-flight predicate bridges the native window
+ assert(!ObserveHumanPort(observed,201u,60,7,9,false,true,true));
+ assert(!ObserveHumanPort(observed,201u,60,7,7,true,true,true));
+ assert(!ObserveHumanPort(observed,201u,60,7,7,false,false,true));
+ assert(!ObserveHumanPort(observed,201u,60,7,7,false,true,false));
+ assert(!ObserveHumanPort(observed,201u,60,0,7,false,true,true));
+ assert(!InFlightArrival(7,9,true)&&!InFlightArrival(7,7,false));
+ porting.pending[0]=0;porting.humans[0]=1;assert(!Decide(porting).cleanup); // AddPlayer/ACK completed
+ porting.humans[0]=0;assert(Decide(porting).cleanup); // departed and no pending arrival
  // Exercise the production ownership ledger, not just precomputed population counts.
  struct Bot {uint32_t guid;};
  for(unsigned delay:{2u,10u}) {

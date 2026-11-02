@@ -205,7 +205,7 @@ namespace BotMatch
             auto const& queue=sBattleGroundMgr.m_battleGroundQueues[r.profile->queue].m_queuedPlayers;
             for(auto const& human:r.humans) {
                 if(bg)break;
-                Player* p=sObjectAccessor.FindPlayer(human.first);
+                Player* p=sObjectAccessor.FindPlayerNotInWorld(human.first);
                 if(p && p->InBattleGround() && p->GetBattleGround()->GetTypeID()==type && p->GetBattleGround()->GetBracketId()==r.profile->bracket)bg=p->GetBattleGround();
                 auto q=queue.find(human.first);
                 if(!bg && q!=queue.end() && q->second.groupInfo && q->second.groupInfo->isInvitedToBgInstanceGuid)
@@ -234,8 +234,8 @@ namespace BotMatch
                 if((p && p->IsBot()) || sPlayerBotMgr.HasBot(member.first.GetCounter())){++pop.foreignBots[t];continue;}
                 ++pop.humans[t];humans[member.first]=p?p->GetLevel():r.profile->level;
             }
-            if(r.instanceId)for(auto const& old:r.humans)if(!present.count(old.first))if(Player* p=sObjectAccessor.FindPlayer(old.first))
-                if(!p->IsBot() && p->GetBattleGroundId()==r.instanceId && p->IsBeingTeleported()){++pop.pending[p->GetBGTeam()==ALLIANCE?0:1];humans[old.first]=p->GetLevel();present.insert(old.first);}
+            if(r.instanceId)for(auto const& old:r.humans)if(!present.count(old.first))if(Player* p=sObjectAccessor.FindPlayerNotInWorld(old.first))
+                if(!p->IsBot() && BgFillLifecycle::InFlightArrival(r.instanceId,p->GetBattleGroundId(),p->IsBeingTeleported())){++pop.pending[p->GetBGTeam()==ALLIANCE?0:1];humans[old.first]=p->GetLevel();present.insert(old.first);}
             auto const& queue=sBattleGroundMgr.m_battleGroundQueues[r.profile->queue].m_queuedPlayers;
             for(auto const& member:queue) {
                 if(present.count(member.first) || OwnBot(r,member.first) || !member.second.online || !member.second.groupInfo)continue;
@@ -614,6 +614,20 @@ namespace BotMatch
         }
         return lines;
     }
+    void ObserveHumanPort(Player* player,uint32 instanceId)
+    {
+        if(!player || player->IsBot() || !instanceId)return;
+        std::lock_guard<std::recursive_mutex> guard(requestMutex);
+        for(auto& pair:requests) {
+            Request& r=pair.second;if(r.instanceId!=instanceId)continue;
+            auto type=BattleGroundMgr::BgTemplateId(r.profile->queue);
+            BattleGround* bg=sBattleGroundMgr.GetBattleGround(instanceId,type);if(!bg)continue;
+            bool bracket=bg->GetBracketId()==r.profile->bracket && player->GetBattleGroundBracketIdFromLevel(type)==r.profile->bracket;
+            bool joinable=bg->GetStatus()==STATUS_WAIT_JOIN || bg->GetStatus()==STATUS_IN_PROGRESS;
+            if(BgFillLifecycle::ObserveHumanPort(r.humans,player->GetObjectGuid(),player->GetLevel(),r.instanceId,instanceId,false,bracket,joinable))
+                r.cancelledHumans.erase(player->GetObjectGuid());
+        }
+    }
     bool HumansPendingArrival(uint64 id, uint32 instanceId)
     {
         std::lock_guard<std::recursive_mutex> guard(requestMutex);
@@ -623,7 +637,7 @@ namespace BotMatch
         auto population=Population(*r);
         if(r->instanceId!=instanceId)return false;
         if(population.pending[0] || population.pending[1])return true;
-        for(auto const& human:r->humans)if(Player* p=sObjectAccessor.FindPlayer(human.first))
+        for(auto const& human:r->humans)if(Player* p=sObjectAccessor.FindPlayerNotInWorld(human.first))
             if(p->GetBattleGroundId()==instanceId && p->IsBeingTeleported())return true;
         return false;
     }
@@ -729,11 +743,11 @@ namespace BotMatch
             Request& r=it->second;
             for(auto b=r.bots.begin();b!=r.bots.end();) {
                 if(sPlayerBotMgr.HasBot(b->guid)){++b;continue;}
-                if(sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER,b->guid)))r.retiring.emplace(b->guid,*b);
+                if(sObjectAccessor.FindPlayerNotInWorld(ObjectGuid(HIGHGUID_PLAYER,b->guid)))r.retiring.emplace(b->guid,*b);
                 b=r.bots.erase(b);
             }
             BgFillLifecycle::PruneRetired(r.retiring,[](uint32 guid){return sPlayerBotMgr.HasBot(guid);},
-                [](uint32 guid){return sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER,guid))!=nullptr;});
+                [](uint32 guid){return sObjectAccessor.FindPlayerNotInWorld(ObjectGuid(HIGHGUID_PLAYER,guid))!=nullptr;});
             auto population=Population(r);auto plan=BgFillLifecycle::Decide(population);
             if(plan.cleanup) {
                 for(auto const& human:r.humans)lastResults[human.first]=population.ended?"Battleground ended; its fill bots cleaned up.":"No real participants or pending arrivals remain; fill cleaned up.";

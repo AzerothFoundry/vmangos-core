@@ -45,6 +45,17 @@ inline void PruneRetired(std::map<uint32_t,Bot>& retiring,Registered registered,
         else ++i;
     }
 }
+inline bool InFlightArrival(uint32_t bound,uint32_t current,bool teleporting)
+{
+    return bound && bound==current && teleporting;
+}
+template<class Guid>
+inline bool ObserveHumanPort(std::map<Guid,uint32_t>& humans,Guid guid,uint32_t level,
+                             uint32_t bound,uint32_t destination,bool bot,bool sameBracket,bool joinable)
+{
+    if(!bound || bound!=destination || bot || !sameBracket || !joinable)return false;
+    humans[guid]=level;return true;
+}
 struct Population {
     uint32_t target=0;bool ended=false;
     std::array<uint32_t,2> humans{{0,0}},pending{{0,0}},foreignBots{{0,0}},ownBots{{0,0}},retiringBots{{0,0}};

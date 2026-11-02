@@ -40,6 +40,8 @@ namespace BotMatch
     bool EquipPvpTestPieces(Player* player, uint32 count, std::string& result, uint32 quality = 3);
     uint32 AutoMatchAfterSeconds();
     std::string AutoStatus(ObjectGuid owner);
+    // Called only after native invitation validation and before consuming its queue entry.
+    void ObserveHumanPort(Player* player, uint32 instanceId);
     bool HumansPendingArrival(uint64 requestId, uint32 instanceId);
     void Tick(uint32 diff);
     bool OwnsQueue(BattleGroundQueueTypeId queue, BattleGroundBracketId bracket);
