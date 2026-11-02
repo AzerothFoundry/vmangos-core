@@ -9,6 +9,7 @@ int main(){
  assert(WorldBotDuelPolicy::InsideReturnEnvelope(69,61));assert(!WorldBotDuelPolicy::InsideReturnEnvelope(75,61));assert(WorldBotDuelPolicy::InsideReturnEnvelope(79,80));assert(!WorldBotDuelPolicy::InsideReturnEnvelope(81,80));
  assert(SeedSnapshot(60,60,20000000,0,4));assert(SeedSnapshot(1,1,20000000,0,4));assert(!SeedSnapshot(60,60,1000000,0,4));assert(!SeedSnapshot(60,60,20000000,1,4));assert(!SeedSnapshot(60,60,20000000,0,3));assert(!SeedSnapshot(1,60,20000000,0,4));assert(!SeedSnapshot(0,0,20000000,0,4));
  assert(CampPoint(0,60));assert(CampPoint(60,60));assert(!CampPoint(60.1f,60));assert(!CampPoint(NAN,60));assert(!CampPoint(1,0));
+ assert(StarterQuiver(true,1,0,1000000,1000000,{{2101,0,0,0}}));assert(!StarterQuiver(false,1,0,1000000,1000000,{{2101,0,0,0}}));assert(!StarterQuiver(true,1,1,1000000,1000000,{{2101,0,0,0}}));assert(!StarterQuiver(true,1,0,20000000,1000000,{{2101,0,0,0}}));assert(!StarterQuiver(true,60,0,1000000,1000000,{{2101,0,0,0}}));assert(!StarterQuiver(true,1,0,1000000,1000000,{{2101,4500,0,0}}));assert(!StarterQuiver(true,1,0,1000000,1000000,{{2102,0,0,0}}));
  Safety s;assert(Safe(s));assert(Retire(true,true,s));assert(!Retire(false,true,s));assert(!Retire(true,false,s));
  for(unsigned mask=1;mask<128;++mask){Safety busy;busy.humanParty=mask&1;busy.combat=mask&2;busy.duel=mask&4;busy.bg=mask&8;busy.instance=mask&16;busy.teleport=mask&32;busy.casting=mask&64;assert(!Retire(true,true,busy));}
  s.alive=false;assert(!Retire(true,true,s));
