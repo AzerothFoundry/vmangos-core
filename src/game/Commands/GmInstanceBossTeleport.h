@@ -4,6 +4,7 @@
 #include "GmInstanceBossCatalog.h"
 #include "GmBossThreatFaction.h"
 #include "GmBossLiquidSafety.h"
+#include "GmBossCollisionData.h"
 #include "GridMap.h"
 #include "GmInstanceBossAnchors.h"
 #include "PathFinder.h"
@@ -88,7 +89,7 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
     auto vm=VMAP::VMapFactory::createOrGetVMapManager();
     if(!vm->isHeightCalcEnabled() || !vm->isLineOfSightCalcEnabled()){d.preflight=1;return false;}
     auto const& p=boss.data->position;
-    if(!MapManager::ExistMapAndVMap(self->GetMapId(),p.x,p.y)){d.preflight=2;return false;}
+    if(!CollisionDataPresent(self->GetMapId(),p.x,p.y)){d.preflight=2;return false;}
     // A living, patrolling or fighting boss can no longer be assumed at its spawn.
     Creature* loaded=map->GetCreature(boss.data->GetObjectGuid(boss.guid));
     if(loaded && loaded->IsInCombat()){d.preflight=3;return false;}
@@ -98,7 +99,7 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
         ++d.candidates;
         float angle=p.o+float(i)*float(M_PI)/8;
         float x=p.x+radius*std::cos(angle),y=p.y+radius*std::sin(angle);
-        if(!MapManager::ExistMapAndVMap(self->GetMapId(),x,y)){++d.mapMissing;continue;}
+        if(!CollisionDataPresent(self->GetMapId(),x,y)){++d.mapMissing;continue;}
         float z=map->GetHeight(x,y,p.z+3,true,10);
         if(!std::isfinite(z) || std::abs(z-p.z)>6 || !MapManager::IsValidMapCoord(self->GetMapId(),x,y,z)){if(!d.height){d.firstHeight=z;d.firstRadius=radius;}++d.height;continue;}
         GridMapLiquidData liquid{};

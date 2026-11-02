@@ -45,3 +45,13 @@ Preflight 1 means disabled collision queries, 2 missing anchor map/vmap data,
 3 loaded Boss combat. Counters identify the first rejecting stage for each candidate;
 subsequent stages are not run for rejected candidates. `safe=1` ends at the first
 fully validated candidate. Diagnostic lines are separate from normal addon UI rows.
+
+WMO-only collision data: native MapManager::ExistMapAndVMap requires both terrain
+`.map` and `.vmap` files, which is inappropriate for staging in WMO-only indoor
+instances. Native TerrainInfo::GetHeightStatic explicitly accepts absent terrain
+and derives floors from vmap geometry. The staging preflight now uses
+GridMap::ExistVMap with the identical coordinate-to-grid mapping, then retains all
+actual Map::GetHeight validity/same-floor, liquid, LOS, native navmesh and threat
+checks. Missing vmaps are still rejected. The collision-data fixture covers
+WMO-only presence, missing vmap and invalid coordinates; it does not simulate
+successful live navigation or claim a runtime landing passed.
