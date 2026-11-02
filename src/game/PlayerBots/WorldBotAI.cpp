@@ -230,6 +230,8 @@ void WorldBotAI::CompleteWorldLogin(){
  // Keep practice actors at the arena rather than routing them to an unnecessary trainer.
  if(m_profile.specId&&m_profile.gearId&&me->GetLevel()==60)m_needsTrainer=false;
  m_service=30000;m_activity="ready";
+ // Taming can enter combat; fixed-kit equipment must be committed before pet creation.
+ if(m_profile.gearId)SummonPetIfNeeded();
 }
 bool WorldBotAI::RecoverPreset(){
  auto const& gear=sObjectMgr.GetPlayerPremadeGearTemplates().at(m_profile.gearId);
@@ -253,7 +255,7 @@ bool WorldBotAI::RecoverPreset(){
    item=find();
   }if(!item)return false;
   uint16 destination=uint16(INVENTORY_SLOT_BAG_0)<<8|pair.first;
-  if(item->GetPos()!=destination){uint16 checked=0;if(me->CanEquipItem(pair.first,checked,item,true)!=EQUIP_ERR_OK)return false;me->SwapItem(item->GetPos(),destination);}
+  if(item->GetPos()!=destination){uint16 checked=0;auto result=me->CanEquipItem(pair.first,checked,item,true);if(result!=EQUIP_ERR_OK){m_activity="preset_equip_rejected_item="+std::to_string(row.itemId)+"_result="+std::to_string(result)+"_combat="+std::to_string(me->IsInCombat());return false;}me->SwapItem(item->GetPos(),destination);}
   if(me->GetItemByPos(INVENTORY_SLOT_BAG_0,pair.first)!=item)return false;
   used.insert(item->GetGUID());
  }
@@ -341,7 +343,7 @@ void WorldBotAI::RefreshGrowth(){
   }
   if(before==me->GetFreeTalentPoints())break;
  }
- LearnArmorProficiencies();ResetSpellData();PopulateSpellData();AddAllSpellReagents();SummonPetIfNeeded();
+ LearnArmorProficiencies();ResetSpellData();PopulateSpellData();AddAllSpellReagents();if(!m_profile.gearId)SummonPetIfNeeded();
 }
 Item* WorldBotAI::StackHearth(){
  for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END;++slot)if(Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))if(item->GetEntry()==6948)return item;
