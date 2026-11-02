@@ -78,7 +78,7 @@ void WorldBotAI::CompleteWorldLogin(){
   auto spec=specs.find(m_profile.specId);auto gear=gears.find(m_profile.gearId);
   if(spec==specs.end()||gear==gears.end()||me->GetLevel()!=60||spec->second.level!=60||gear->second.level!=60||spec->second.requiredClass!=me->GetClass()||gear->second.requiredClass!=me->GetClass()||spec->second.role!=gear->second.role){m_activity="preset_identity_rejected";botEntry->requestRemoval=true;return;}
   m_role=spec->second.role;
-  if(m_profile.presetInitialize&&!RecoverPreset()){me->SaveToDB();m_activity="preset_recovery_pending";botEntry->requestRemoval=true;return;}
+  if((m_profile.presetInitialize||!PresetVerified())&&!RecoverPreset()){me->SaveToDB();m_activity="preset_recovery_pending";botEntry->requestRemoval=true;return;}
   ResetSpellData();PopulateSpellData();
   if(!PresetVerified()){me->SaveToDB();m_activity="preset_actual_verification_failed";botEntry->requestRemoval=true;return;}
  }
