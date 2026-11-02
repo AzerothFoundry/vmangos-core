@@ -1,6 +1,7 @@
 #ifndef MANGOS_WORLD_BOT_AI_H
 #define MANGOS_WORLD_BOT_AI_H
 #include "PartyBotAI.h"
+#include "WorldPvpFlavorPolicy.h"
 #include "BattleBotPolicyRuntime.h"
 #include <functional>
 #include <atomic>
@@ -27,6 +28,7 @@ public:
  Player* GetPartyLeader() const override;
  bool ExternalPvpScope() const;
  bool AllowLegacySpell(SpellEntry const* spell) const override;
+ std::string WorldPvpFlavorReport() const;
  std::string PolicyReport() const {return BattleBotPolicyRuntime::ExplainExternal(m_pvpPolicy);}
  bool PresetVerified() const;
  std::vector<std::string> EquipmentReport() const;
@@ -37,6 +39,10 @@ public:
  void ClearServiceDestination(){m_hasService=false;}
  std::string const& GetActivity() const{return m_activity;}
 private:
+ bool MaybeStartWorldPvp();bool MaintainWorldPvp(uint32 diff);void CancelWorldPvpOwnedActions();
+ WorldPvpFlavor::Clock m_worldPvpClock;
+ ObjectGuid m_voluntaryPvpTarget;uint32 m_voluntaryPvpAt=0,m_voluntaryPvpMap=0,m_worldPvpMaintenance=0;
+ float m_voluntaryPvpX=0,m_voluntaryPvpY=0,m_voluntaryPvpZ=0;bool m_voluntaryPvpReturning=false;
  Item* StackHearth();
  void CompleteWorldLogin();
  void HandleWorldPacket(WorldPacket const*);

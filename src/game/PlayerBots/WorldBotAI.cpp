@@ -1,4 +1,8 @@
 #include "WorldBotAI.h"
+#include "Config/Config.h"
+#include "Pet.h"
+#include "TargetedMovementGenerator.h"
+#include "MoveSpline.h"
 #include "WorldBotModes.h"
 #include "WorldBotPopulation.h"
 #include "PlayerBotMgr.h"
@@ -32,6 +36,106 @@ std::list<Creature*> Nearby(Player* me,float radius){
  MaNGOS::CreatureListSearcher<MaNGOS::AnyUnitInObjectRangeCheck> search(result,check);
  Cell::VisitGridObjects(me,search,radius);return result;
 }
+}
+namespace {
+float FlavorNumber(char const* key,float fallback,float min,float max){float value=sConfig.GetFloatDefault(key,fallback);return std::isfinite(value)?std::max(min,std::min(max,value)):fallback;}
+WorldPvpFlavor::Config const& WorldPvpSettings(){
+ static auto const settings=[](){WorldPvpFlavor::Config c;
+ c.enabled=sConfig.GetBoolDefault("WorldBot.WorldPvP.Enabled",true);
+ c.chance=FlavorNumber("WorldBot.WorldPvP.Chance",.15f,0,1);
+ c.intervalMs=std::max(10000,std::min(600000,sConfig.GetIntDefault("WorldBot.WorldPvP.IntervalMs",45000)));
+ c.minLevel=std::max(10,std::min(60,sConfig.GetIntDefault("WorldBot.WorldPvP.MinLevel",10)));
+ c.maxGap=std::max(0,std::min(10,sConfig.GetIntDefault("WorldBot.WorldPvP.MaxLevelGap",3)));
+ c.radius=FlavorNumber("WorldBot.WorldPvP.Radius",40,5,60);
+ c.minHealth=FlavorNumber("WorldBot.WorldPvP.MinHealth",80,80,100);
+ c.minMana=FlavorNumber("WorldBot.WorldPvP.MinMana",60,0,100);
+ c.leash=FlavorNumber("WorldBot.WorldPvP.Leash",60,c.radius,120);
+ c.fightMs=std::max(10000,std::min(120000,sConfig.GetIntDefault("WorldBot.WorldPvP.MaxFightMs",35000)));
+ c.routeVariation=sConfig.GetBoolDefault("WorldBot.WorldMovement.RouteVariation",true);return c;}();return settings;
+}
+bool ProtectedWorldPvp(Player* p){
+ if(!p||p->IsGameMaster()||!p->GetSession()||p->GetSession()->GetSecurity()!=SEC_PLAYER||p->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_RESTING))return true;
+ auto* area=AreaEntry::GetById(p->GetAreaId());auto* zone=AreaEntry::GetById(p->GetZoneId());if(!area||!zone)return true;
+ uint32 flags=area->Flags|zone->Flags;
+ for(uint32 starter:{1u,12u,14u,85u,141u,215u})if(p->GetZoneId()==starter||p->GetAreaId()==starter)return true;
+ if((zone->Team!=AREATEAM_NONE&&zone->Team!=AREATEAM_ALLY&&zone->Team!=AREATEAM_HORDE))return true;
+ // Vanilla has no TBC sanctuary flag. Respect native legality plus its capital,
+ // settlement/resting areas; never force a protected opponent's PvP state.
+ return flags&(AREA_FLAG_CAPITAL|AREA_FLAG_CITY|AREA_FLAG_SLAVE_CAPITAL2);
+}
+}
+std::string WorldBotAI::WorldPvpFlavorReport() const {
+ auto const& c=WorldPvpSettings();
+ return std::string("worldPvp enabled=")+(c.enabled?"1":"0")+" config_cache=startup intervalMs="+std::to_string(c.intervalMs)+" chance="+std::to_string(c.chance)+" checks="+std::to_string(m_worldPvpClock.checks)+" rolls="+std::to_string(m_worldPvpClock.rolls)+" initiatedTarget="+std::to_string(m_voluntaryPvpTarget.GetRawValue())+" returning="+(m_voluntaryPvpReturning?"1":"0");
+}
+bool WorldBotAI::MaybeStartWorldPvp(){
+ auto const& c=WorldPvpSettings();WorldPvpFlavor::Readiness r;
+ r.world=WorldBotModes::Detect(me)==WorldBotModes::Mode::World;r.alive=me->IsAlive();r.combat=me->IsInCombat()||me->GetVictim()!=nullptr;r.duel=me->m_duel;
+ r.group=me->GetGroup()&&me->GetGroup()->GetMembersCount()>1;r.service=NeedsService()||m_hasService;r.protectedArea=ProtectedWorldPvp(me);r.gm=me->IsGameMaster();r.movingTransport=me->GetTransport()||me->IsTaxiFlying();
+ r.level=me->GetLevel();r.health=me->GetHealthPercent();r.mana=me->GetPowerPercent(POWER_MANA);r.usesMana=me->GetMaxPower(POWER_MANA)>0;
+ if(!WorldPvpFlavor::Ready(c,r)||me->IsNonMeleeSpellCasted()||me->GetDistance(m_profile.x,m_profile.y,m_profile.z)>m_profile.radius)return false;
+ uint32 now=WorldTimer::getMSTime();if(!m_worldPvpClock.Due(now,c.intervalMs))return false;
+ me->UpdatePvP(true); // Legitimate self opt-in only; native five-minute timer remains authoritative.
+ std::list<Player*> nearby;me->GetAlivePlayerListInRange(me,nearby,c.radius);std::vector<Player*> candidates;
+ for(Player* p:nearby){
+  if(p==me||!p->IsInWorld()||p->GetMap()!=me->GetMap()||p->InBattleGround()||p->GetMap()->IsDungeon()||p->GetTransport()||p->IsTaxiFlying()||p->m_duel||p->IsInCombat()||p->GetVictim()||p->IsNonMeleeSpellCasted()||(p->GetGroup()&&p->GetGroup()->GetMembersCount()>1))continue;
+  bool protectedTarget=ProtectedWorldPvp(p);
+  if(p->IsBot()){
+   auto* bot=p->AI()?dynamic_cast<WorldBotAI*>(p->AI()):nullptr;
+   if(!bot||!bot->AllowsPersistentSave()||WorldBotModes::Detect(p)!=WorldBotModes::Mode::World||bot->NeedsService()||bot->m_hasService)continue;
+  }
+  bool lawful=me->IsPvP()&&p->IsPvP()&&me->IsValidAttackTarget(p)&&!p->IsTotalImmune()&&p->IsVisibleForOrDetect(me,me,false)&&me->IsWithinLOSInMap(p);
+  if(WorldPvpFlavor::Target(c,me->GetLevel(),p->GetLevel(),p->GetHealthPercent(),me->GetDistance(p),lawful,protectedTarget))candidates.push_back(p);
+ }
+ std::sort(candidates.begin(),candidates.end(),[this](Player* a,Player* b){float da=me->GetDistance(a),db=me->GetDistance(b);return da==db?a->GetGUID()<b->GetGUID():da<db;});
+ if(candidates.empty())return false;
+ ++m_worldPvpClock.rolls;if(!WorldPvpFlavor::Chance(frand(0,1),c.chance))return false;
+ Player* target=candidates.front();PathInfo route(me);route.ExcludeSteepSlopes();route.calculate(target->GetPositionX(),target->GetPositionY(),target->GetPositionZ());if(route.getPathType()!=PATHFIND_NORMAL)return false;
+ for(auto const& p:route.getPath()){float dx=p.x-me->GetPositionX(),dy=p.y-me->GetPositionY(),dz=p.z-me->GetPositionZ();if(dx*dx+dy*dy+dz*dz>c.leash*c.leash)return false;}
+ if(!me->IsValidAttackTarget(target)||!target->IsPvP()||!AttackStart(target))return false;
+ m_voluntaryPvpTarget=target->GetObjectGuid();m_voluntaryPvpAt=now;m_voluntaryPvpMap=me->GetMapId();m_voluntaryPvpX=me->GetPositionX();m_voluntaryPvpY=me->GetPositionY();m_voluntaryPvpZ=me->GetPositionZ();m_voluntaryPvpReturning=false;
+ m_activity="world_pvp_encounter";return true;
+}
+void WorldBotAI::CancelWorldPvpOwnedActions(){
+ if(!me||m_voluntaryPvpTarget.IsEmpty()||!me->IsInWorld()||me->IsBeingTeleported())return;
+ uint64 tracked=m_voluntaryPvpTarget.GetRawValue();bool duel=me->m_duel&&me->m_duel->startTime&&me->m_duel->opponent;
+ uint64 opponent=duel?me->m_duel->opponent->GetGUID():0;
+ auto owned=[&](Unit* target){Player* owner=target?target->GetAffectingPlayer():nullptr;return WorldPvpFlavor::CancelOldAction(tracked,owner?owner->GetGUID():0,duel,opponent);};
+ auto* motion=me->GetMotionMaster()->GetCurrent();uint32 spline=me->movespline->GetId();
+ bool chase=motion&&motion->GetMovementGeneratorType()==CHASE_MOTION_TYPE&&owned(static_cast<ChaseMovementGenerator<Player> const*>(motion)->GetTarget());
+ if(owned(me->GetVictim())){me->AttackStop(true);me->ClearTarget();}
+ for(CurrentSpellTypes type:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})if(Spell* cast=me->GetCurrentSpell(type)){
+  Unit* target=ObjectAccessor::GetUnit(*me,cast->m_targets.getUnitTargetGuid());
+  if(owned(target)&&!cast->m_spellInfo->IsPositiveSpell())me->InterruptSpell(type,false);
+ }
+ if(chase&&me->GetMotionMaster()->GetCurrent()==motion&&me->movespline->GetId()==spline){me->StopMoving();me->GetMotionMaster()->Clear();me->GetMotionMaster()->MoveIdle();m_navGoalValid=false;}
+ if(Pet* pet=me->GetPet())if(owned(pet->GetVictim())){
+  pet->AttackStop(true);
+  if(!pet->GetVictim())pet->GetMotionMaster()->MoveFollow(me,PET_FOLLOW_DIST,PET_FOLLOW_ANGLE);
+ }
+}
+bool WorldBotAI::MaintainWorldPvp(uint32 diff){
+ if(m_voluntaryPvpTarget.IsEmpty())return false;
+ if(!me->IsAlive()||me->IsBeingTeleported()||me->GetMapId()!=m_voluntaryPvpMap||WorldBotModes::Detect(me)!=WorldBotModes::Mode::World){CancelWorldPvpOwnedActions();m_voluntaryPvpTarget.Clear();m_voluntaryPvpReturning=false;return false;}
+ m_worldPvpMaintenance+=diff;if(m_worldPvpMaintenance<250)return m_voluntaryPvpReturning;m_worldPvpMaintenance=0;
+ Player* target=ObjectAccessor::FindPlayer(m_voluntaryPvpTarget);auto const& c=WorldPvpSettings();uint32 now=WorldTimer::getMSTime();
+ if(!m_voluntaryPvpReturning){
+  Unit* current=me->GetVictim();bool tracking=current&&current->GetAffectingPlayer()&&current->GetAffectingPlayer()->GetObjectGuid()==m_voluntaryPvpTarget;
+  if(current&&!tracking){CancelWorldPvpOwnedActions();m_voluntaryPvpTarget.Clear();m_voluntaryPvpReturning=false;return false;}
+  if(!me->IsInCombat()&&!tracking){CancelWorldPvpOwnedActions();m_voluntaryPvpTarget.Clear();return false;}
+  bool keep=target&&!target->m_duel&&(!target->GetGroup()||target->GetGroup()->GetMembersCount()<=1)&&target->IsInWorld()&&target->GetMap()==me->GetMap()&&target->IsAlive()&&target->IsPvP()&&me->IsValidAttackTarget(target)&&target->IsVisibleForOrDetect(me,me,false)&&me->IsWithinLOSInMap(target)&&!ProtectedWorldPvp(target)&&WorldPvpFlavor::WithinLeash(me->GetMapId()==m_voluntaryPvpMap&&target->GetMap()==me->GetMap(),me->GetDistance(m_voluntaryPvpX,m_voluntaryPvpY,m_voluntaryPvpZ),target->GetDistance(m_voluntaryPvpX,m_voluntaryPvpY,m_voluntaryPvpZ),uint32(now-m_voluntaryPvpAt),c);
+  if(keep)return false;
+  m_voluntaryPvpReturning=true;CancelWorldPvpOwnedActions();BattleBotPolicyRuntime::ForgetExternal(*this,m_pvpPolicy);m_externalScope=false;
+ }
+ // Disengage an initiated chase without clearing combat/threat/debuffs or health.
+ // The opponent can keep attacking or kill the bot during its normal return.
+ Unit* defensive=me->GetVictim();
+ if(defensive&&(!defensive->GetAffectingPlayer()||defensive->GetAffectingPlayer()->GetObjectGuid()!=m_voluntaryPvpTarget)){CancelWorldPvpOwnedActions();m_voluntaryPvpTarget.Clear();m_voluntaryPvpReturning=false;return false;}
+ CancelWorldPvpOwnedActions();
+ if(!me->IsNonMeleeSpellCasted()&&!me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE))Navigate(m_voluntaryPvpX,m_voluntaryPvpY,m_voluntaryPvpZ);
+ m_activity="world_pvp_return_native_combat_retained";
+ if(me->GetMapId()!=m_voluntaryPvpMap || (me->GetDistance(m_voluntaryPvpX,m_voluntaryPvpY,m_voluntaryPvpZ)<=8&&!me->IsInCombat())){m_voluntaryPvpTarget.Clear();m_voluntaryPvpReturning=false;return false;}
+ return true;
 }
 bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
  if(!entry || entry->playerGUID!=m_profile.characterGuid || m_profile.id.empty())return false;
@@ -269,6 +373,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  for(auto const& packet:packets)HandleWorldPacket(packet.get());
  PlayerBotAI::UpdateAI(diff);
  m_tick+=diff;m_save+=diff;m_service+=diff;m_roam+=diff;m_fastElapsed+=diff;
+ if(MaintainWorldPvp(diff))return;
  if(me->IsAlive()&&IsInDuel()&&WorldBotModes::Update(*this,diff))return;
  if(me->IsAlive()&&IsInDuel()&&me->m_duel->opponent&&!me->GetVictim())AttackStart(me->m_duel->opponent);
  if(me->IsInCombat()&&!me->GetVictim()&&!IsInDuel())if(Unit* attacker=me->GetAttackerForHelper())if(attacker->GetAffectingPlayer()&&me->IsValidAttackTarget(attacker))AttackStart(attacker);
@@ -280,6 +385,14 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  if(me->IsBeingTeleported())return;
  if(WorldBotModes::Update(*this,diff))return;
  if(m_externalScope&&BattleBotPolicyRuntime::TickExternal(*this,m_pvpPolicy,m_externalDuel,false))return;
+ // AttackStart may be approaching before the first real swing/spell enters
+ // combat. Keep this selected encounter instead of letting NPC grinding steal it.
+ if(!m_voluntaryPvpTarget.IsEmpty()&&!m_voluntaryPvpReturning&&me->GetVictim()&&me->GetVictim()->GetAffectingPlayer()&&me->GetVictim()->GetAffectingPlayer()->GetObjectGuid()==m_voluntaryPvpTarget){
+  m_activity="world_pvp_encounter";
+  if(me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))BreakCrowdControlEffects();
+  else if(!me->IsNonMeleeSpellCasted())UpdateInCombatAI();
+  return;
+ }
  if(IsInDuel()){m_leaderGuid=me->GetObjectGuid();if(me->GetVictim()&&me->GetVictim()->IsAlive())UpdateInCombatAI();return;}
  if(me->InBattleGround()){m_activity="battleground_adapter_pending";return;}
  if(me->GetGroup() && me->GetGroup()->GetLeaderGuid()!=me->GetObjectGuid()){
@@ -348,6 +461,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
   m_activity="city_roam_no_reachable_point";return;
  }
  if(me->GetMapId()!=m_profile.map){m_activity="blocked_cross_map_route";return;}
+ if(MaybeStartWorldPvp())return;
  Creature* best=nullptr;float closest=100000;
  for(Creature* candidate:Nearby(me,120)){
   auto info=candidate->GetCreatureInfo();
@@ -362,7 +476,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  if(m_roam<m_patrolDelay){m_activity="waiting_safe_target";return;}
  m_roam=0;m_patrolDelay=urand(8000,16000);
  for(unsigned attempt=0;attempt<6;++attempt){
-  float x,y,z;if(!me->GetRandomPoint(m_profile.x,m_profile.y,m_profile.z,std::min(70.0f,m_profile.radius*.8f),x,y,z))continue;
+  float x,y,z;if(!me->GetRandomPoint(m_profile.x,m_profile.y,m_profile.z,WorldPvpSettings().routeVariation?WorldPvpFlavor::PatrolRadius(me->GetGUID(),m_profile.radius):std::min(70.0f,m_profile.radius*.8f),x,y,z))continue;
   PathInfo path(me);path.ExcludeSteepSlopes();path.calculate(x,y,z);if(path.getPathType()!=PATHFIND_NORMAL)continue;
   bool inside=true;for(auto const& point:path.getPath()){float dx=point.x-m_profile.x,dy=point.y-m_profile.y,dz=point.z-m_profile.z;if(!WorldBotPopulation::CampPoint(std::sqrt(dx*dx+dy*dy+dz*dz),m_profile.radius)){inside=false;break;}}
   if(!inside)continue;
