@@ -39,5 +39,26 @@ int main(){
  p.humans={{1,1}};p.ended=true;assert(Decide(p).cleanup); // normal match end
  p.ended=false;p.humans={{10,0}};p.foreignBots={{1,0}};plan=Decide(p);assert(plan.budget[0]==0&&plan.retire[0]==1&&!plan.add[0]);
  p.humans={{1,0}};p.foreignBots={{0,0}};p.ownBots={{0,0}};plan=Decide(p);assert(plan.add[0]==1&&plan.add[1]==1); // bounded refill, not a new full batch
+ // Exercise the production ownership ledger, not just precomputed population counts.
+ struct Bot {uint32_t guid;};
+ for(unsigned delay:{2u,10u}) {
+     std::vector<Bot> active{{100},{101}};std::map<uint32_t,Bot> retiring;
+     Population delayed;delayed.target=3;delayed.humans={{1,0}};delayed.pending={{1,0}};delayed.ownBots={{2,3}};
+     assert(Decide(delayed).retire[0]==1);
+     assert(RetireOwned(active,retiring,101));assert(active.size()==1&&retiring.count(101));
+     assert(!RetireOwned(active,retiring,101)); // same actor cannot be retired repeatedly
+     bool registered=true,present=true;
+     for(unsigned tick=0;tick<delay;++tick) {
+         if(tick)registered=false; // manager removal can precede actual player destruction
+         PruneRetired(retiring,[&](uint32_t id){assert(id==101);return registered;},[&](uint32_t){return present;});
+         assert(retiring.count(101)); // still owned, never becomes a foreign bot
+         delayed.ownBots[0]=active.size();delayed.retiringBots[0]=retiring.size();
+         auto stable=Decide(delayed);assert(!stable.cleanup&&!stable.retire[0]&&!stable.add[0]);
+     }
+     delayed.humans[0]=0;assert(!Decide(delayed).cleanup&&!Decide(delayed).add[0]);
+     registered=true;present=false;PruneRetired(retiring,[&](uint32_t){return registered;},[&](uint32_t){return present;});assert(retiring.count(101));
+     registered=false;PruneRetired(retiring,[&](uint32_t){return registered;},[&](uint32_t){return present;});assert(retiring.empty());
+     delayed.retiringBots[0]=retiring.size();assert(Decide(delayed).add[0]==1);
+ }
  std::cout<<"late join / owner leave / foreign queue-instance / scoped cancel / pending / empty / end lifecycle PASS\n";
 }

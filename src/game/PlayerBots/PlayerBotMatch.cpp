@@ -46,6 +46,7 @@ namespace BotMatch
         {
             std::shared_ptr<Profile> profile;
             std::vector<Spawn> bots;
+            std::map<uint32,Spawn> retiring;
             std::map<ObjectGuid, uint32> humans;
             uint32 clientInstance = 0, instanceId = 0;
             std::set<ObjectGuid> cancelledHumans;
@@ -162,6 +163,8 @@ namespace BotMatch
             for (auto const& bot : request.bots)
                 sPlayerBotMgr.RequestBotRemoval(bot.guid);
             request.bots.clear();
+            for(auto const& bot:request.retiring)sPlayerBotMgr.RequestBotRemoval(bot.first);
+            request.retiring.clear();
         }
         Request* Find(uint64 id)
         {
@@ -170,9 +173,13 @@ namespace BotMatch
                     return &pair.second;
             return nullptr;
         }
-        bool OwnBot(Request const& r,ObjectGuid guid)
+        bool ActiveBot(Request const& r,ObjectGuid guid)
         {
             return std::any_of(r.bots.begin(),r.bots.end(),[&](Spawn const& b){return b.guid==guid.GetCounter();});
+        }
+        bool OwnBot(Request const& r,ObjectGuid guid)
+        {
+            return ActiveBot(r,guid) || r.retiring.count(guid.GetCounter());
         }
         uint32 DesiredInternalInstance(BattleGroundTypeId type,BattleGroundBracketId bracket,uint32 clientId)
         {
@@ -248,6 +255,7 @@ namespace BotMatch
             for(auto i=r.cancelledHumans.begin();i!=r.cancelledHumans.end();)if(!queue.count(*i))i=r.cancelledHumans.erase(i);else ++i;
             r.humans=std::move(humans);
             for(auto const& bot:r.bots)++pop.ownBots[bot.team==ALLIANCE?0:1];
+            for(auto const& bot:r.retiring)++pop.retiringBots[bot.second.team==ALLIANCE?0:1];
             return pop;
         }
         bool AddOne(Request& request,Team team)
@@ -285,7 +293,9 @@ namespace BotMatch
                 if(candidate<score){chosen=it;score=candidate;}
             }
             if(chosen==request.bots.end())return false;
-            sPlayerBotMgr.RequestBotRemoval(chosen->guid);request.bots.erase(chosen);return true;
+            uint32 guid=chosen->guid;
+            if(!BgFillLifecycle::RetireOwned(request.bots,request.retiring,guid))return false;
+            sPlayerBotMgr.RequestBotRemoval(guid);return true;
         }
     } // namespace
     float GearScore(Player const* player)
@@ -344,7 +354,7 @@ namespace BotMatch
     bool CanAcceptInvite(uint64 id, Player* bot)
     {
         std::lock_guard<std::recursive_mutex> guard(requestMutex);
-        Request* r=Find(id);if(!r || !bot || !bot->IsBot() || !OwnBot(*r,bot->GetObjectGuid()))return false;
+        Request* r=Find(id);if(!r || !bot || !bot->IsBot() || !ActiveBot(*r,bot->GetObjectGuid()))return false;
         auto pop=Population(*r);auto plan=BgFillLifecycle::Decide(pop);
         if(plan.cleanup || !r->instanceId)return false;
         auto type=BattleGroundMgr::BgTemplateId(r->profile->queue);
@@ -548,7 +558,7 @@ namespace BotMatch
             return lastResults.count(owner) ? lastResults.at(owner) : "No active battleground match request.";
         Request const& r = *found;
         std::ostringstream out;
-        out << "request=" << r.profile->requestId << " queue=" << uint32(r.profile->queue) << " bracket=" << uint32(r.profile->bracket) << " level=" << r.profile->level << " humans=" << r.humans.size() << " snapshotWeightedItemLevel=" << r.profile->score << " pvpPieces=" << r.profile->pvpPieces << " range=" << r.profile->options.minFactor << "-" << r.profile->options.maxFactor << " pvpTarget=" << r.profile->options.minPvpPieces << "-" << r.profile->options.maxPvpPieces << " bots=" << r.bots.size() << " ready=" << r.configured << " limited=" << r.limited << " instance=" << r.clientInstance;
+        out << "request=" << r.profile->requestId << " queue=" << uint32(r.profile->queue) << " bracket=" << uint32(r.profile->bracket) << " level=" << r.profile->level << " humans=" << r.humans.size() << " snapshotWeightedItemLevel=" << r.profile->score << " pvpPieces=" << r.profile->pvpPieces << " range=" << r.profile->options.minFactor << "-" << r.profile->options.maxFactor << " pvpTarget=" << r.profile->options.minPvpPieces << "-" << r.profile->options.maxPvpPieces << " bots=" << r.bots.size() << " retiring=" << r.retiring.size() << " ready=" << r.configured << " limited=" << r.limited << " instance=" << r.clientInstance;
         if (r.limited)
             out << " unmet=legal gear pool constraints";
         return out.str();
@@ -597,8 +607,9 @@ namespace BotMatch
                                 }
                         }
                 }
+            uint32 retiring=0;for(auto const& bot:r->retiring)if(bot.second.team==team)++retiring;
             std::ostringstream out;
-            out << "GMUI|BGTEAM|team=" << uint32(team) << "|target=" << r->profile->targetPerTeam << "|humans=" << humans << "|humanHealers=" << humanHealers << "|bots=" << bots << "|healerTarget=" << r->profile->healersPerTeam << "|botHealers=" << healers << "|ready=" << ready << "|readyHealers=" << readyHealers << "|flagBots=" << flagBots << "|midBots=" << midBots << "|flagHealers=" << flagHealers << "|midHealers=" << midHealers;
+            out << "GMUI|BGTEAM|team=" << uint32(team) << "|target=" << r->profile->targetPerTeam << "|humans=" << humans << "|humanHealers=" << humanHealers << "|bots=" << bots << "|retiring=" << retiring << "|healerTarget=" << r->profile->healersPerTeam << "|botHealers=" << healers << "|ready=" << ready << "|readyHealers=" << readyHealers << "|flagBots=" << flagBots << "|midBots=" << midBots << "|flagHealers=" << flagHealers << "|midHealers=" << midHealers;
             lines.push_back(out.str());
         }
         return lines;
@@ -716,7 +727,13 @@ namespace BotMatch
         timer = 0;
         for(auto it=requests.begin();it!=requests.end();) {
             Request& r=it->second;
-            r.bots.erase(std::remove_if(r.bots.begin(),r.bots.end(),[](Spawn const& b){return !sPlayerBotMgr.HasBot(b.guid);}),r.bots.end());
+            for(auto b=r.bots.begin();b!=r.bots.end();) {
+                if(sPlayerBotMgr.HasBot(b->guid)){++b;continue;}
+                if(sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER,b->guid)))r.retiring.emplace(b->guid,*b);
+                b=r.bots.erase(b);
+            }
+            BgFillLifecycle::PruneRetired(r.retiring,[](uint32 guid){return sPlayerBotMgr.HasBot(guid);},
+                [](uint32 guid){return sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER,guid))!=nullptr;});
             auto population=Population(r);auto plan=BgFillLifecycle::Decide(population);
             if(plan.cleanup) {
                 for(auto const& human:r.humans)lastResults[human.first]=population.ended?"Battleground ended; its fill bots cleaned up.":"No real participants or pending arrivals remain; fill cleaned up.";

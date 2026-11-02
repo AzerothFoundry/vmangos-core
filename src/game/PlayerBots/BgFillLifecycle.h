@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include <vector>
+#include <map>
+#include <algorithm>
 namespace BgFillLifecycle {
 // Client ids are allocated independently for every (type, bracket).
 struct InstanceIdentity {uint32_t type,bracket,client,internal;bool joinable;};
@@ -27,9 +29,25 @@ inline bool PendingFor(uint32_t bound,Location const& h)
     if(bound) return h.invitedInstance ? h.invitedInstance==bound : (h.desiredInstance==bound || (h.requestMember && !h.desiredInstance));
     return !h.invitedInstance && !h.desiredInstance;
 }
+// Keep ownership across asynchronous native actor removal. Both manager and actor must be gone.
+template<class Bot>
+inline bool RetireOwned(std::vector<Bot>& active,std::map<uint32_t,Bot>& retiring,uint32_t guid)
+{
+    auto found=std::find_if(active.begin(),active.end(),[&](Bot const& b){return b.guid==guid;});
+    if(found==active.end())return false;
+    retiring.emplace(guid,*found);active.erase(found);return true;
+}
+template<class Bot,class Registered,class Present>
+inline void PruneRetired(std::map<uint32_t,Bot>& retiring,Registered registered,Present present)
+{
+    for(auto i=retiring.begin();i!=retiring.end();) {
+        if(!registered(i->first) && !present(i->first))i=retiring.erase(i);
+        else ++i;
+    }
+}
 struct Population {
     uint32_t target=0;bool ended=false;
-    std::array<uint32_t,2> humans{{0,0}},pending{{0,0}},foreignBots{{0,0}},ownBots{{0,0}};
+    std::array<uint32_t,2> humans{{0,0}},pending{{0,0}},foreignBots{{0,0}},ownBots{{0,0}},retiringBots{{0,0}};
 };
 struct Plan { bool cleanup=false;std::array<uint32_t,2> budget{{0,0}},retire{{0,0}},add{{0,0}}; };
 inline Plan Decide(Population const& p)
@@ -41,7 +59,7 @@ inline Plan Decide(Population const& p)
         uint64_t reserved=uint64_t(p.humans[t])+p.pending[t]+p.foreignBots[t];
         out.budget[t]=reserved>=p.target?0:p.target-uint32_t(reserved);
         out.retire[t]=p.ownBots[t]>out.budget[t]?1:0;
-        out.add[t]=p.ownBots[t]<out.budget[t]?1:0;
+        out.add[t]=p.ownBots[t]<out.budget[t] && !p.retiringBots[t]?1:0;
     }
     return out;
 }
