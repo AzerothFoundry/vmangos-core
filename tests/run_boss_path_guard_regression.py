@@ -33,7 +33,7 @@ int main(){
  Path failed;failed.success=false;Diagnostic f;assert(!check(failed,f));assert(!failed.lengthCalls&&!failed.endCalls);
  Path noPoints;noPoints.points.clear();Diagnostic n;assert(!check(noPoints,n));assert(!noPoints.lengthCalls&&!noPoints.endCalls);
  Path good;Diagnostic g;assert(check(good,g)&&g.path==0&&good.lengthCalls==1&&good.endCalls==1);
- Path tooLong;tooLong.distance=121;Diagnostic t;assert(!check(tooLong,t)&&t.firstPathLength==121);
+ Path tooLong;tooLong.distance=321;Diagnostic t;assert(!check(tooLong,t)&&t.firstPathLength==321);
  Path wrongEnd;wrongEnd.actual={20,0,0};Diagnostic w;assert(!check(wrongEnd,w)&&w.firstPathError==10);
 }
 '''
