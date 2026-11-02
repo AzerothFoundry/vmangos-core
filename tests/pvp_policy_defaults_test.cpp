@@ -36,5 +36,11 @@ int main(int argc,char** argv) {
     c.numbers["self.class"]=8;c.numbers["self.health_pct"]=10;c.flags["self.combat"]=true;
     c.flags["self.carrying_flag"]=true;assert(score(p,c,"mage-ice-block")==-100000);
     c.flags["self.carrying_flag"]=false;assert(score(p,c,"mage-ice-block")>-100000);
-    std::cout<<"PASS defaults: 88 rules, matchup, aura ownership, observed blink expiry, range, combo, flag safety\n";
+    c.numbers["self.class"]=5;c.numbers["self.role"]=4;c.numbers["ally.health_pct"]=60;
+    c.sets["ally.own_aura"].clear();
+    assert(score(p,c,"priest-renew")>-100000);
+    c.sets["ally.own_aura"]={139};assert(score(p,c,"priest-renew")==-100000);
+    c.numbers["self.class"]=11;c.sets["ally.own_aura"]={774};
+    assert(score(p,c,"druid-rejuvenation")==-100000);
+    std::cout<<"PASS defaults: 88 rules, matchup, aura ownership, observed blink expiry, range, combo, flag safety, own HoT preservation\n";
 }

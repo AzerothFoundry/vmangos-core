@@ -1121,7 +1121,18 @@
         }
       ],
       "any": [],
-      "adjust": [],
+      "adjust": [
+        {
+          "when": [
+            {
+              "field": "target.health_pct",
+              "op": "lte",
+              "value": 20
+            }
+          ],
+          "add": 400
+        }
+      ],
       "action": {
         "kind": "cast",
         "spell": 2098,
@@ -1253,6 +1264,16 @@
           "field": "ally.health_pct",
           "op": "lt",
           "value": 30
+        },
+        {
+          "field": "ally.aura",
+          "op": "lacks",
+          "value": 17
+        },
+        {
+          "field": "ally.aura",
+          "op": "lacks",
+          "value": 6788
         }
       ],
       "any": [],
@@ -1378,6 +1399,11 @@
           "field": "ally.health_pct",
           "op": "lt",
           "value": 80
+        },
+        {
+          "field": "ally.own_aura",
+          "op": "lacks",
+          "value": 139
         }
       ],
       "any": [],
@@ -2620,7 +2646,18 @@
           "value": 35
         }
       ],
-      "any": [],
+      "any": [
+        {
+          "field": "ally.aura",
+          "op": "has",
+          "value": 774
+        },
+        {
+          "field": "ally.aura",
+          "op": "has",
+          "value": 8936
+        }
+      ],
       "adjust": [],
       "action": {
         "kind": "cast",
@@ -2670,6 +2707,11 @@
           "field": "ally.health_pct",
           "op": "lt",
           "value": 80
+        },
+        {
+          "field": "ally.own_aura",
+          "op": "lacks",
+          "value": 774
         }
       ],
       "any": [],
