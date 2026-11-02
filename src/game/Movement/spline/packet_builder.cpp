@@ -172,6 +172,23 @@ int PacketBuilder::WriteMonsterMove(MoveSpline const& move_spline, WorldPacket& 
     }
 }
 
+bool PacketBuilder::WriteContinuation(MoveSpline& move, WorldPacket& data)
+{
+    return WriteContinuation(move, data, sWorld.getConfig(CONFIG_UINT32_MAX_POINTS_PER_MVT_PACKET));
+}
+
+bool PacketBuilder::WriteContinuation(MoveSpline& move, WorldPacket& data, unsigned maxPoints)
+{
+    if (!move.NeedsPacketContinuation()) return false;
+    move.MarkPacketContinuationChecked();
+    int previous = move.getLastPointSent();
+    int next = WriteMonsterMove(move, data, move._currentSplineIdx() + 1, maxPoints);
+    // A clipped prefix can still end at the same point. Only advertise actual progress.
+    if (next >= 0 && next <= previous) return false;
+    move.setLastPointSent(next);
+    return true;
+}
+
 void PacketBuilder::WriteCreate(MoveSpline const& move_spline, ByteBuffer& data)
 {
     // WriteClientStatus(mov,data);

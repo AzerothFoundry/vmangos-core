@@ -10,11 +10,9 @@ using namespace Movement;
 static void require(bool ok, char const* why) { if (!ok) { std::cerr << why << "\n"; std::exit(1); } }
 static bool near(Vector3 a, Vector3 b) { return (a-b).length() < 0.01f; }
 struct Packet { Vector3 start; uint32 duration; std::vector<Vector3> nodes; int last; };
-static Packet packet(MoveSpline const& spline, unsigned budget=80)
+static Packet decode(WorldPacket& wire,int last)
 {
-    WorldPacket wire;
-    Packet p;
-    p.last = PacketBuilder::WriteMonsterMove(spline, wire, spline._currentSplineIdx()+1, budget);
+    Packet p;p.last=last;
     uint32 id, flags, count; uint8 type;
     wire >> p.start.x >> p.start.y >> p.start.z >> id >> type >> flags >> p.duration >> count;
     require(type==0, "unexpected facing");
@@ -28,6 +26,12 @@ static Packet packet(MoveSpline const& spline, unsigned budget=80)
     p.nodes.push_back(dest);
     require(wire.rpos()==wire.size(), "unparsed bytes");
     return p;
+}
+static Packet packet(MoveSpline const& spline, unsigned budget=80)
+{
+    WorldPacket wire;
+    int last=PacketBuilder::WriteMonsterMove(spline,wire,spline._currentSplineIdx()+1,budget);
+    return decode(wire,last);
 }
 static void verify(MoveSpline const& spline, Packet const& p)
 {
@@ -62,17 +66,22 @@ static void verifyQuantized(MoveSpline const& spline, Packet const& p)
 static void completePath(PointsArray const& points)
 {
     MoveSplineInitArgs args;args.velocity=7;args.path=points;MoveSpline move;move.Initialize(args);
-    Packet p=packet(move);verifyQuantized(move,p);int last=p.last;
-    unsigned updates=0,packets=1;
+    Packet p=packet(move);verifyQuantized(move,p);move.setLastPointSent(p.last);
+    unsigned updates=0,packets=1,checks=0;
     // Mirror Unit::UpdateSplineMovement: keep the real spline and advertise successive prefixes.
-    while(!move.Finalized() && updates++<100000) {
-        move.updateState(1000);
-        if(!move.Finalized() && last>=0 && last<move._currentSplineIdx()+3) {
-            p=packet(move);verifyQuantized(move,p);last=p.last;++packets;
+    while(!move.Finalized() && updates++<1000000) {
+        move.updateState(100);
+        if(move.NeedsPacketContinuation()) {
+            ++checks;WorldPacket wire;
+            if(PacketBuilder::WriteContinuation(move,wire,80)) {
+                p=decode(wire,move.getLastPointSent());verifyQuantized(move,p);++packets;
+            }
+            WorldPacket repeat;require(!PacketBuilder::WriteContinuation(move,repeat,80),"same segment rechecked or rebroadcast");
         }
     }
     require(move.Finalized(),"clipped movement never reaches destination");
     require(near(move.ComputePosition(),points.back()),"clipped movement stopped mid-route");
+    require(packets<=points.size() && checks<=points.size(),"continuation traffic scales with tick count");
     std::cout<<"route nodes="<<points.size()<<" packets="<<packets<<" completed at 7 yd/s\n";
 }
 static void boundary(Vector3 const& offset,unsigned expected)
@@ -113,6 +122,7 @@ int main()
     args.path.resize(2); MoveSpline oneSegment; oneSegment.Initialize(args); verify(oneSegment,packet(oneSegment));
     verify(oneSegment,packet(oneSegment,1));
     std::cout << "80/81/82-node boundaries, 2/3-node paths and offset=900: passed\n";
+    PointsArray ordinary;for(int i=0;i<201;++i)ordinary.push_back(Vector3(float(i),0,0));completePath(ordinary);
     for(float scale:{8.f,32.f,128.f}) {
         PointsArray longRoute;
         for(int i=0;i<401;++i)longRoute.push_back(Vector3(scale*((i+1)/2),scale*(i/2),0));
@@ -123,6 +133,14 @@ int main()
     for(int i=0;i<161;++i){zRoute.push_back(Vector3(i*2.f,0,16.f*i));returning.push_back(Vector3(float(i%20)*32, float(i/20)*8, float(i%7)*24));}
     completePath(zRoute);for(auto& p:zRoute)p.z=-p.z;completePath(zRoute);completePath(returning);
     completePath({Vector3(0,0,0),Vector3(1000,0,0),Vector3(-1000,0,0),Vector3(0,0,0)});
+    MoveSplineInitArgs restart;restart.velocity=7;restart.path={Vector3(0,0,0),Vector3(1000,0,0),Vector3(-1000,0,0),Vector3(0,0,0)};
+    MoveSpline reused;reused.Initialize(restart);Packet init=packet(reused);reused.setLastPointSent(init.last);
+    require(!reused.NeedsPacketContinuation(),"initial packet triggers same-segment resend");
+    reused.updateState(reused._Spline().length(2)+100);require(reused.NeedsPacketContinuation(),"new segment failed to request continuation");
+    WorldPacket continuedWire;require(PacketBuilder::WriteContinuation(reused,continuedWire,80),"new segment did not extend prefix");
+    reused._Interrupt();require(!reused.NeedsPacketContinuation(),"interrupted spline still emits packets");
+    restart.velocity=14;reused.Initialize(restart);Packet reset=packet(reused);verifyQuantized(reused,reset);reused.setLastPointSent(reset.last);
+    require(!reused.NeedsPacketContinuation() && reset.duration<init.duration,"replacement/speed-change spline retained old cursor or duration");
     // The maximum valid prefix is not monotonic in endpoint distance.
     MoveSplineInitArgs folded;folded.velocity=7;folded.path={Vector3(-1,0,0),Vector3(0,0,0),Vector3(300,0,0),Vector3(150,0,0)};
     MoveSpline fold;fold.Initialize(folded);Packet fp=packet(fold);verifyQuantized(fold,fp);require(fp.nodes.size()==3,"failed to choose later representable prefix");
