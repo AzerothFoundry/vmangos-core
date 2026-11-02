@@ -5,8 +5,8 @@
 #include <functional>
 struct WorldBotProfile {
  std::string id; uint32 characterGuid=0,accountId=0; uint64 createdAt=0; uint8 seedLevel=1; uint32 map=0;
- float x=0,y=0,z=0,radius=120; bool initialize=false,allowLevel60=false; uint32 specId=0,gearId=0;
- std::function<void()> initializedCallback;
+ float x=0,y=0,z=0,radius=120; bool initialize=false,allowLevel60=false; uint32 specId=0,gearId=0,ammoItem=0; bool presetInitialize=false;
+ std::function<void()> initializedCallback,presetInitializedCallback;
 };
 class WorldBotAI : public PartyBotAI {
 public:
@@ -20,6 +20,7 @@ public:
  void OnPacketReceived(WorldPacket const*) override;
  void UpdateAI(uint32 diff) override;
  void MovementInform(uint32 type,uint32 data) override;
+ Player* GetPartyLeader() const override;
  bool ExternalPvpScope() const;
  bool AllowLegacySpell(SpellEntry const* spell) const override;
  std::string PolicyReport() const {return BattleBotPolicyRuntime::ExplainExternal(m_pvpPolicy);}
@@ -33,6 +34,7 @@ public:
  std::string const& GetActivity() const{return m_activity;}
 private:
  Item* StackHearth();
+ bool RecoverPreset();
  bool Navigate(float x,float y,float z);
  bool Bootstrap(); void EnsureSoloGroup(); void RefreshGrowth(); bool ServiceNearby(); bool LootNearby();
  mutable BattleBotPolicyRuntime::State m_pvpPolicy;

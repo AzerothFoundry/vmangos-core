@@ -109,7 +109,7 @@ bool Load(){auto& s=state();
   p.purpose=row.value("purpose",std::string("grinding"));p.city=row.value("city",std::string());if(p.purpose!="grinding"&&p.purpose!="city_ambient"&&p.purpose!="city_production"&&p.purpose!="city_duel")throw std::runtime_error("Unknown world bot purpose");
   p.race=row.at("race").get<unsigned>();p.cls=row.at("class_id").get<unsigned>();p.low=row.at("band_min").get<unsigned>();p.high=row.at("band_max").get<unsigned>();
   if((p.purpose=="grinding"&&(p.low<1||p.low>59||p.high<p.low||p.high>59))||(p.purpose!="grinding"&&(p.low!=60||p.high!=60)))throw std::runtime_error("Invalid world bot level band");
-  p.ai.specId=row.value("spec_id",0u);p.ai.gearId=row.value("gear_id",0u);
+  p.ai.specId=row.value("spec_id",0u);p.ai.gearId=row.value("gear_id",0u);p.ai.ammoItem=row.contains("ammo_item")&&!row["ammo_item"].is_null()?row["ammo_item"].get<uint32>():0;
   if(p.purpose=="city_duel"&&(!p.ai.specId||!p.ai.gearId))throw std::runtime_error("Duel profile needs explicit spec_id and gear_id");
   p.ai.seedLevel=uint8(row.value("seed_level",p.low));p.ai.allowLevel60=p.purpose!="grinding";if(p.ai.seedLevel!=p.low)throw std::runtime_error("Seed level must equal band start");
   p.ai.map=row.at("map").get<uint32>();p.ai.x=row.at("x").get<float>();p.ai.y=row.at("y").get<float>();p.ai.z=row.at("z").get<float>();p.ai.radius=row.value("radius",120.0f);
@@ -179,6 +179,8 @@ void Update(uint32 diff){auto& s=state();s.elapsed+=diff;if(s.elapsed<5000)retur
    if(p.purpose=="grinding"&&!full&&occupied[ProfileSlot(p,p.level)]>=target(p))continue;
    if(p.purpose!="grinding"&&occupied[ProfileSlot(p,p.level)]>=target(p))continue;
    WorldBotProfile profile=p.ai;profile.initialize=!s.seeded.value(p.identity,false);std::string identity=p.identity;
+   std::string presetKey="preset:"+identity+":"+std::to_string(profile.specId)+":"+std::to_string(profile.gearId);profile.presetInitialize=!s.seeded.value(presetKey,false);
+   profile.presetInitializedCallback=[presetKey](){auto& value=state();value.seeded[presetKey]=true;value.ledgerDirty=true;try{Write(SeedPath(),value.seeded);value.ledgerDirty=false;}catch(std::exception const& e){value.error=e.what();value.enabled=false;}};
    profile.initializedCallback=[identity](){auto& value=state();value.seeded[identity]=true;value.ledgerDirty=true;try{Write(SeedPath(),value.seeded);value.ledgerDirty=false;}catch(std::exception const& e){value.error=e.what();value.enabled=false;}};
    std::unique_ptr<WorldBotAI> ai(new WorldBotAI());ai->Configure(profile);
    if(sPlayerBotMgr.AddBot(profile.characterGuid,false,ai.get())){ai.release();s.managed.insert(profile.characterGuid);s.loadingAt[profile.characterGuid]=now;if(p.purpose=="city_duel")WorldBotModes::SetDuelArena(profile.characterGuid,profile.map,profile.x,profile.y,profile.z,profile.radius);}

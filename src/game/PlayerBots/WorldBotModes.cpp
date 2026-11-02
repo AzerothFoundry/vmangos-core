@@ -59,7 +59,8 @@ bool Update(WorldBotAI& ai,uint32 /*diff*/){
     if(WorldBotDuelPolicy::ReturnToCenter(ai.me->GetDistance(flag),returning.count(ai.me->GetGUIDLow())))returning.insert(ai.me->GetGUIDLow());else returning.erase(ai.me->GetGUIDLow());
     if(returning.count(ai.me->GetGUIDLow())){
     PathInfo route(ai.me);route.calculate(flag->GetPositionX(),flag->GetPositionY(),flag->GetPositionZ());
-    if(route.getPathType()==PATHFIND_NORMAL){ai.me->AttackStop();if(ai.me->GetMotionMaster()->GetCurrentMovementGeneratorType()!=POINT_MOTION_TYPE)ai.me->GetMotionMaster()->MovePoint(0,flag->GetPositionX(),flag->GetPositionY(),flag->GetPositionZ(),MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);return true;}
+    bool envelope=true;for(auto const& point:route.getPath()){float dx=point.x-flag->GetPositionX(),dy=point.y-flag->GetPositionY(),dz=point.z-flag->GetPositionZ();if(!WorldBotDuelPolicy::InsideReturnEnvelope(std::sqrt(dx*dx+dy*dy+dz*dz),ai.me->GetDistance(flag)))envelope=false;}
+    if(route.getPathType()==PATHFIND_NORMAL&&envelope){ai.me->AttackStop();if(ai.me->GetMotionMaster()->GetCurrentMovementGeneratorType()!=POINT_MOTION_TYPE)ai.me->GetMotionMaster()->MovePoint(0,flag->GetPositionX(),flag->GetPositionY(),flag->GetPositionZ(),MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);return true;}
     }
    }
  auto it=pending.find(ai.me->GetGUID());
@@ -85,7 +86,7 @@ bool Update(WorldBotAI& ai,uint32 /*diff*/){
  if(Recovered(ai.me)&&Recovered(ai.me->m_duel->opponent)){
   auto data=std::make_unique<WorldPackets::Duel::DuelAccepted>();data->playerGuid=ai.me->GetObjectGuid();ai.me->GetSession()->QueuePacket(std::move(data));it->second.answered=true;return true;
  }
- // The normal food/drink routine consumes resources and does not refill for free.
+ // This inherited PartyBot recovery uses triggered food/drink auras, not item consumption.
  ai.m_isBuffing=false;ai.DrinkAndEat();return true;
 }
 }

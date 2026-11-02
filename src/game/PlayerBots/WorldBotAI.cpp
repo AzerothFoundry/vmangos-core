@@ -1,5 +1,6 @@
 #include "WorldBotAI.h"
 #include "WorldBotModes.h"
+#include "WorldBotPopulation.h"
 #include "PlayerBotMgr.h"
 #include "Creature.h"
 #include "Bag.h"
@@ -55,19 +56,26 @@ bool WorldBotAI::Navigate(float x,float y,float z){
 bool WorldBotAI::Bootstrap(){
  if(!m_profile.initialize)return true;
  // Fail closed: a non-pristine character must never receive a second seed grant.
+ unsigned existingBags=0;for(uint8 slot=INVENTORY_SLOT_BAG_START;slot<INVENTORY_SLOT_BAG_END;++slot){Item* bag=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);if(bag&&bag->GetEntry()==4500)++existingBags;}
+ bool alreadySeeded=WorldBotPopulation::SeedSnapshot(me->GetLevel(),m_profile.seedLevel,me->GetMoney(),me->GetUInt32Value(PLAYER_XP),existingBags);
+ // Recover the old seed/preset gap by observing an exact existing seed snapshot.
+ // No money, level or inventory normalization is performed on this path.
+ if(alreadySeeded){m_profile.initialize=false;if(m_profile.initializedCallback)m_profile.initializedCallback();return true;}
  if(me->GetLevel()!=1 || me->GetMoney()!=sWorld.getConfig(CONFIG_UINT32_START_PLAYER_MONEY) || m_profile.seedLevel<1 || m_profile.seedLevel>(m_profile.allowLevel60?60:59)){m_activity="bootstrap_refused_nonpristine";return false;}
  for(uint8 slot=INVENTORY_SLOT_BAG_START;slot<INVENTORY_SLOT_BAG_END;++slot)if(me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot)){m_activity="bootstrap_refused_existing_bags";return false;}
  ItemPrototype const* proto=sObjectMgr.GetItemPrototype(4500);if(!proto||proto->ContainerSlots!=16)return false;
- for(uint8 slot=INVENTORY_SLOT_BAG_START;slot<INVENTORY_SLOT_BAG_END;++slot){Item* bag=Item::CreateItem(4500,1,me->GetObjectGuid());if(!bag)return false;me->EquipItem(uint16(INVENTORY_SLOT_BAG_0)<<8|slot,bag,true);}
+ std::vector<std::unique_ptr<Item>> seedBags;for(unsigned i=0;i<4;++i){std::unique_ptr<Item> bag(Item::CreateItem(4500,1,me->GetObjectGuid()));if(!bag)return false;seedBags.push_back(std::move(bag));}
+ for(uint8 slot=INVENTORY_SLOT_BAG_START;slot<INVENTORY_SLOT_BAG_END;++slot)me->EquipItem(uint16(INVENTORY_SLOT_BAG_0)<<8|slot,seedBags[slot-INVENTORY_SLOT_BAG_START].release(),true);
  me->GiveLevel(m_profile.seedLevel);me->InitTalentForLevel();me->SetUInt32Value(PLAYER_XP,0);me->SetMoney(20000000);
- me->UpdateSkillsToMaxSkillsForLevel();me->SaveToDB();m_profile.initialize=false;
+ me->UpdateSkillsToMaxSkillsForLevel();if(!me->SaveToDB(true,false,true)){m_activity="seed_commit_failed";return false;}m_profile.initialize=false;
+ // Seed checkpoint is independent of later gear verification. Never pay twice.
+ if(m_profile.initializedCallback)m_profile.initializedCallback();
  return true;
 }
 void WorldBotAI::OnPlayerLogin(){
  if(!me || m_profile.id.empty())return;
  m_leaderGuid=me->GetObjectGuid();m_role=IsRangedDamageClass(me->GetClass())?ROLE_RANGE_DPS:ROLE_MELEE_DPS;
  m_initialized=true;
- bool fresh=m_profile.initialize;
  if(!Bootstrap()){if(botEntry)botEntry->requestRemoval=true;return;}
  RefreshGrowth();
  if(m_profile.specId || m_profile.gearId){
@@ -75,13 +83,47 @@ void WorldBotAI::OnPlayerLogin(){
   auto spec=specs.find(m_profile.specId);auto gear=gears.find(m_profile.gearId);
   if(spec==specs.end()||gear==gears.end()||me->GetLevel()!=60||spec->second.level!=60||gear->second.level!=60||spec->second.requiredClass!=me->GetClass()||gear->second.requiredClass!=me->GetClass()||spec->second.role!=gear->second.role){m_activity="preset_identity_rejected";botEntry->requestRemoval=true;return;}
   m_role=spec->second.role;
-  if(fresh){sObjectMgr.ApplyPremadeSpecTemplateToPlayer(m_profile.specId,me);sObjectMgr.ApplyPremadeGearTemplateToPlayer(m_profile.gearId,me);me->UpdateSkillsToMaxSkillsForLevel();}
+  if(m_profile.presetInitialize&&!RecoverPreset()){me->SaveToDB();m_activity="preset_recovery_pending";botEntry->requestRemoval=true;return;}
   ResetSpellData();PopulateSpellData();
-  if(!PresetVerified()){m_activity="preset_actual_verification_failed";botEntry->requestRemoval=true;return;}
+  if(!PresetVerified()){me->SaveToDB();m_activity="preset_actual_verification_failed";botEntry->requestRemoval=true;return;}
  }
- me->SaveToDB();
- if(fresh && m_profile.initializedCallback)m_profile.initializedCallback();
+ if(!me->SaveToDB(true,false,true)){m_activity="preset_commit_failed";botEntry->requestRemoval=true;return;}
+ if(m_profile.presetInitialize&&m_profile.specId&&m_profile.presetInitializedCallback)m_profile.presetInitializedCallback();
  m_service=30000;m_activity="ready";
+}
+bool WorldBotAI::RecoverPreset(){
+ auto const& gear=sObjectMgr.GetPlayerPremadeGearTemplates().at(m_profile.gearId);
+ sObjectMgr.ApplyPremadeSpecTemplateToPlayer(m_profile.specId,me);me->UpdateSkillsToMaxSkillsForLevel();
+ std::map<uint8,PlayerPremadeItem const*> expected;bool twoHand=false;
+ for(auto const& row:gear.items){if(row.requiredTeam&&row.requiredTeam!=uint32(me->GetTeam()))continue;auto proto=sObjectMgr.GetItemPrototype(row.itemId);if(!proto)return false;
+  uint8 slots[4];proto->GetAllowedEquipSlots(slots,me->GetClass(),me->HasSpell(674));
+  for(uint8 slot:slots){if(slot>=EQUIPMENT_SLOT_END||slot==EQUIPMENT_SLOT_BODY||slot==EQUIPMENT_SLOT_TABARD||expected.count(slot)||(slot==EQUIPMENT_SLOT_OFFHAND&&twoHand))continue;expected[slot]=&row;if(slot==EQUIPMENT_SLOT_MAINHAND&&proto->InventoryType==INVTYPE_2HWEAPON)twoHand=true;break;}
+ }
+ auto inventory=[&](){std::vector<Item*> items;for(uint8 slot=0;slot<INVENTORY_SLOT_ITEM_END;++slot)if(Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot)){items.push_back(item);if(slot>=INVENTORY_SLOT_BAG_START&&slot<INVENTORY_SLOT_BAG_END)if(Bag* bag=dynamic_cast<Bag*>(item))for(uint32 child=0;child<bag->GetBagSize();++child)if(Item* inside=bag->GetItemByPos(child))items.push_back(inside);}return items;};
+ std::set<uint64> used;
+ for(auto const& pair:expected){auto const& row=*pair.second;auto proto=sObjectMgr.GetItemPrototype(row.itemId);me->SatisfyItemRequirements(proto);
+  auto find=[&](){for(Item* item:inventory())if(!used.count(item->GetGUID())&&item->GetEntry()==row.itemId&&item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT)==row.enchantId)return item;return static_cast<Item*>(nullptr);};
+  Item* item=find();if(!item){if(!me->StoreNewItemInBestSlots(row.itemId,1,row.enchantId))return false;item=find();}if(!item)return false;
+  uint16 destination=uint16(INVENTORY_SLOT_BAG_0)<<8|pair.first;
+  if(item->GetPos()!=destination){uint16 checked=0;if(me->CanEquipItem(pair.first,checked,item,true)!=EQUIP_ERR_OK)return false;me->SwapItem(item->GetPos(),destination);}
+  if(me->GetItemByPos(INVENTORY_SLOT_BAG_0,pair.first)!=item)return false;
+  used.insert(item->GetGUID());
+ }
+ if(me->GetClass()==CLASS_HUNTER){
+  Item* ranged=me->GetItemByPos(INVENTORY_SLOT_BAG_0,EQUIPMENT_SLOT_RANGED);uint32 ammo=m_profile.ammoItem?m_profile.ammoItem:19316;
+  auto prototype=sObjectMgr.GetItemPrototype(ammo);
+  if(!ranged||!prototype||me->CanUseAmmo(ammo)!=EQUIP_ERR_OK)return false;
+  // The configured first cohort uses bows/crossbows and arrows, not gun bullets.
+  if((ranged->GetProto()->SubClass!=ITEM_SUBCLASS_WEAPON_BOW&&ranged->GetProto()->SubClass!=ITEM_SUBCLASS_WEAPON_CROSSBOW)||prototype->SubClass!=ITEM_SUBCLASS_ARROW)return false;
+  uint32 quantity=std::min<uint32>(200,prototype->GetMaxStackSize());uint32 owned=me->GetItemCount(ammo,false);
+  if(owned<quantity&&!me->StoreNewItemInBestSlots(ammo,quantity-owned))return false;
+  me->SetAmmo(ammo);if(me->GetUInt32Value(PLAYER_AMMO_ID)!=ammo)return false;
+ }
+ return PresetVerified();
+}
+Player* WorldBotAI::GetPartyLeader() const {
+ if(me&&m_leaderGuid==me->GetObjectGuid())return me;
+ return PartyBotAI::GetPartyLeader();
 }
 bool WorldBotAI::ExternalPvpScope() const {
  if(!me||!m_initialized||!me->IsInWorld()||!me->IsAlive()||me->IsBeingTeleported()||me->InBattleGround())return false;

@@ -16378,7 +16378,7 @@ void Player::UpdateCharacterFlags()
     SetCharacterFlag(CHARACTER_FLAG_GM_MODE, HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_GM));
 }
 
-void Player::SaveToDB(bool online, bool force)
+bool Player::SaveToDB(bool online, bool force, bool synchronous)
 {
     // we should assure this: ASSERT((m_nextSave != sWorld.getConfig(CONFIG_UINT32_INTERVAL_SAVE)));
     // delay auto save at any saves (manual, in code, or autosave)
@@ -16386,16 +16386,16 @@ void Player::SaveToDB(bool online, bool force)
 
     // Do not save bots
     if (IsSavingDisabled())
-        return;
+        return false;
 
     // lets allow only players in world to be saved
     if (!force && IsBeingTeleportedFar())
     {
         ScheduleDelayedOperation(DELAYED_SAVE_PLAYER);
-        return;
+        return false;
     }
 
-    CharacterDatabase.BeginTransaction(GetGUIDLow());
+    if(CharacterDatabase.InTransaction() || !CharacterDatabase.BeginTransaction(GetGUIDLow()))return false;
 
     m_honorMgr.Update();
 
@@ -16553,7 +16553,8 @@ void Player::SaveToDB(bool online, bool force)
     sObjectMgr.SetPlayerWorldMask(GetGUIDLow(), GetWorldMask());
     GetSession()->SaveTutorialsData();                      // changed only while character in game
 
-    CharacterDatabase.CommitTransaction();
+    bool committed=synchronous?CharacterDatabase.CommitTransactionDirect():CharacterDatabase.CommitTransaction();
+    if(!committed){if(CharacterDatabase.InTransaction())CharacterDatabase.RollbackTransaction();return false;}
 
     // check if stats should only be saved on logout
     // save stats can be out of transaction
@@ -16568,6 +16569,7 @@ void Player::SaveToDB(bool online, bool force)
         data->uiLevel = GetLevel();
         data->uiZoneId = GetCachedZoneId();
     }
+    return true;
 }
 
 // fast save function for item/money cheating preventing - save only inventory and money state
