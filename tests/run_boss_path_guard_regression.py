@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 s=(root/'src/game/Commands/GmInstanceBossTeleport.h').read_text()
-a=s.index('        bool calculated=path.calculate(');b=s.index('        found=end;return true;',a)+len('        found=end;return true;')
+a=s.index('        bool calculated=path.calculate(');b=s.index('        auto cast=',a)
 fixture=r'''
 #include <cassert>
 #include <cmath>
@@ -13,7 +13,7 @@ fixture=r'''
 constexpr int PATHFIND_NORMAL=1;
 struct Vec {float x=0,y=0,z=0;Vec operator-(Vec r)const{return {x-r.x,y-r.y,z-r.z};}float length()const{return std::sqrt(x*x+y*y+z*z);}};
 struct Path {
- bool success=true;std::vector<int> points{1};int type=1;float distance=20;Vec actual{10,0,0};
+ bool success=true;std::vector<int> points{1,2};int type=1;float distance=20;Vec actual{10,0,0};
  int lengthCalls=0,endCalls=0;
  bool calculate(Vec,Vec,bool,bool){return success;}
  auto const& getPath()const{return points;}
@@ -38,7 +38,7 @@ int main(){
 }
 '''
 with tempfile.TemporaryDirectory() as folder:
- p=Path(folder);(p/'test.cpp').write_text(fixture+s[a:b]+tests)
+ p=Path(folder);(p/'test.cpp').write_text(fixture+s[a:b]+'return true;\n'+tests)
  subprocess.run(['c++','-std=c++14',str(p/'test.cpp'),'-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)
 print('PASS production path guard: failed/empty path never reads endpoint or Length; valid, too-long and wrong-endpoint paths retained')
