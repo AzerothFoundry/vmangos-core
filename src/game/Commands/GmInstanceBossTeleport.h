@@ -3,6 +3,8 @@
 #define GM_INSTANCE_BOSS_TELEPORT_H
 #include "GmInstanceBossCatalog.h"
 #include "GmBossThreatFaction.h"
+#include "GmBossLiquidSafety.h"
+#include "GridMap.h"
 #include "GmInstanceBossAnchors.h"
 #include "PathFinder.h"
 #include "GridSearchers.h"
@@ -93,6 +95,9 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
         if(!MapManager::ExistMapAndVMap(self->GetMapId(),x,y))continue;
         float z=map->GetHeight(x,y,p.z+3,true,10);
         if(!std::isfinite(z) || std::abs(z-p.z)>6 || !MapManager::IsValidMapCoord(self->GetMapId(),x,y,z)) continue;
+        GridMapLiquidData liquid{};
+        auto liquidStatus=map->GetTerrain()->getLiquidStatus(x,y,z,MAP_ALL_LIQUIDS,&liquid);
+        if(!SafeLiquidLanding(liquidStatus,liquid))continue;
         if(!bossPresent && std::hypot(x-p.x,y-p.y)<StaticAggro(self,*boss.data))continue;
         bool blocked=false;
         for(auto const& spawn:spawns) {
