@@ -140,7 +140,10 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         if(op=="show" && words.size()==4) {
             auto json=PvPCombatPolicy::RuleJson(words[3]);
             if(json.empty())return error("Unknown policy rule id");
-            SendSysMessage((std::string("GMUI|PVPRULE|")+json).c_str());
+            if(json.size()>8192)return error("Rule too large for chat; inspect fixed policy file");
+            size_t count=(json.size()+159)/160;
+            for(size_t part=0;part<count;++part)
+                SendSysMessage((std::string("GMUI|PVPRULE|")+words[3]+"|part="+std::to_string(part+1)+"/"+std::to_string(count)+"|"+json.substr(part*160,160)).c_str());
             SendSysMessage("GMUI|DONE|pvp_policy");return true;
         }
         if(op=="set" && words.size()>=6) {
