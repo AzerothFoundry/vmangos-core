@@ -169,6 +169,9 @@ bool matches(Condition const &c, Context const &x) {
         bool present = i->second.count(c.spell);
         return c.op == "has" ? present : !present;
     }
+    // A missing observed target is not proof that the target has not cast.
+    if (x.flags.find("target.player") == x.flags.end())
+        return false;
     auto i = x.recentTargetSpellsMs.find(c.spell);
     bool seen = i != x.recentTargetSpellsMs.end() && i->second <= c.withinMs;
     return c.op == "seen" ? seen : !seen;

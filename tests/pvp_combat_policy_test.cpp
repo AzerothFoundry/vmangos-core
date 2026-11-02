@@ -85,6 +85,8 @@ int main() {
         J::array({J{{"field", "target.used_spell"}, {"op", "seen"}, {"value", 1953}, {"within_ms", 15000}}});
     assert(Parse(observe.dump(), s).ok);
     x.recentTargetSpellsMs[1953] = 14000;
+    assert(Rank(s,x).size()==1); // No observed target, even if history was supplied.
+    x.flags["target.player"]=true;
     assert(Rank(s, x).size() == 2);
     x.recentTargetSpellsMs[1953] = 15001;
     assert(Rank(s, x).size() == 1);
@@ -100,6 +102,11 @@ int main() {
         assert(Rank(hot,ally).size()==1);ally.sets[field].clear();assert(Rank(hot,ally).empty());
         heal["rules"][0]["when"][0]["value"]=false;assert(!Parse(heal.dump(),hot).ok);
     }
+    auto unseen=observe;unseen["rules"][0]["when"][0]["op"]="not_seen";
+    Snapshot notSeen;assert(Parse(unseen.dump(),notSeen).ok);Context unknown=x;unknown.flags.erase("target.player");unknown.recentTargetSpellsMs.clear();
+    assert(Rank(notSeen,unknown).size()==1);
+    unknown.flags["target.player"]=false;assert(Rank(notSeen,unknown).size()==2); // Observed NPC is valid.
+    unknown.recentTargetSpellsMs[1953]=0;assert(Rank(notSeen,unknown).size()==1);
     auto setRule = j;
     setRule["rules"][0]["when"] = J::array({J{{"field", "self.knows"}, {"op", "has"}, {"value", 5782}}});
     setRule["rules"][0]["any"] = J::array({J{{"field", "target.casting"}, {"op", "eq"}, {"value", true}},
