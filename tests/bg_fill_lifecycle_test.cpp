@@ -3,6 +3,19 @@
 #include <iostream>
 using namespace BgFillLifecycle;
 int main(){
+ // Reproduce the real client1/internal7 mismatch, including one reserved human slot.
+ auto resolve=[](uint32_t client){return client==1?7u:client==2?9u:0u;};
+ assert(ResolveDesiredInstance(0,resolve)==0);
+ assert(ResolveDesiredInstance(1,resolve)==7);
+ assert(ResolveDesiredInstance(2,resolve)==9);
+ assert(ResolveDesiredInstance(999,resolve)==0);
+ Location late;late.sameQueue=true;late.sameBracket=true;late.desiredInstance=1;
+ assert(!PendingFor(7,late)); // The old direct comparison was wrong.
+ late.desiredInstance=ResolveDesiredInstance(1,resolve);assert(PendingFor(7,late));
+ late.desiredInstance=ResolveDesiredInstance(2,resolve);assert(!PendingFor(7,late));
+ late.invitedInstance=7;assert(PendingFor(7,late)); // Invited id is already internal and wins.
+ Population reserved;reserved.target=10;reserved.humans={{1,0}};reserved.pending={{1,0}};reserved.ownBots={{9,10}};
+ auto replacement=Decide(reserved);assert(!replacement.cleanup&&replacement.budget[0]==8&&replacement.retire[0]==1);
  Population p;p.target=10;p.humans={{1,0}};p.ownBots={{9,10}};
  auto plan=Decide(p);assert(!plan.cleanup&&!plan.add[0]&&!plan.retire[0]);
  p.humans[0]=2;plan=Decide(p);assert(!plan.cleanup&&plan.retire[0]==1&&plan.retire[1]==0&&plan.budget[0]==8); // late human displaces one own bot only

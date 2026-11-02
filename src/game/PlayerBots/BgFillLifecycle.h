@@ -3,6 +3,12 @@
 #include <array>
 #include <cstdint>
 namespace BgFillLifecycle {
+// Queue desiredInstanceId is a client-visible id; invitations/currentInstance use internal ids.
+template<class ResolveClient>
+inline uint32_t ResolveDesiredInstance(uint32_t clientId, ResolveClient resolve)
+{
+    return clientId ? resolve(clientId) : 0;
+}
 struct Location {
     bool sameQueue=false,sameBracket=false,cancelled=false,requestMember=false;
     uint32_t currentInstance=0,invitedInstance=0,desiredInstance=0;
