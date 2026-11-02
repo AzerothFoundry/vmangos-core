@@ -13,13 +13,16 @@
 #include "GameObject.h"
 #include "PathFinder.h"
 #include "MotionMaster.h"
+#include "PointMovementGenerator.h"
+#include "MoveSpline.h"
 #include "Utilities/Random.h"
 #include <vector>
 #include <set>
 #include <map>
 #include <cmath>
 namespace WorldBotModes {
-namespace {struct Arena {uint32 map;float x,y,z,radius;uint32 next=0,playerReservedUntil=0;};std::map<uint32,Arena> arenas;
+namespace {constexpr uint32 DUEL_RETURN_POINT=0x57424452;
+struct Arena {uint32 map;float x,y,z,radius;uint32 next=0,playerReservedUntil=0;};std::map<uint32,Arena> arenas;
 struct Pending {uint32 created=0;bool answered=false;};std::map<uint64,Pending> pending;std::set<uint32> returning;
 bool Recovered(Player* p){return p && p->IsAlive() && !p->IsInCombat() && !p->IsBeingTeleported() && !p->IsTaxiFlying() && !p->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL) && !p->HasAura(15007) && (p->GetPowerType()!=POWER_ENERGY||p->GetPowerPercent(POWER_ENERGY)>=95) && p->GetHealthPercent()>=99 && (p->GetMaxPower(POWER_MANA)==0 || p->GetPowerPercent(POWER_MANA)>=95) && (!p->GetPet() || (p->GetPet()->IsAlive() && p->GetPet()->GetHealthPercent()>=95));}
 }
@@ -58,9 +61,22 @@ bool Update(WorldBotAI& ai,uint32 /*diff*/){
    {
     if(WorldBotDuelPolicy::ReturnToCenter(ai.me->GetDistance(flag),returning.count(ai.me->GetGUIDLow())))returning.insert(ai.me->GetGUIDLow());else returning.erase(ai.me->GetGUIDLow());
     if(returning.count(ai.me->GetGUIDLow())){
-    PathInfo route(ai.me);route.calculate(flag->GetPositionX(),flag->GetPositionY(),flag->GetPositionZ());
+    PathInfo route(ai.me);route.ExcludeSteepSlopes();route.calculate(flag->GetPositionX(),flag->GetPositionY(),flag->GetPositionZ());
     bool envelope=true;for(auto const& point:route.getPath()){float dx=point.x-flag->GetPositionX(),dy=point.y-flag->GetPositionY(),dz=point.z-flag->GetPositionZ();if(!WorldBotDuelPolicy::InsideReturnEnvelope(std::sqrt(dx*dx+dy*dy+dz*dz),ai.me->GetDistance(flag)))envelope=false;}
-    if(route.getPathType()==PATHFIND_NORMAL&&envelope){ai.me->AttackStop();if(ai.me->GetMotionMaster()->GetCurrentMovementGeneratorType()!=POINT_MOTION_TYPE)ai.me->GetMotionMaster()->MovePoint(0,flag->GetPositionX(),flag->GetPositionY(),flag->GetPositionZ(),MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);return true;}
+    if(route.getPathType()==PATHFIND_NORMAL&&envelope){
+     ai.me->AttackStop();
+     auto point=dynamic_cast<PointMovementGenerator<Player> const*>(ai.me->GetMotionMaster()->GetCurrent());
+     if(!point||point->GetId()!=DUEL_RETURN_POINT||ai.me->movespline->Finalized())
+      ai.me->GetMotionMaster()->MovePoint(DUEL_RETURN_POINT,flag->GetPositionX(),flag->GetPositionY(),flag->GetPositionZ(),MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);
+     // Check the launched path, not Catmull control-array padding or stale roam points.
+     auto spline=ai.me->movespline;
+     bool actual=spline->Initialized();
+     auto inside=[&](float x,float y,float z){float dx=x-flag->GetPositionX(),dy=y-flag->GetPositionY(),dz=z-flag->GetPositionZ();return WorldBotDuelPolicy::InsideReturnEnvelope(std::sqrt(dx*dx+dy*dy+dz*dz),ai.me->GetDistance(flag));};
+     if(actual){auto position=spline->ComputePosition();actual=inside(position.x,position.y,position.z);for(int32 i=spline->_currentSplineIdx()+1;actual&&i<=int32(spline->CountSplinePoints());++i){auto next=spline->GetPoint(i);actual=inside(next.x,next.y,next.z);}}
+     if(!actual){ai.me->StopMoving();ai.me->GetMotionMaster()->Clear();ai.me->GetMotionMaster()->MoveIdle();}
+     return true;
+    }
+    ai.me->AttackStop();ai.me->StopMoving();ai.me->GetMotionMaster()->Clear();ai.me->GetMotionMaster()->MoveIdle();return true;
     }
    }
  auto it=pending.find(ai.me->GetGUID());
