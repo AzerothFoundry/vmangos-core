@@ -55,3 +55,14 @@ actual Map::GetHeight validity/same-floor, liquid, LOS, native navmesh and threa
 checks. Missing vmaps are still rejected. The collision-data fixture covers
 WMO-only presence, missing vmap and invalid coordinates; it does not simulate
 successful live navigation or claim a runtime landing passed.
+
+A Boss pivot-to-destination straight line is a visual preference, not reachability.
+Candidates must first have a complete normal native navigation path, valid end and
+bounded length. Every consecutive native path segment, including the first, must
+then pass dynamic/static LOS at the moving actor native collision-body center.
+Closed doors or an obstructed first segment still reject the point. A directly
+visible validated destination is preferred; only after the search fails to find
+one may the first fully validated corner staging point be used. This does not
+remove any landing height, liquid, threat or navigation check. BOSSCHECKPATH adds
+`failedSegment` (1-based endpoint index) and `corner` (selected fallback indicator).
+Empty paths are rejected without calling PathInfo::Length on an empty container.

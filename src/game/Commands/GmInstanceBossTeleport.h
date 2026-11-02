@@ -5,6 +5,7 @@
 #include "GmBossThreatFaction.h"
 #include "GmBossLiquidSafety.h"
 #include "GmBossCollisionData.h"
+#include "GmBossPathSafety.h"
 #include "GridMap.h"
 #include "GmInstanceBossAnchors.h"
 #include "PathFinder.h"
@@ -80,7 +81,7 @@ inline float StaticAggro(Player* self,CreatureData const& spawn)
 }
 struct Diagnostic {
     uint32 candidates=0,mapMissing=0,height=0,liquid=0,bossAggro=0,spawnAggro=0,actorAggro=0,los=0,path=0,preflight=0;
-    uint32 firstBlock=0,firstPathType=0; float firstHeight=0,firstRadius=0,firstAggro=0,firstPathLength=0,firstPathError=0;
+    uint32 firstBlock=0,firstPathType=0,failedSegment=0,corner=0; float firstHeight=0,firstRadius=0,firstAggro=0,firstPathLength=0,firstPathError=0;
 };
 inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& spawns,Movement::Vector3& found,Diagnostic* diagnostic=nullptr)
 {
@@ -95,6 +96,7 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
     if(loaded && loaded->IsInCombat()){d.preflight=3;return false;}
     auto actors=map->GetLoadedCreatures();
     bool bossPresent=std::any_of(actors.begin(),actors.end(),[&](Creature* c){return c->GetEntry()==boss.data->creature_id[0];});
+    bool haveCorner=false;Movement::Vector3 corner;
     for(float radius : {10.f,15.f,20.f,25.f,30.f,40.f,55.f,65.f,75.f}) for(unsigned i=0;i<16;++i) {
         ++d.candidates;
         float angle=p.o+float(i)*float(M_PI)/8;
@@ -123,20 +125,32 @@ inline bool SafePoint(Player* self,Spawn const& boss,std::vector<Spawn> const& s
             if(std::abs(z-c->GetPositionZ())<20 && std::hypot(x-c->GetPositionX(),y-c->GetPositionY())<aggro){if(!d.firstBlock){d.firstBlock=c->GetEntry();d.firstAggro=aggro;}++d.actorAggro;blocked=true;break;}
         }
         if(blocked)continue;
-        // Reject walls/closed doors and incomplete, shortcut or non-navmesh paths.
-        if(!map->isInLineOfSight(p.x,p.y,p.z+1.5f,x,y,z+1.5f,true,false)){++d.los;continue;}
+        // Native navigation must prove reachability before considering visual preference.
         PathInfo path(self); path.ExcludeSteepSlopes(); path.setPathLengthLimit(120);
         Movement::Vector3 start(p.x,p.y,p.z),end(x,y,z);
         bool calculated=path.calculate(start,end,false,false);
-        bool usable=calculated && !path.getPath().empty();
+        bool usable=calculated && path.getPath().size()>=2;
         float endpointError=usable?(path.getActualEndPosition()-end).length():-1.f;
         float pathLength=usable?path.Length():0.f;
         if(!usable || path.getPathType()!=PATHFIND_NORMAL || endpointError>1 || pathLength>120){
             if(!d.path){d.firstPathType=path.getPathType();d.firstPathLength=pathLength;d.firstPathError=endpointError;}
             ++d.path;continue;
         }
-        found=end;return true;
+        auto cast=[&](float ax,float ay,float az,float bx,float by,float bz) {
+            return map->isInLineOfSight(ax,ay,az,bx,by,bz,true,false);
+        };
+        std::size_t failed=0;
+        if(!PathSegmentsClear(path.getPath(),self->GetCollisionHeight(),cast,failed)){
+            if(!d.los)d.failedSegment=uint32(failed);
+            ++d.los;continue;
+        }
+        float center=self->GetCollisionHeight()*.5f;
+        auto const& first=path.getPath().front();
+        if(cast(first.x,first.y,first.z+center,x,y,z+center)){found=end;return true;}
+        // Keep the first fully validated corner staging point while searching for a direct-view one.
+        if(!haveCorner){haveCorner=true;corner=end;}
     }
+    if(haveCorner){found=corner;d.corner=1;return true;}
     return false;
 }
 }

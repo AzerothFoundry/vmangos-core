@@ -339,7 +339,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
                 b<<"GMUI|BOSSCHECKREJECT|map="<<d.mapMissing<<"|height="<<d.height<<"|liquid="<<d.liquid<<"|boss="<<d.bossAggro<<"|spawn="<<d.spawnAggro<<"|actor="<<d.actorAggro<<"|los="<<d.los<<"|path="<<d.path;
                 auto const& p=anchor->data->position;
                 c<<"GMUI|BOSSCHECKANCHOR|x="<<p.x<<"|y="<<p.y<<"|z="<<p.z<<"|firstHeight="<<d.firstHeight<<"|heightRadius="<<d.firstRadius<<"|blockEntry="<<d.firstBlock<<"|aggro="<<d.firstAggro<<"|bossRange="<<GmInstanceBoss::StaticAggro(self,*anchor->data);
-                e<<"GMUI|BOSSCHECKPATH|type="<<d.firstPathType<<"|length="<<d.firstPathLength<<"|endpointError="<<d.firstPathError;
+                e<<"GMUI|BOSSCHECKPATH|type="<<d.firstPathType<<"|length="<<d.firstPathLength<<"|endpointError="<<d.firstPathError<<"|failedSegment="<<d.failedSegment<<"|corner="<<d.corner;
                 SendSysMessage(a.str().c_str());SendSysMessage(b.str().c_str());SendSysMessage(c.str().c_str());SendSysMessage(e.str().c_str());SendSysMessage("GMUI|DONE|bosscheck");return true;
             }
             if(!GmInstanceBoss::SafePoint(self,*anchor,spawns,safe))return error("No verified safe Boss staging point found");
