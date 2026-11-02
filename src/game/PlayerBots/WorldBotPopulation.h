@@ -1,12 +1,14 @@
 #ifndef WORLD_BOT_POPULATION_H
 #define WORLD_BOT_POPULATION_H
 #include <cstdint>
+#include <cmath>
 #include <random>
 namespace WorldBotPopulation {
 inline unsigned Priority(bool missingCityClass,bool full){return missingCityClass?0:full?1:2;}
 inline unsigned Deficit(unsigned online,unsigned target){return online<target?target-online:0;}
 template<class Rng> unsigned SessionSeconds(unsigned low,unsigned high,Rng& rng){return std::uniform_int_distribution<unsigned>(low,high)(rng);}
 inline bool SeedSnapshot(unsigned level,unsigned seed,unsigned money,unsigned xp,unsigned bags){return seed>=1&&seed<=60&&level==seed&&money==20000000&&xp==0&&bags==4;}
+inline bool CampPoint(float distance,float radius){return std::isfinite(distance)&&std::isfinite(radius)&&distance>=0&&radius>0&&distance<=radius;}
 struct Safety {bool alive=true,humanParty=false,combat=false,duel=false,bg=false,instance=false,teleport=false,casting=false;};
 inline bool Safe(Safety const& s){return s.alive&&!s.humanParty&&!s.combat&&!s.duel&&!s.bg&&!s.instance&&!s.teleport&&!s.casting;}
 inline bool Expired(std::uint32_t now,std::uint32_t start,unsigned seconds){return std::uint32_t(now-start)/1000>=seconds;}

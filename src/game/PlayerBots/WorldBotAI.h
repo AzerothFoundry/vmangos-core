@@ -49,7 +49,7 @@ private:
  bool m_externalScope=false,m_externalDuel=false;uint32 m_fastElapsed=0;
  bool m_navGoalValid=false;float m_navX=0,m_navY=0,m_navZ=0;
  bool m_needsVendor=false,m_needsTrainer=true,m_hasService=false;uint32 m_serviceMap=0;float m_serviceX=0,m_serviceY=0,m_serviceZ=0;
- WorldBotProfile m_profile; uint32 m_tick=0,m_save=0,m_service=0,m_roam=0;uint8 m_knownLevel=0;
+ WorldBotProfile m_profile; uint32 m_tick=0,m_save=0,m_service=0,m_roam=0,m_patrolDelay=8000;uint8 m_knownLevel=0;
  std::string m_activity="loading";ObjectGuid m_looting;
 };
 #endif

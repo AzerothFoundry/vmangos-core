@@ -11,6 +11,7 @@
 #include "MotionMaster.h"
 #include "PathFinder.h"
 #include "World.h"
+#include "Utilities/Random.h"
 #include "Map.h"
 #include "GridNotifiers.h"
 #include "CellImpl.h"
@@ -42,7 +43,7 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
 bool WorldBotAI::Navigate(float x,float y,float z){
  if(!me||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z))return false;
  if(m_navGoalValid&&std::fabs(x-m_navX)<1&&std::fabs(y-m_navY)<1&&std::fabs(z-m_navZ)<1&&me->IsMoving()&&me->GetMotionMaster()->GetCurrentMovementGeneratorType()==POINT_MOTION_TYPE)return true;
- PathInfo path(me);path.calculate(x,y,z);
+ PathInfo path(me);path.ExcludeSteepSlopes();path.calculate(x,y,z);
  if(path.getPathType()!=PATHFIND_NORMAL){m_activity="needs_route_no_legal_navmesh_path";return false;}
  m_navGoalValid=true;m_navX=x;m_navY=y;m_navZ=z;
  me->GetMotionMaster()->MovePoint(0,x,y,z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);return true;
@@ -344,7 +345,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  }
  if(me->GetMapId()!=m_profile.map){m_activity="blocked_cross_map_route";return;}
  Creature* best=nullptr;float closest=100000;
- for(Creature* candidate:Nearby(me,60)){
+ for(Creature* candidate:Nearby(me,120)){
   auto info=candidate->GetCreatureInfo();
   if(!candidate->IsAlive() || candidate->IsInCombat() || candidate->IsFriendlyTo(me) || !me->IsValidAttackTarget(candidate) || candidate->IsTotalImmune() || !candidate->IsVisibleForOrDetect(me,me,false) || info->rank!=0 || info->civilian || candidate->GetUInt32Value(UNIT_NPC_FLAGS)!=0 || (info->static_flags1&CREATURE_STATIC_FLAG_NO_XP) || candidate->GetCreatureType()==CREATURE_TYPE_CRITTER)continue;
   int delta=int(candidate->GetLevel())-int(me->GetLevel());if(delta>0||delta<-3)continue;
@@ -352,5 +353,16 @@ void WorldBotAI::UpdateWorld(uint32 diff){
   float distance=me->GetDistance(candidate);if(distance<closest){best=candidate;closest=distance;}
  }
  if(best){m_activity="pulling";AttackStart(best);return;}
- if(me->GetDistance(m_profile.x,m_profile.y,m_profile.z)>15){m_activity="camp_travel";Navigate(m_profile.x,m_profile.y,m_profile.z);}else m_activity="waiting_safe_target";
+ if(me->GetDistance(m_profile.x,m_profile.y,m_profile.z)>m_profile.radius){m_activity="camp_travel";Navigate(m_profile.x,m_profile.y,m_profile.z);return;}
+ if(me->IsMoving()){m_activity="camp_patrolling";return;}
+ if(m_roam<m_patrolDelay){m_activity="waiting_safe_target";return;}
+ m_roam=0;m_patrolDelay=urand(8000,16000);
+ for(unsigned attempt=0;attempt<6;++attempt){
+  float x,y,z;if(!me->GetRandomPoint(m_profile.x,m_profile.y,m_profile.z,std::min(70.0f,m_profile.radius*.8f),x,y,z))continue;
+  PathInfo path(me);path.ExcludeSteepSlopes();path.calculate(x,y,z);if(path.getPathType()!=PATHFIND_NORMAL)continue;
+  bool inside=true;for(auto const& point:path.getPath()){float dx=point.x-m_profile.x,dy=point.y-m_profile.y,dz=point.z-m_profile.z;if(!WorldBotPopulation::CampPoint(std::sqrt(dx*dx+dy*dy+dz*dz),m_profile.radius)){inside=false;break;}}
+  if(!inside)continue;
+  m_activity="camp_patrolling";Navigate(x,y,z);return;
+ }
+ m_activity="camp_patrol_needs_legal_route";
 }
