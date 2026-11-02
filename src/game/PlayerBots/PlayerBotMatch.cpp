@@ -206,7 +206,8 @@ namespace BotMatch
             for(auto const& human:r.humans) {
                 if(bg)break;
                 Player* p=sObjectAccessor.FindPlayerNotInWorld(human.first);
-                if(p && p->InBattleGround() && p->GetBattleGround()->GetTypeID()==type && p->GetBattleGround()->GetBracketId()==r.profile->bracket)bg=p->GetBattleGround();
+                BattleGround* current=p && p->InBattleGround()?p->GetBattleGround():nullptr;
+                if(current && current->GetTypeID()==type && current->GetBracketId()==r.profile->bracket)bg=current;
                 auto q=queue.find(human.first);
                 if(!bg && q!=queue.end() && q->second.groupInfo && q->second.groupInfo->isInvitedToBgInstanceGuid)
                     bg=sBattleGroundMgr.GetBattleGround(q->second.groupInfo->isInvitedToBgInstanceGuid,type);
