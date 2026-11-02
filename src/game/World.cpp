@@ -70,6 +70,7 @@
 #include "MaterialSupply.h"
 #include "Transports/TransportMgr.h"
 #include "PlayerBotMgr.h"
+#include "WorldBotManager.h"
 #include "ZoneScriptMgr.h"
 #include "CharacterDatabaseCache.h"
 #include "CreatureGroups.h"
@@ -2131,6 +2132,7 @@ void World::Update(uint32 diff)
 
     // Update PlayerBotMgr
     sPlayerBotMgr.Update(diff);
+    WorldBotManager::Update(diff);
     // Update AutoBroadcast
     sAutoBroadCastMgr.Update(diff);
     // Update ban list if necessary

@@ -27,6 +27,7 @@
 class PartyBotAI : public CombatBotBaseAI
 {
 public:
+    PartyBotAI() : CombatBotBaseAI() { m_updateTimer.Reset(1000); }
 
     PartyBotAI(Player* pLeader, Player* pClone, CombatBotRoles role, uint8 race, uint8 class_, uint8 level, uint32 mapId, uint32 instanceId, float x, float y, float z, float o)
         : CombatBotBaseAI(), m_race(race), m_class(class_), m_level(level), m_mapId(mapId), m_instanceId(instanceId), m_x(x), m_y(y), m_z(z), m_o(o)
@@ -44,10 +45,10 @@ public:
         m_updateTimer.Reset(2000);
     }
 
-    bool OnSessionLoaded(PlayerBotEntry* entry, WorldSession* sess) final;
-    void OnPlayerLogin() final;
-    void UpdateAI(uint32 const diff) final;
-    void OnPacketReceived(WorldPacket const* packet) final;
+    bool OnSessionLoaded(PlayerBotEntry* entry, WorldSession* sess) override;
+    void OnPlayerLogin() override;
+    void UpdateAI(uint32 const diff) override;
+    void OnPacketReceived(WorldPacket const* packet) override;
 
     void CloneFromPlayer(Player const* pPlayer);
     void AddToPlayerGroup();

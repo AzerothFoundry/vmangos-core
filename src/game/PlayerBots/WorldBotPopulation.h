@@ -1,0 +1,15 @@
+#ifndef WORLD_BOT_POPULATION_H
+#define WORLD_BOT_POPULATION_H
+#include <cstdint>
+#include <random>
+namespace WorldBotPopulation {
+inline unsigned Priority(bool missingCityClass,bool full){return missingCityClass?0:full?1:2;}
+inline unsigned Deficit(unsigned online,unsigned target){return online<target?target-online:0;}
+template<class Rng> unsigned SessionSeconds(unsigned low,unsigned high,Rng& rng){return std::uniform_int_distribution<unsigned>(low,high)(rng);}
+struct Safety {bool alive=true,humanParty=false,combat=false,duel=false,bg=false,instance=false,teleport=false,casting=false;};
+inline bool Safe(Safety const& s){return s.alive&&!s.humanParty&&!s.combat&&!s.duel&&!s.bg&&!s.instance&&!s.teleport&&!s.casting;}
+inline bool Expired(std::uint32_t now,std::uint32_t start,unsigned seconds){return std::uint32_t(now-start)/1000>=seconds;}
+inline bool Retire(bool fullLevel,bool overdue,Safety const& s){return fullLevel&&overdue&&Safe(s);}
+inline bool Admit(bool fullLevel,unsigned online60,unsigned cap60,bool cooldown){return !cooldown&&(!fullLevel||online60<cap60);}
+}
+#endif

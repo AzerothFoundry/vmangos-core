@@ -1,0 +1,45 @@
+#ifndef MANGOS_WORLD_BOT_AI_H
+#define MANGOS_WORLD_BOT_AI_H
+#include "PartyBotAI.h"
+#include "BattleBotPolicyRuntime.h"
+#include <functional>
+struct WorldBotProfile {
+ std::string id; uint32 characterGuid=0,accountId=0; uint64 createdAt=0; uint8 seedLevel=1; uint32 map=0;
+ float x=0,y=0,z=0,radius=120; bool initialize=false,allowLevel60=false; uint32 specId=0,gearId=0;
+ std::function<void()> initializedCallback;
+};
+class WorldBotAI : public PartyBotAI {
+public:
+ WorldBotAI() : PartyBotAI() {}
+ void Configure(WorldBotProfile const& profile){m_profile=profile;}
+ WorldBotProfile const& GetProfile() const{return m_profile;}
+ void SetDestination(uint32 map,float x,float y,float z,float radius){m_profile.map=map;m_profile.x=x;m_profile.y=y;m_profile.z=z;m_profile.radius=radius;}
+ bool AllowsPersistentSave() const override {return true;}
+ bool OnSessionLoaded(PlayerBotEntry*,WorldSession*) override;
+ void OnPlayerLogin() override;
+ void OnPacketReceived(WorldPacket const*) override;
+ void UpdateAI(uint32 diff) override;
+ void MovementInform(uint32 type,uint32 data) override;
+ bool ExternalPvpScope() const;
+ bool AllowLegacySpell(SpellEntry const* spell) const override;
+ std::string PolicyReport() const {return BattleBotPolicyRuntime::ExplainExternal(m_pvpPolicy);}
+ bool PresetVerified() const;
+ std::vector<std::string> EquipmentReport() const;
+ bool NeedsService() const{return m_needsVendor||m_needsTrainer;}
+ bool NeedsVendor() const{return m_needsVendor;}
+ bool NeedsTrainer() const{return m_needsTrainer;}
+ void SetServiceDestination(uint32 map,float x,float y,float z){m_serviceMap=map;m_serviceX=x;m_serviceY=y;m_serviceZ=z;m_hasService=true;}
+ void ClearServiceDestination(){m_hasService=false;}
+ std::string const& GetActivity() const{return m_activity;}
+private:
+ Item* StackHearth();
+ bool Navigate(float x,float y,float z);
+ bool Bootstrap(); void EnsureSoloGroup(); void RefreshGrowth(); bool ServiceNearby(); bool LootNearby();
+ mutable BattleBotPolicyRuntime::State m_pvpPolicy;
+ bool m_externalScope=false,m_externalDuel=false;uint32 m_fastElapsed=0;
+ bool m_navGoalValid=false;float m_navX=0,m_navY=0,m_navZ=0;
+ bool m_needsVendor=false,m_needsTrainer=true,m_hasService=false;uint32 m_serviceMap=0;float m_serviceX=0,m_serviceY=0,m_serviceZ=0;
+ WorldBotProfile m_profile; uint32 m_tick=0,m_save=0,m_service=0,m_roam=0;uint8 m_knownLevel=0;
+ std::string m_activity="loading";ObjectGuid m_looting;
+};
+#endif

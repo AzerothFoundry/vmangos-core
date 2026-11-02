@@ -199,6 +199,9 @@ set (game_SRCS
     PlayerBots/McBotTactics.cpp
     PlayerBots/PartyBotAI.cpp
     PlayerBots/PartyBotPreset.cpp
+    PlayerBots/WorldBotAI.cpp
+    PlayerBots/WorldBotManager.cpp
+    PlayerBots/WorldBotModes.cpp
     PlayerBots/PartyBotServices.cpp
     PlayerBots/CombatBotBaseAI.cpp
     PlayerBots/BattleBotAI.cpp

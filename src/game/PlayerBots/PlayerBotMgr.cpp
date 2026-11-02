@@ -251,7 +251,7 @@ void PlayerBotMgr::Update(uint32 diff)
             {
                 if (iter->second->ai && iter->second->ai->me)
                 {
-                    if (!iter->second->ai->me->IsAlive())
+                    if (!iter->second->ai->me->IsAlive() && !iter->second->ai->AllowsPersistentSave())
                     {
                         // don't leave permanent corpse
                         iter->second->ai->me->ResurrectPlayer(1.0f);
@@ -263,7 +263,7 @@ void PlayerBotMgr::Update(uint32 diff)
                 DeleteBot(iter);
 
                 if (WorldSession* sess = sWorld.FindSession(iter->second->accountId))
-                    sess->LogoutPlayer(m_confAllowSaving);
+                    sess->LogoutPlayer(m_confAllowSaving || (iter->second->ai && iter->second->ai->AllowsPersistentSave()));
 
                 iter->second->requestRemoval = false;
 
@@ -457,6 +457,11 @@ bool PlayerBotMgr::AddBot(uint32 playerGUID, bool chatBot, PlayerBotAI* pAI)
     else
         accountId = iter->second->accountId;
 
+    if(pAI && pAI->AllowsPersistentSave()) {
+        if(iter!=m_bots.end() && (iter->second->state==PB_STATE_ONLINE || iter->second->state==PB_STATE_LOADING))return false;
+        accountId=sObjectMgr.GetPlayerAccountIdByGUID(playerGUID);
+        if(iter!=m_bots.end())iter->second->accountId=accountId;
+    }
     if (!accountId)
     {
         sLog.Out(LOG_BASIC, LOG_LVL_DETAIL, "Player account %u not found...", playerGUID);
