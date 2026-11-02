@@ -2406,15 +2406,16 @@ void CombatBotBaseAI::SummonPetIfNeeded()
         {
             if (Pet* pPet = me->GetPet())
             {
-                if (!pPet->IsAlive())
+                if (!pPet->IsAlive() && AllowLegacySpell(sSpellMgr.GetSpellEntry(SPELL_REVIVE_PET)))
                     me->CastSpell(pPet, SPELL_REVIVE_PET, true);
             }
-            else
+            else if (AllowLegacySpell(sSpellMgr.GetSpellEntry(SPELL_CALL_PET)))
                 me->CastSpell(me, SPELL_CALL_PET, true);
 
             return;
         }
 
+        if (!AllowLegacySpell(sSpellMgr.GetSpellEntry(SPELL_TAME_BEAST)))return;
         uint32 petId = PickRandomValue( PET_WOLF, PET_CAT, PET_BEAR, PET_CRAB, PET_GORILLA, PET_BIRD,
                                         PET_BOAR, PET_BAT, PET_CROC, PET_SPIDER, PET_OWL, PET_STRIDER,
                                         PET_SCORPID, PET_SERPENT, PET_RAPTOR, PET_TURTLE, PET_HYENA );
@@ -2441,7 +2442,10 @@ void CombatBotBaseAI::SummonPetIfNeeded()
         if (me->HasSpell(SPELL_SUMMON_SUCCUBUS))
             vSummons.push_back(SPELL_SUMMON_SUCCUBUS);
         if (!vSummons.empty())
-            me->CastSpell(me, SelectRandomContainerElement(vSummons), true);
+        {
+            uint32 spell=SelectRandomContainerElement(vSummons);
+            if(AllowLegacySpell(sSpellMgr.GetSpellEntry(spell)))me->CastSpell(me, spell, true);
+        }
     }
 }
 
@@ -2923,7 +2927,7 @@ bool CombatBotBaseAI::CanTryToCastSpell(Unit const* pTarget, SpellEntry const* p
 
 SpellCastResult CombatBotBaseAI::DoCastSpell(Unit* pTarget, SpellEntry const* pSpellEntry)
 {
-    if (m_preventCasting)
+    if (m_preventCasting || !AllowLegacySpell(pSpellEntry))
         return SPELL_FAILED_DONT_REPORT;
 
     if (me != pTarget)
@@ -3141,6 +3145,7 @@ SpellCastResult CombatBotBaseAI::CastWeaponBuff(SpellEntry const* pSpellEntry, E
     if (pWeapon->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT))
         return SPELL_FAILED_ITEM_ALREADY_ENCHANTED;
 
+    if (!AllowLegacySpell(pSpellEntry))return SPELL_FAILED_DONT_REPORT;
     Spell* spell = new Spell(me, pSpellEntry, true, ObjectGuid(), nullptr, nullptr, nullptr);
     SpellCastTargets targets;
     targets.setItemTarget(pWeapon);
@@ -3168,7 +3173,7 @@ bool CombatBotBaseAI::UseItemEffect(Item* pItem, bool onlyToBreakCC)
         {
             if (SpellEntry const* pSpellEntry = sSpellMgr.GetSpellEntry(itr.SpellId))
             {
-                if (me->IsSpellReady(pSpellEntry, pProto))
+                if (AllowLegacySpell(pSpellEntry) && me->IsSpellReady(pSpellEntry, pProto))
                 {
                     if (onlyToBreakCC && !pSpellEntry->HasAttribute(SPELL_ATTR_EX_IMMUNITY_PURGES_EFFECT))
                         continue;

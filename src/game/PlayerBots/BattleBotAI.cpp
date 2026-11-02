@@ -15,6 +15,7 @@
 */
 
 #include "BattleBotAI.h"
+#include "PvPCombatPolicy.h"
 #include "BattleBotWaypoints.h"
 #include "BattleGround.h"
 #include "Player.h"
@@ -145,6 +146,41 @@ uint32 BattleBotAI::GetMountSpellId() const
     return 0;
 }
 
+bool BattleBotAI::AllowLegacyFormExit() const
+{
+    for(auto* aura:me->GetAurasByType(SPELL_AURA_MOD_SHAPESHIFT))
+        if(!BattleBotPolicyRuntime::CanLegacy(*this,aura->GetSpellProto()))return false;
+    return true;
+}
+bool BattleBotAI::AllowLegacySpell(SpellEntry const* spell) const
+{
+    bool allowed=BattleBotPolicyRuntime::CanLegacy(*this,spell);
+    if(allowed && spell && m_initialized && me && me->InBattleGround()){
+        std::lock_guard<std::recursive_mutex> guard(m_policy.mutex);
+        m_policy.legacy="legacy shared-helper spell="+std::to_string(spell->Id);
+    }
+    return allowed;
+}
+bool BattleBotAI::CanTryToCastSpell(Unit const* target,SpellEntry const* spell) const
+{
+    if(!BattleBotPolicyRuntime::CanLegacy(*this,spell))return false;
+    auto policy=PvPCombatPolicy::Current();
+    if(policy && policy->enabled && m_initialized && me->GetBattleGround() && me->GetBattleGround()->GetStatus()==STATUS_IN_PROGRESS){
+        std::string reason;return !m_preventCasting && BattleBotPolicyRuntime::NativeCheck(me,const_cast<Unit*>(target),spell,reason);
+    }
+    return CombatBotBaseAI::CanTryToCastSpell(target,spell);
+}
+SpellCastResult BattleBotAI::PolicyAwareCast(Unit* target,uint32 id,bool triggered)
+{return PolicyAwareCast(target,sSpellMgr.GetSpellEntry(id),triggered);}
+SpellCastResult BattleBotAI::PolicyAwareCast(Unit* target,SpellEntry const* spell,bool triggered)
+{
+    if(!spell || !BattleBotPolicyRuntime::CanLegacy(*this,spell))return SPELL_FAILED_DONT_REPORT;
+    if(m_initialized && me->InBattleGround()){
+        std::lock_guard<std::recursive_mutex> guard(m_policy.mutex);
+        m_policy.legacy="legacy spell="+std::to_string(spell->Id);
+    }
+    return me->CastSpell(target,spell,triggered);
+}
 bool BattleBotAI::UseMount()
 {
     if(me->IsMounted() || me->IsInCombat() || me->IsNonMeleeSpellCasted() || me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL|UNIT_STATE_CAN_NOT_MOVE) || me->HasAuraType(SPELL_AURA_MOD_STEALTH))return false;
@@ -162,7 +198,7 @@ bool BattleBotAI::UseMount()
     }else return false; // No known route: do not invent a travel distance.
     PathInfo route(me);route.calculate(goal.x,goal.y,goal.z);
     if(route.getPathType()!=PATHFIND_NORMAL)return false;
-    SpellEntry const* spell=sSpellMgr.GetSpellEntry(GetMountSpellId());if(!spell)return false;
+    SpellEntry const* spell=sSpellMgr.GetSpellEntry(GetMountSpellId());if(!spell||!BattleBotPolicyRuntime::CanLegacy(*this,spell))return false;
     float increase=0;
     for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));
     if(increase<=0)return false;
@@ -175,7 +211,7 @@ bool BattleBotAI::UseMount()
     // Stop a healthy movement stream only for a worthwhile legal mount cast.
     StopMoving();
     if(me->IsInDisallowedMountForm())me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
-    return me->CastSpell(me,spell->Id,false)==SPELL_CAST_OK;
+    return PolicyAwareCast(me,spell->Id,false)==SPELL_CAST_OK;
 }
 
 bool BattleBotAI::DrinkAndEat()
@@ -213,7 +249,7 @@ bool BattleBotAI::DrinkAndEat()
         }
         if (SpellEntry const* pSpellEntry = sSpellMgr.GetSpellEntry(BB_SPELL_FOOD))
         {
-            me->CastSpell(me, pSpellEntry, true);
+            PolicyAwareCast(me, pSpellEntry, true);
             me->RemoveSpellCooldown(pSpellEntry);
         }
         return true;
@@ -228,7 +264,7 @@ bool BattleBotAI::DrinkAndEat()
         }
         if (SpellEntry const* pSpellEntry = sSpellMgr.GetSpellEntry(BB_SPELL_DRINK))
         {
-            me->CastSpell(me, pSpellEntry, true);
+            PolicyAwareCast(me, pSpellEntry, true);
             me->RemoveSpellCooldown(pSpellEntry);
         }
         return true;
@@ -403,7 +439,7 @@ bool BattleBotAI::UpdateWarsongMovement()
         if(me->GetVictim())StopTacticalAttack(me);
         if(me->GetClass()==CLASS_DRUID){
             SpellEntry const* form=me->GetTerrain()->IsOutdoors(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()) && m_spells.druid.pTravelForm ? m_spells.druid.pTravelForm : m_spells.druid.pCatForm;
-            if(form&&!me->HasAura(form->Id)){me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);if(CanTryToCastSpell(me,form)&&DoCastSpell(me,form)==SPELL_CAST_OK)return true;}
+            if(form&&!me->HasAura(form->Id)&&BattleBotPolicyRuntime::CanLegacy(*this,form)){me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);if(CanTryToCastSpell(me,form)&&DoCastSpell(me,form)==SPELL_CAST_OK)return true;}
         }
         // If our flag is away, hold the return point rather than oscillating
         // between route endpoints. The native trigger above scores once legal.
@@ -942,6 +978,7 @@ void BattleBotAI::StopMoving()
 
 void BattleBotAI::OnPacketReceived(WorldPacket const* packet)
 {
+    BattleBotPolicyRuntime::ObservePacket(*this,packet);
     //printf("Bot received %s\n", LookupOpcodeName(packet->GetOpcode()));
     switch (packet->GetOpcode())
     {
@@ -1020,6 +1057,7 @@ void BattleBotAI::UpdateWaypointMovement()
 
 void BattleBotAI::OnJustDied()
 {
+    BattleBotPolicyRuntime::Forget(*this);
     ClearPath();
     if (me->GetMotionMaster()->GetCurrentMovementGeneratorType())
         StopMoving();
@@ -1081,6 +1119,7 @@ void BattleBotAI::OnEnterBattleGround()
 
 void BattleBotAI::OnLeaveBattleGround()
 {
+    BattleBotPolicyRuntime::Forget(*this);
     m_arathiAdvanceNode=-1;m_arathiAdvanceValid=false;m_arathiPlanAt=0;m_arathiMoveAt=0;m_arathiProgressAt=0;
     m_arathiGuardNode=-1;m_arathiGuardAnchorValid=false;
     m_wsgGoalValid=false;m_wsgTravel=false;m_wsgCarrier.Clear();
@@ -1114,6 +1153,7 @@ bool BattleBotAI::CheckForUnreachableTarget()
 void BattleBotAI::UpdateAI(uint32 const diff)
 {
     m_updateTimer.Update(diff);
+    if(BattleBotPolicyRuntime::Tick(*this,true))return;
     if (m_updateTimer.Passed())
         m_updateTimer.Reset(BB_UPDATE_INTERVAL);
     else
@@ -1312,6 +1352,7 @@ void BattleBotAI::UpdateAI(uint32 const diff)
     if(UpdateTacticalTarget())return;
     if(me->IsInCombat() && CheckForUnreachableTarget())return;
 
+    if(BattleBotPolicyRuntime::Tick(*this,false))return;
     if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
     {
         // Stop auto shot if no target.
@@ -1507,7 +1548,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
             if (m_spells.paladin.pHolyShock && me->GetHealthPercent() < 90.0f &&
                 CanTryToCastSpell(me, m_spells.paladin.pHolyShock))
             {
-                me->CastSpell(me, m_spells.paladin.pHolyShock, false);
+                PolicyAwareCast(me, m_spells.paladin.pHolyShock, false);
                 return;
             }
             break;
@@ -1517,7 +1558,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
             if (m_spells.shaman.pGhostWolf && !me->IsMoving() &&
                 CanTryToCastSpell(me, m_spells.shaman.pGhostWolf))
             {
-                me->CastSpell(me, m_spells.shaman.pGhostWolf, false);
+                PolicyAwareCast(me, m_spells.shaman.pGhostWolf, false);
                 return;
             }
             break;
@@ -1527,13 +1568,13 @@ void BattleBotAI::UpdateFlagCarrierAI()
             if (m_spells.mage.pManaShield &&
                 CanTryToCastSpell(me, m_spells.mage.pManaShield))
             {
-                me->CastSpell(me, m_spells.mage.pManaShield, false);
+                PolicyAwareCast(me, m_spells.mage.pManaShield, false);
                 return;
             }
             if (m_spells.mage.pIceBarrier &&
                 CanTryToCastSpell(me, m_spells.mage.pIceBarrier))
             {
-                me->CastSpell(me, m_spells.mage.pIceBarrier, false);
+                PolicyAwareCast(me, m_spells.mage.pIceBarrier, false);
                 return;
             }
             break;
@@ -1543,13 +1584,13 @@ void BattleBotAI::UpdateFlagCarrierAI()
             if (m_spells.priest.pPowerWordShield &&
                 CanTryToCastSpell(me, m_spells.priest.pPowerWordShield))
             {
-                me->CastSpell(me, m_spells.priest.pPowerWordShield, false);
+                PolicyAwareCast(me, m_spells.priest.pPowerWordShield, false);
                 return;
             }
             if (m_spells.priest.pHolyNova && me->GetHealthPercent() < 90.0f &&
                 CanTryToCastSpell(me, m_spells.priest.pHolyNova))
             {
-                me->CastSpell(me, m_spells.priest.pHolyNova, false);
+                PolicyAwareCast(me, m_spells.priest.pHolyNova, false);
                 return;
             }
             break;
@@ -1559,7 +1600,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
             if (m_spells.warrior.pDefensiveStance &&
                 CanTryToCastSpell(me, m_spells.warrior.pDefensiveStance))
             {
-                me->CastSpell(me, m_spells.warrior.pDefensiveStance, false);
+                PolicyAwareCast(me, m_spells.warrior.pDefensiveStance, false);
                 return;
             }
             break;
@@ -1569,7 +1610,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
             if (m_spells.rogue.pSprint &&
                 CanTryToCastSpell(me, m_spells.rogue.pSprint))
             {
-                me->CastSpell(me, m_spells.rogue.pSprint, false);
+                PolicyAwareCast(me, m_spells.rogue.pSprint, false);
                 return;
             }
             break;
@@ -1581,11 +1622,11 @@ void BattleBotAI::UpdateFlagCarrierAI()
                 if (m_spells.druid.pTravelForm &&
                     CanTryToCastSpell(me, m_spells.druid.pTravelForm))
                 {
-                    me->CastSpell(me, m_spells.druid.pTravelForm, false);
+                    PolicyAwareCast(me, m_spells.druid.pTravelForm, false);
                     return;
                 }
             }
-            else if (me->HasAuraType(SPELL_AURA_MOD_DECREASE_SPEED))
+            else if (me->HasAuraType(SPELL_AURA_MOD_DECREASE_SPEED) && AllowLegacyFormExit())
             {
                 me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
             }
@@ -1603,7 +1644,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
                 if (m_spells.paladin.pHammerOfJustice &&
                     CanTryToCastSpell(pAttacker, m_spells.paladin.pHammerOfJustice))
                 {
-                    me->CastSpell(pAttacker, m_spells.paladin.pHammerOfJustice, false);
+                    PolicyAwareCast(pAttacker, m_spells.paladin.pHammerOfJustice, false);
                     return;
                 }
                 break;
@@ -1613,7 +1654,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
                 if (m_spells.shaman.pFrostShock &&
                     CanTryToCastSpell(pAttacker, m_spells.shaman.pFrostShock))
                 {
-                    me->CastSpell(pAttacker, m_spells.shaman.pFrostShock, false);
+                    PolicyAwareCast(pAttacker, m_spells.shaman.pFrostShock, false);
                     return;
                 }
                 break;
@@ -1634,7 +1675,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
                     CanTryToCastSpell(me, m_spells.mage.pFrostNova) &&
                     m_spells.mage.pFrostNova->IsTargetInRange(me, pAttacker))
                 {
-                    me->CastSpell(me, m_spells.mage.pFrostNova, false);
+                    PolicyAwareCast(me, m_spells.mage.pFrostNova, false);
                     return;
                 }
                 break;
@@ -1645,7 +1686,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
                     CanTryToCastSpell(me, m_spells.priest.pPsychicScream) &&
                     m_spells.priest.pPsychicScream->IsTargetInRange(me, pAttacker))
                 {
-                    me->CastSpell(me, m_spells.priest.pPsychicScream, false);
+                    PolicyAwareCast(me, m_spells.priest.pPsychicScream, false);
                     return;
                 }
                 break;
@@ -1655,7 +1696,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
                 if (m_spells.warlock.pDeathCoil &&
                     CanTryToCastSpell(pAttacker, m_spells.warlock.pDeathCoil))
                 {
-                    me->CastSpell(pAttacker, m_spells.warlock.pDeathCoil, false);
+                    PolicyAwareCast(pAttacker, m_spells.warlock.pDeathCoil, false);
                     return;
                 }
                 break;
@@ -1665,7 +1706,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
                 if (m_spells.warrior.pShieldWall && me->GetHealthPercent() < 50.0f &&
                     CanTryToCastSpell(me, m_spells.warrior.pShieldWall))
                 {
-                    me->CastSpell(me, m_spells.warrior.pShieldWall, false);
+                    PolicyAwareCast(me, m_spells.warrior.pShieldWall, false);
                     return;
                 }
                 break;
@@ -1675,7 +1716,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
                 if (m_spells.rogue.pEvasion && me->GetHealthPercent() < 50.0f &&
                     CanTryToCastSpell(me, m_spells.rogue.pEvasion))
                 {
-                    me->CastSpell(me, m_spells.rogue.pEvasion, false);
+                    PolicyAwareCast(me, m_spells.rogue.pEvasion, false);
                     return;
                 }
                 break;
@@ -1685,7 +1726,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
                 if (m_spells.druid.pBarkskin && me->GetHealthPercent() < 50.0f &&
                     CanTryToCastSpell(me, m_spells.druid.pBarkskin))
                 {
-                    me->CastSpell(me, m_spells.druid.pBarkskin, false);
+                    PolicyAwareCast(me, m_spells.druid.pBarkskin, false);
                     return;
                 }
                 break;
@@ -1701,7 +1742,7 @@ void BattleBotAI::UpdateFlagCarrierAI()
                 if (m_spells.hunter.pAspectOfTheCheetah &&
                     CanTryToCastSpell(me, m_spells.hunter.pAspectOfTheCheetah))
                 {
-                    me->CastSpell(me, m_spells.hunter.pAspectOfTheCheetah, false);
+                    PolicyAwareCast(me, m_spells.hunter.pAspectOfTheCheetah, false);
                     return;
                 }
                 break;
@@ -1833,7 +1874,7 @@ void BattleBotAI::UpdateInCombatAI_Paladin()
         m_spells.paladin.pSeal &&
         CanTryToCastSpell(me, m_spells.paladin.pSeal))
     {
-        me->CastSpell(me, m_spells.paladin.pSeal, false);
+        PolicyAwareCast(me, m_spells.paladin.pSeal, false);
     }
 
     if (Unit* pVictim = me->GetVictim())
@@ -2131,7 +2172,7 @@ void BattleBotAI::UpdateInCombatAI_Hunter()
             (me->GetCombatDistance(pVictim) > 8.0f) &&
             !me->IsNonMeleeSpellCasted())
         {
-            switch (me->CastSpell(pVictim, BB_SPELL_AUTO_SHOT, false))
+            switch (PolicyAwareCast(pVictim, BB_SPELL_AUTO_SHOT, false))
             {
                 case SPELL_FAILED_NEED_AMMO:
                 case SPELL_FAILED_NO_AMMO:
@@ -2466,7 +2507,7 @@ void BattleBotAI::UpdateInCombatAI_Mage()
            !me->IsMoving() &&
            (me->GetPowerPercent(POWER_MANA) < 5.0f) &&
            !me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
-            me->CastSpell(pVictim, BB_SPELL_SHOOT_WAND, false);
+            PolicyAwareCast(pVictim, BB_SPELL_SHOOT_WAND, false);
     }
 }
 
@@ -2727,7 +2768,7 @@ void BattleBotAI::UpdateInCombatAI_Priest()
            !me->IsMoving() &&
            (me->GetPowerPercent(POWER_MANA) < 5.0f) &&
            !me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
-            me->CastSpell(pVictim, BB_SPELL_SHOOT_WAND, false);
+            PolicyAwareCast(pVictim, BB_SPELL_SHOOT_WAND, false);
     }
 
 }
@@ -2933,7 +2974,7 @@ void BattleBotAI::UpdateInCombatAI_Warlock()
            !me->IsMoving() &&
            (me->GetPowerPercent(POWER_MANA) < 5.0f) &&
            !me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
-            me->CastSpell(pVictim, BB_SPELL_SHOOT_WAND, false);
+            PolicyAwareCast(pVictim, BB_SPELL_SHOOT_WAND, false);
     }
 }
 
@@ -3662,7 +3703,7 @@ void BattleBotAI::UpdateInCombatAI_Druid()
     else
     {
         if (me->HasUnitState(UNIT_STATE_ROOT) &&
-            me->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT))
+            me->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT) && AllowLegacyFormExit())
             me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
     }
 

@@ -21,6 +21,7 @@
 #include "BattleBotWaypoints.h"
 #include "PlayerBotMatch.h"
 #include "BattleBotTactics.h"
+#include "BattleBotPolicyRuntime.h"
 
 enum BattleBotWsgWaitSpot
 {
@@ -53,6 +54,12 @@ public:
     void OnPacketReceived(WorldPacket const* packet) final;
     void MovementInform(uint32 MovementType, uint32 Data = 0) final;
 
+    bool CanTryToCastSpell(Unit const*,SpellEntry const*) const override;
+    SpellCastResult PolicyAwareCast(Unit*,uint32,bool);
+    SpellCastResult PolicyAwareCast(Unit*,SpellEntry const*,bool);
+    bool AllowLegacySpell(SpellEntry const*) const override;
+    bool AllowLegacyFormExit() const;
+    mutable BattleBotPolicyRuntime::State m_policy;
     bool ShouldIgnoreCombat() const;
     bool DrinkAndEat();
     bool UseMount();
