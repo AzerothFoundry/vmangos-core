@@ -66,7 +66,7 @@ void Destination(Profile& profile,Player* player){
    auto faction=sObjectMgr.GetFactionTemplateEntry(npc.faction);if(!faction||WorldObject::GetFactionReactionTo(faction,player)<REP_FRIENDLY)continue;
    float distance=player->GetDistance(npc.x,npc.y,npc.z);if(!best||distance<score){best=&npc;score=distance;}
   }
-  if(best){ai->SetServiceDestination(best->map,best->x,best->y,best->z);profile.routeWarning="";}
+  if(best){ai->SetServiceDestination(best->map,best->x,best->y,best->z,best->entry);profile.routeWarning="";}
   else profile.routeWarning="no_friendly_same_continent_service_destination";
   return;
  }
@@ -152,7 +152,10 @@ void Update(uint32 diff){auto& s=state();
    auto ai=player->IsBot()&&player->AI()?dynamic_cast<WorldBotAI*>(player->AI()):nullptr;
    if(!ai){row["state"]="occupied_by_unmanaged_session";rows.push_back(row);continue;}
    if(!ai->m_initialized||!player->IsInWorld()){row["state"]="loading";counts["loading"]=counts["loading"].get<unsigned>()+1;++total;++occupied[ProfileSlot(p,p.ai.seedLevel)];if(std::max(p.level,unsigned(p.ai.seedLevel))>=60)++online60;if(p.purpose=="city_duel")++cityClasses[p.city+":"+std::to_string(p.cls)];rows.push_back(row);continue;}
-   Destination(p,player);p.level=player->GetLevel();row["level"]=p.level;row["route_warning"]=p.routeWarning;row["activity"]=ai->GetActivity();row["name"]=player->GetName();row["map"]=player->GetMapId();row["position"]={player->GetPositionX(),player->GetPositionY(),player->GetPositionZ()};row["goal"]={ai->GetProfile().x,ai->GetProfile().y,ai->GetProfile().z};row["health_pct"]=player->GetHealthPercent();row["mana_pct"]=player->GetPowerPercent(POWER_MANA);row["victim_guid"]=std::to_string(player->GetVictim()?player->GetVictim()->GetGUID():0);row["world_pvp"]=ai->WorldPvpFlavorReport();row["pvp_policy"]=ai->PolicyReport();row["preset_verified"]=ai->PresetVerified();row["equipment"]=ai->EquipmentReport();
+   Destination(p,player);p.level=player->GetLevel();row["level"]=p.level;row["route_warning"]=p.routeWarning;row["activity"]=ai->GetActivity();
+   row["needs_trainer"]=ai->NeedsTrainer();row["needs_vendor"]=ai->NeedsVendor();row["service_goal"]={{"active",ai->HasServiceGoal()},{"entry",ai->ServiceEntry()},{"map",ai->ServiceMap()},{"position",ai->ServiceGoal()}};
+   auto const& nav=ai->NavDiagnostic();row["nav"]={{"at_ms",nav.at},{"map",nav.map},{"type",nav.type},{"points",nav.points},{"start",nav.start},{"goal",nav.goal},{"end",nav.end}};
+   auto const& seen=ai->ServiceObservation();row["service_seen"]={{"at_ms",seen.at},{"entry",seen.entry},{"flags",seen.flags},{"trainer_type",seen.trainerType},{"trainer_class",seen.trainerClass},{"faction",seen.faction},{"distance",seen.distance},{"alive",seen.alive},{"friendly",seen.friendly},{"los",seen.los},{"trainer_compatible",seen.trainerCompatible},{"affordable",seen.affordable}};row["name"]=player->GetName();row["map"]=player->GetMapId();row["position"]={player->GetPositionX(),player->GetPositionY(),player->GetPositionZ()};row["goal"]={ai->GetProfile().x,ai->GetProfile().y,ai->GetProfile().z};row["health_pct"]=player->GetHealthPercent();row["mana_pct"]=player->GetPowerPercent(POWER_MANA);row["victim_guid"]=std::to_string(player->GetVictim()?player->GetVictim()->GetGUID():0);row["world_pvp"]=ai->WorldPvpFlavorReport();row["pvp_policy"]=ai->PolicyReport();row["preset_verified"]=ai->PresetVerified();row["equipment"]=ai->EquipmentReport();
    auto mode=WorldBotModes::Detect(player);std::string key=WorldBotModes::Name(mode);row["state"]=key;
    counts["online"]=counts["online"].get<unsigned>()+1;if(counts.count(key))counts[key]=counts[key].get<unsigned>()+1;
    ++total;++occupied[ProfileSlot(p,p.level)];if(p.purpose=="city_duel")++cityClasses[p.city+":"+std::to_string(p.cls)];

@@ -156,7 +156,10 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
 bool WorldBotAI::Navigate(float x,float y,float z){
  if(!me||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z))return false;
  if(m_navGoalValid&&std::fabs(x-m_navX)<1&&std::fabs(y-m_navY)<1&&std::fabs(z-m_navZ)<1&&me->IsMoving()&&me->GetMotionMaster()->GetCurrentMovementGeneratorType()==POINT_MOTION_TYPE)return true;
+ m_navDiagnostic.at=WorldTimer::getMSTime();m_navDiagnostic.map=me->GetMapId();m_navDiagnostic.start={{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}};m_navDiagnostic.goal={{x,y,z}};
  PathInfo path(me);path.ExcludeSteepSlopes();path.calculate(x,y,z);
+ m_navDiagnostic.type=int32(path.getPathType());m_navDiagnostic.points=path.getPath().size();m_navDiagnostic.end={{0,0,0}};
+ if(!path.getPath().empty()){auto const& point=path.getPath().back();m_navDiagnostic.end={{point.x,point.y,point.z}};}
  if(path.getPathType()!=PATHFIND_NORMAL){m_activity="needs_route_no_legal_navmesh_path";return false;}
  m_navGoalValid=true;m_navX=x;m_navY=y;m_navZ=z;
  me->GetMotionMaster()->MovePoint(0,x,y,z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);return true;
@@ -375,12 +378,14 @@ Item* WorldBotAI::StackHearth(){
 }
 bool WorldBotAI::ServiceNearby(){
  for(Creature* npc:Nearby(me,30)){
+  if(npc->GetEntry()==m_serviceEntry){auto const* info=npc->GetCreatureInfo();m_serviceObservation.at=WorldTimer::getMSTime();m_serviceObservation.entry=npc->GetEntry();m_serviceObservation.flags=npc->GetUInt32Value(UNIT_NPC_FLAGS);m_serviceObservation.trainerType=info->trainer_type;m_serviceObservation.trainerClass=info->trainer_class;m_serviceObservation.faction=npc->GetFactionTemplateId();m_serviceObservation.distance=me->GetDistance(npc);m_serviceObservation.alive=npc->IsAlive();m_serviceObservation.friendly=npc->IsFriendlyTo(me);m_serviceObservation.los=me->IsWithinLOSInMap(npc);m_serviceObservation.trainerCompatible=false;m_serviceObservation.affordable=0;}
   if(!npc->IsAlive() || !npc->IsFriendlyTo(me))continue;
   bool vendor=npc->IsVendor();bool trainer=npc->IsTrainer()&&npc->IsTrainerOf(me,false)&&npc->GetCreatureInfo()->trainer_type==TRAINER_TYPE_CLASS&&npc->GetCreatureInfo()->trainer_class==me->GetClass();
   bool junk=false;for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END;++slot)if(Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))if(item->GetProto()->Quality==ITEM_QUALITY_POOR&&item->GetProto()->SellPrice)junk=true;
   for(uint8 bag=INVENTORY_SLOT_BAG_START;bag<INVENTORY_SLOT_BAG_END;++bag)if(Bag* b=dynamic_cast<Bag*>(me->GetItemByPos(INVENTORY_SLOT_BAG_0,bag)))for(uint8 slot=0;slot<b->GetBagSize();++slot)if(Item* item=b->GetItemByPos(slot))if(item->GetProto()->Quality==ITEM_QUALITY_POOR&&item->GetProto()->SellPrice)junk=true;
-  bool train=false;
-  if(trainer)for(TrainerSpellData const* data:{npc->GetTrainerSpells(),npc->GetTrainerTemplateSpells()})if(data)for(auto const& row:data->spellList)if(me->GetTrainerSpellState(&row.second)==TRAINER_SPELL_GREEN && row.second.spellCost<=me->GetMoney())train=true;
+  bool train=false;uint32 affordable=0;
+  if(trainer)for(TrainerSpellData const* data:{npc->GetTrainerSpells(),npc->GetTrainerTemplateSpells()})if(data)for(auto const& row:data->spellList)if(me->GetTrainerSpellState(&row.second)==TRAINER_SPELL_GREEN && row.second.spellCost<=me->GetMoney()){train=true;++affordable;}
+  if(npc->GetEntry()==m_serviceEntry){m_serviceObservation.trainerCompatible=trainer;m_serviceObservation.affordable=affordable;}
   uint32 purchase=0;
   if(vendor)for(VendorItemData const* data:{npc->GetVendorItems(),npc->GetVendorTemplateItems()})if(data)for(auto const* sale:data->m_items){
    ItemPrototype const* item=sObjectMgr.GetItemPrototype(sale->item);if(!item || item->BuyPrice>200000 || item->BuyPrice>me->GetMoney() || me->CanUseItem(item)!=EQUIP_ERR_OK || (item->Class!=ITEM_CLASS_ARMOR&&item->Class!=ITEM_CLASS_WEAPON))continue;

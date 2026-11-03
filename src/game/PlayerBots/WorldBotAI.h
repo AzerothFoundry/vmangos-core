@@ -4,6 +4,7 @@
 #include "WorldPvpFlavorPolicy.h"
 #include "BattleBotPolicyRuntime.h"
 #include <functional>
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <deque>
@@ -12,6 +13,8 @@ struct WorldBotProfile {
  float x=0,y=0,z=0,radius=120; bool initialize=false,allowLevel60=false; uint32 specId=0,gearId=0,ammoItem=0; bool presetInitialize=false;
  std::function<void()> initializedCallback,presetInitializedCallback;
 };
+struct WorldBotNavDiagnostic {int32 type=-1;uint32 at=0,map=0,points=0;std::array<float,3> start{},goal{},end{};};
+struct WorldBotServiceObservation {uint32 at=0,entry=0,flags=0,trainerType=0,trainerClass=0,faction=0,affordable=0;float distance=0;bool alive=false,friendly=false,los=false,trainerCompatible=false;};
 class WorldBotAI : public PartyBotAI {
 public:
  WorldBotAI() : PartyBotAI() {}
@@ -36,7 +39,13 @@ public:
  bool NeedsService() const{return m_needsVendor||m_needsTrainer;}
  bool NeedsVendor() const{return m_needsVendor;}
  bool NeedsTrainer() const{return m_needsTrainer;}
- void SetServiceDestination(uint32 map,float x,float y,float z){m_serviceMap=map;m_serviceX=x;m_serviceY=y;m_serviceZ=z;m_hasService=true;}
+ void SetServiceDestination(uint32 map,float x,float y,float z,uint32 entry=0){m_serviceEntry=entry;m_serviceMap=map;m_serviceX=x;m_serviceY=y;m_serviceZ=z;m_hasService=true;}
+ bool HasServiceGoal() const{return m_hasService;}
+ uint32 ServiceEntry() const{return m_serviceEntry;}
+ uint32 ServiceMap() const{return m_serviceMap;}
+ std::array<float,3> ServiceGoal() const{return {{m_serviceX,m_serviceY,m_serviceZ}};}
+ WorldBotNavDiagnostic const& NavDiagnostic() const{return m_navDiagnostic;}
+ WorldBotServiceObservation const& ServiceObservation() const{return m_serviceObservation;}
  void ClearServiceDestination(){m_hasService=false;}
  std::string const& GetActivity() const{return m_activity;}
 private:
@@ -55,6 +64,7 @@ private:
  mutable BattleBotPolicyRuntime::State m_pvpPolicy;
  bool m_externalScope=false,m_externalDuel=false;uint32 m_fastElapsed=0;
  bool m_navGoalValid=false;float m_navX=0,m_navY=0,m_navZ=0;
+ WorldBotNavDiagnostic m_navDiagnostic;WorldBotServiceObservation m_serviceObservation;uint32 m_serviceEntry=0;
  bool m_needsVendor=false,m_needsTrainer=true,m_hasService=false;uint32 m_serviceMap=0;float m_serviceX=0,m_serviceY=0,m_serviceZ=0;
  WorldBotProfile m_profile; uint32 m_tick=0,m_save=0,m_service=0,m_roam=0,m_patrolDelay=8000;uint8 m_knownLevel=0;
  std::string m_activity="loading";ObjectGuid m_looting;
