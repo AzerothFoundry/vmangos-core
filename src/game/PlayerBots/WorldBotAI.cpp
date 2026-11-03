@@ -5,6 +5,7 @@
 #include "MoveSpline.h"
 #include "WorldBotModes.h"
 #include "WorldBotPopulation.h"
+#include "WorldBotAmmoPolicy.h"
 #include "PlayerBotMgr.h"
 #include "Creature.h"
 #include "Bag.h"
@@ -274,6 +275,28 @@ bool WorldBotAI::RecoverPreset(){
 Player* WorldBotAI::GetPartyLeader() const {
  if(me&&m_leaderGuid==me->GetObjectGuid())return me;
  return PartyBotAI::GetPartyLeader();
+}
+void WorldBotAI::AddHunterAmmo(){
+ // Called only by the World-phase combat driver. Persistent inventory is never
+ // cleared to make room for consumables; temporary AIs keep the base behavior.
+ if(!me||!me->IsBot()||m_profile.id.empty()||me->GetClass()!=CLASS_HUNTER)return;
+ Item* ranged=me->GetItemByPos(INVENTORY_SLOT_BAG_0,EQUIPMENT_SLOT_RANGED);
+ if(!ranged||ranged->GetProto()->Class!=ITEM_CLASS_WEAPON)return;
+ unsigned weapon=ranged->GetProto()->SubClass;std::vector<WorldBotAmmoPolicy::Candidate> pool;
+ bool fixed=m_profile.gearId!=0;uint32 declared=m_profile.ammoItem?m_profile.ammoItem:19316;
+ for(auto const& entry:sObjectMgr.GetItemPrototypeMap()){
+  auto const& proto=entry.second;
+  if(proto.Class!=ITEM_CLASS_PROJECTILE||proto.HasExtraFlag(ITEM_EXTRA_NOT_OBTAINABLE)||!WorldBotAmmoPolicy::Compatible(weapon,proto.SubClass)||(fixed&&proto.ItemId!=declared))continue;
+  pool.push_back({proto.ItemId,proto.SubClass,proto.RequiredLevel,proto.ItemLevel,proto.GetMaxStackSize(),me->CanUseAmmo(proto.ItemId)==EQUIP_ERR_OK});
+ }
+ uint32 ammo=WorldBotAmmoPolicy::Select(fixed,declared,weapon,me->GetLevel(),pool);
+ auto proto=ammo?sObjectMgr.GetItemPrototype(ammo):nullptr;
+ if(!proto){m_activity="ammo_config_or_native_requirement_rejected";return;}
+ uint32 add=WorldBotAmmoPolicy::Deficit(me->GetItemCount(ammo,false),proto->GetMaxStackSize());
+ if(add&&!me->StoreNewItemInBestSlots(ammo,add)){m_activity="inventory_full_needs_ammo_vendor";return;}
+ if(me->CanUseAmmo(ammo)!=EQUIP_ERR_OK){m_activity="ammo_native_requirement_rejected";return;}
+ me->SetAmmo(ammo);
+ if(me->GetUInt32Value(PLAYER_AMMO_ID)!=ammo)m_activity="ammo_native_activation_failed";
 }
 bool WorldBotAI::ExternalPvpScope() const {
  if(!me||!m_initialized||!me->IsInWorld()||!me->IsAlive()||me->IsBeingTeleported()||me->InBattleGround())return false;

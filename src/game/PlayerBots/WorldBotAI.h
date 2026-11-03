@@ -26,6 +26,7 @@ public:
  void UpdateWorld(uint32 diff);
  void MovementInform(uint32 type,uint32 data) override;
  Player* GetPartyLeader() const override;
+ void AddHunterAmmo() override;
  bool ExternalPvpScope() const;
  bool AllowLegacySpell(SpellEntry const* spell) const override;
  std::string WorldPvpFlavorReport() const;
