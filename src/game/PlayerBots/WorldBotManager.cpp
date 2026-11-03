@@ -139,19 +139,26 @@ void Update(uint32 diff){auto& s=state();
  try{Load();LoadRoutes();if(s.ledgerDirty){Write(SeedPath(),s.seeded);s.ledgerDirty=false;}s.error.clear();}catch(std::exception const& e){s.error=e.what();s.enabled=false;}
  static std::mt19937 random(std::random_device{}());
  uint32 now=WorldTimer::getMSTime();unsigned total=0,online60=0,ready60=0;std::map<std::string,unsigned> occupied,cityClasses;
- json counts={{"registered",s.profiles.size()},{"online",0},{"loading",0},{"grinding",0},{"party",0},{"battleground",0},{"instance",0},{"city",0},{"duel",0},{"level60",0}};json rows=json::array(),deficits=json::array();
+ json counts={{"registered",s.profiles.size()},{"online",0},{"loading",0},{"transferring",0},{"grinding",0},{"party",0},{"battleground",0},{"instance",0},{"city",0},{"duel",0},{"level60",0}};json rows=json::array(),deficits=json::array();
  auto target=[&](Profile const& p){if(p.withdrawn)return 0u;std::string slot=ProfileSlot(p,p.level);return p.purpose=="grinding"?(s.targets.count(slot)?s.targets[slot]:s.perSlot):p.purpose=="city_duel"?s.cityTargets[p.city]:s.cityTargets[p.purpose];};
  auto safety=[](Player* player){WorldBotPopulation::Safety a;a.alive=player->IsAlive();a.combat=player->IsInCombat();a.duel=player->m_duel!=nullptr;a.bg=player->InBattleGround();a.instance=player->GetMap()&&player->GetMap()->IsDungeon();a.teleport=player->IsBeingTeleported();a.casting=player->IsNonMeleeSpellCasted();if(Group* group=player->GetGroup())for(auto const& member:group->GetMemberSlots()){Player* other=ObjectAccessor::FindPlayer(member.guid);if(!other||!other->IsBot()){a.humanParty=true;break;}}return a;};
  auto retire=[&](uint32 guid){sPlayerBotMgr.RequestBotRemoval(guid);s.managed.erase(guid);s.sessionAt.erase(guid);s.sessionLength.erase(guid);s.cooldownAt[guid]=now;};
  for(auto& p:s.profiles){
-  Player* player=ObjectAccessor::FindPlayer(ObjectGuid(HIGHGUID_PLAYER,p.ai.characterGuid));
+  Player* player=ObjectAccessor::FindPlayerNotInWorld(ObjectGuid(HIGHGUID_PLAYER,p.ai.characterGuid));
   json row={{"id",p.ai.id},{"char_guid",p.ai.characterGuid},{"race",p.race},{"class_id",p.cls},{"purpose",p.purpose},{"effective_purpose",p.purpose=="grinding"&&p.level>=60?"city_ambient":p.purpose},{"city",p.city},{"band_min",p.low},{"band_max",p.high},{"withdrawn",p.withdrawn},{"level",p.level},{"state","offline"},{"spec_id",p.ai.specId},{"gear_id",p.ai.gearId}};
   if(s.lastFailure.count(p.ai.characterGuid))row["last_error"]=s.lastFailure[p.ai.characterGuid];
   if(player){
    // Never adopt or mutate an ordinary session merely because a profile mentions it.
    auto ai=player->IsBot()&&player->AI()?dynamic_cast<WorldBotAI*>(player->AI()):nullptr;
    if(!ai){row["state"]="occupied_by_unmanaged_session";rows.push_back(row);continue;}
-   if(!ai->m_initialized||!player->IsInWorld()){row["state"]="loading";counts["loading"]=counts["loading"].get<unsigned>()+1;++total;++occupied[ProfileSlot(p,p.ai.seedLevel)];if(std::max(p.level,unsigned(p.ai.seedLevel))>=60)++online60;if(p.purpose=="city_duel")++cityClasses[p.city+":"+std::to_string(p.cls)];rows.push_back(row);continue;}
+   auto presence=WorldBotPopulation::PresenceOf(ai->m_initialized,player->IsInWorld());
+   if(presence!=WorldBotPopulation::Presence::Ready){
+    bool transfer=presence==WorldBotPopulation::Presence::Transferring;std::string key=transfer?"transferring":"loading";
+    row["state"]=key;counts[key]=counts[key].get<unsigned>()+1;++total;++occupied[ProfileSlot(p,transfer?p.level:p.ai.seedLevel)];
+    if(std::max(p.level,unsigned(p.ai.seedLevel))>=60)++online60;
+    if(p.purpose=="city_duel")++cityClasses[p.city+":"+std::to_string(p.cls)];
+    rows.push_back(row);continue; // No navigation, safety/retirement or normal actor reads until back in world.
+   }
    Destination(p,player);p.level=player->GetLevel();row["level"]=p.level;row["route_warning"]=p.routeWarning;row["activity"]=ai->GetActivity();
    row["needs_trainer"]=ai->NeedsTrainer();row["needs_vendor"]=ai->NeedsVendor();row["service_goal"]={{"active",ai->HasServiceGoal()},{"entry",ai->ServiceEntry()},{"map",ai->ServiceMap()},{"position",ai->ServiceGoal()}};
    auto const& recovery=ai->RouteStall();row["route_recovery"]={{"tracking",recovery.tracking},{"since_ms",recovery.since},{"last_failure_ms",recovery.lastFailure},{"last_attempt_ms",recovery.lastAttempt},{"pending",ai->RouteHearthPending()},{"native_cast_ms",ai->RouteHearthCastTime()},{"reason",ai->RouteRecoveryReason()}};
@@ -168,7 +175,9 @@ void Update(uint32 diff){auto& s=state();
    if(s.managed.count(p.ai.characterGuid)&&WorldBotPopulation::Safe(safe)&&(!s.enabled||p.withdrawn||overdue||excess)){retire(p.ai.characterGuid);row["state"]="retiring";}
    s.loadingAt.erase(p.ai.characterGuid);
   }else if(s.managed.count(p.ai.characterGuid)){
-   if(uint32(now-s.loadingAt[p.ai.characterGuid])>60000){retire(p.ai.characterGuid);s.retryAt[p.ai.characterGuid]=now+300000;row["state"]="login_timeout";}
+   auto started=s.loadingAt.find(p.ai.characterGuid);
+   if(started==s.loadingAt.end()){retire(p.ai.characterGuid);row["state"]="session_missing";}
+   else if(WorldBotPopulation::LoginTimedOut(false,true,now,started->second)){retire(p.ai.characterGuid);s.retryAt[p.ai.characterGuid]=now+300000;row["state"]="login_timeout";}
    else{row["state"]="loading";counts["loading"]=counts["loading"].get<unsigned>()+1;++total;++occupied[ProfileSlot(p,p.ai.seedLevel)];if(std::max(p.level,unsigned(p.ai.seedLevel))>=60)++online60;if(p.purpose=="city_duel")++cityClasses[p.city+":"+std::to_string(p.cls)];}
   }
   if(s.cooldownAt.count(p.ai.characterGuid)){unsigned elapsed=uint32(now-s.cooldownAt[p.ai.characterGuid])/1000;row["cooldown_remaining"]=elapsed<s.cooldown60?s.cooldown60-elapsed:0;}
