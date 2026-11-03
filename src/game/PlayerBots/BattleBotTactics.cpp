@@ -1,3 +1,4 @@
+#include "../Battlegrounds/BattleGroundCapturePolicy.h"
 #include "BattleBotTactics.h"
 #include <algorithm>
 #include <cmath>
@@ -103,8 +104,7 @@ uint64_t PrepHash(uint64_t value){value+=0x9e3779b97f4a7c15ULL;value=(value^(val
 }
 bool AbBannerMatches(unsigned node,unsigned state,uint32_t entry,bool locked,bool properType,bool spawned)
 {
- static uint32_t const entries[5]={0,180059,180061,180058,180060};
- return node<5&&state<5&&locked&&properType&&spawned&&entry==(state?entries[state]:180087+node);
+ return BattleGroundCapturePolicy::ArathiBanner(node,state,entry,properType?(state?1u:10u):0u,locked,spawned);
 }
 bool AbClaimCapture(AbCaptureLease& lease,uint64_t owner,uint64_t flag,uint64_t now)
 {

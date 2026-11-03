@@ -1,3 +1,4 @@
+#include "../src/game/Battlegrounds/BattleGroundCapturePolicy.h"
 // Compile the same production policy, without game-engine adapters:
 // c++ -std=c++14 -DBATTLEBOT_TACTICS_POLICY_ONLY -Isrc/game/PlayerBots  
 //   src/game/PlayerBots/BattleBotTactics.cpp tests/battle_bot_tactics_test.cpp -o /tmp/battle_bot_tactics_test
@@ -182,6 +183,17 @@ int main()
     assert(!AbBannerMatches(0,1,180059,false,true,true));assert(!AbBannerMatches(0,1,180059,true,false,true));
     assert(!AbBannerMatches(0,1,180059,true,true,false));assert(!AbBannerMatches(0,2,180059,true,true,true));
     assert(!AbBannerMatches(5,1,180059,true,true,true));assert(!AbBannerMatches(0,5,180059,true,true,true));
+    using BattleGroundCapturePolicy::RejectDirectArathiUse;
+    assert(RejectDirectArathiUse(true,0,1,180059,1,true,true));
+    assert(RejectDirectArathiUse(true,0,4,180060,1,true,true));
+    assert(!RejectDirectArathiUse(false,0,1,180059,1,true,true)); // other instance/event
+    assert(!RejectDirectArathiUse(true,0,0,180087,10,true,true)); // preserve neutral 23932
+    assert(!RejectDirectArathiUse(true,0,1,180102,6,true,true)); // aura decoration
+    assert(!RejectDirectArathiUse(true,0,1,12345,1,true,true)); // ordinary button
+    assert(!RejectDirectArathiUse(true,0,1,180059,0,true,true)); // door
+    assert(!RejectDirectArathiUse(true,0,1,180059,3,true,true)); // chest
+    assert(!RejectDirectArathiUse(true,0,1,180059,1,false,true));
+    assert(!RejectDirectArathiUse(true,0,1,180059,1,true,false));
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);
