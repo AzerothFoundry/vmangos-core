@@ -98,6 +98,17 @@ bool MountSavesTime(float pathLength,float currentSpeed,float mountedSpeed,float
     return std::isfinite(pathLength)&&std::isfinite(currentSpeed)&&std::isfinite(mountedSpeed)&&std::isfinite(castSeconds)&&pathLength>3.0f&&currentSpeed>0&&mountedSpeed>currentSpeed&&castSeconds>=0&&
         pathLength/currentSpeed-(castSeconds+pathLength/mountedSpeed)>1.0f;
 }
+namespace {
+uint64_t PrepHash(uint64_t value){value+=0x9e3779b97f4a7c15ULL;value=(value^(value>>30))*0xbf58476d1ce4e5b9ULL;value=(value^(value>>27))*0x94d049bb133111ebULL;return value^(value>>31);}
+}
+PrepOffset PreparationOffset(Guid actor,uint32_t instance,uint32_t generation,unsigned candidate,bool converge)
+{
+ uint64_t hash=PrepHash(actor^(uint64_t(instance)<<32)^uint64_t(generation)*0x9e3779b97f4a7c15ULL^candidate);
+ float a=float(hash&0xffffff)/float(0xffffff),b=float((hash>>24)&0xffffff)/float(0xffffff);
+ return {(a*2-1)*(converge?3.5f:7.0f),converge?2.0f+b*1.0f:4.0f+b*10.0f};
+}
+uint32_t PreparationIdleInterval(Guid actor,uint32_t instance,uint32_t generation){return 8000+PrepHash(actor^(uint64_t(instance)<<32)^generation)%12001;}
+bool PreparationDetour(float length,float direct){return std::isfinite(length)&&std::isfinite(direct)&&length<=std::max(12.0f,direct*1.75f+6.0f);}
 bool InsideStartingGate(float x,float y,float gx,float gy,float sx,float sy,float margin)
 {
  if(!std::isfinite(x)||!std::isfinite(y))return false;

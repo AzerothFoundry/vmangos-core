@@ -47,6 +47,10 @@ struct GuardCandidate
     bool healer=false;
     std::array<float,5> distance;
 };
+struct PrepOffset {float lateral=0,depth=0;};
+PrepOffset PreparationOffset(Guid actor,uint32_t instance,uint32_t generation,unsigned candidate,bool converge);
+uint32_t PreparationIdleInterval(Guid actor,uint32_t instance,uint32_t generation);
+bool PreparationDetour(float length,float direct);
 struct AbOpeningMember {Guid guid=0;unsigned group=99;bool bot=false,healer=false;};
 struct AbOpeningPlan {std::map<Guid,int> nodes;Guid home=0;bool actualRaid=false;};
 AbOpeningPlan PlanAbOpening(std::vector<AbOpeningMember> members,bool alliance);

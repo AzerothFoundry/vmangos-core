@@ -137,6 +137,25 @@ int main()
     assert(InsideStartingGate(944.981f,1423.478f,949.166f,1423.77f,944.981f,1423.478f));
     assert(!InsideStartingGate(1283,1280,1284.6f,1281.17f,1286.054f,1282.500f));
     assert(!InsideStartingGate(950,1423,949.166f,1423.77f,944.981f,1423.478f));
+    // Stable per-actor/phase samples: no frame reroll, diverse continuous goals.
+    std::vector<float> prepLateral;
+    for(unsigned actor=1;actor<=40;++actor){
+        auto offset=PreparationOffset(actor,123,1,0,false);
+        auto repeated=PreparationOffset(actor,123,1,0,false);
+        assert(offset.lateral==repeated.lateral&&offset.depth==repeated.depth);
+        assert(std::abs(offset.lateral)<=7&&offset.depth>=4&&offset.depth<=14);
+        auto final=PreparationOffset(actor,123,2,0,true);
+        assert(std::abs(final.lateral)<=3.5f&&final.depth>=2&&final.depth<=3);
+        auto interval=PreparationIdleInterval(actor,123,1);
+        assert(interval>=8000&&interval<=20000);
+        prepLateral.push_back(offset.lateral);
+    }
+    std::sort(prepLateral.begin(),prepLateral.end());
+    assert(std::unique(prepLateral.begin(),prepLateral.end())==prepLateral.end());
+    auto old=PreparationOffset(1,123,1,0,false),next=PreparationOffset(1,123,2,0,false);
+    assert(old.lateral!=next.lateral||old.depth!=next.depth);
+    assert(PreparationDetour(10,5));assert(!PreparationDetour(30,5));
+    assert(!PreparationDetour(NAN,10));assert(!PreparationDetour(10,INFINITY));
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);

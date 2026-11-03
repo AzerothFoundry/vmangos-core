@@ -63,9 +63,11 @@ public:
     bool ShouldIgnoreCombat() const;
     bool DrinkAndEat();
     bool UseMount(bool preparation=false);
+    bool OwnsPreparationMovement() const;
     bool UpdateBattleGroundPreparation();
     void RefreshArathiOpeningPlan();
     std::string OpeningStatus() const;
+    std::string PreparationStatus() const;
     uint32 GetMountSpellId() const;
     bool CheckForUnreachableTarget();
     float GetMaxAggroDistanceForMap() const;
@@ -171,6 +173,13 @@ public:
     bool m_preparationWaiting=false,m_preparationBuffDone=false;
     mutable bool m_preparationUpdating=false,m_preparationTriedSpell=false;
     unsigned m_preparationQuiet=0;
+    bool m_prepSpreadArrived=false,m_prepConverge=false,m_prepGoalReady=false;
+    Position m_prepTarget{};
+    std::vector<std::pair<Position,bool>> m_prepCandidates;
+    unsigned m_prepCandidate=0,m_prepGeneration=0,m_prepMoves=0,m_prepAttempts=0;
+    uint32 m_prepSpline=0,m_prepPoint=0;
+    uint64 m_prepNextIdle=0;
+    std::string m_prepPhase="idle",m_prepReject="none";
     uint64 m_preparationAt=0,m_preparationMoveAt=0;
     int32 m_abOpeningNode=-1;
     bool m_abOpeningComplete=false,m_abOpeningActualRaid=false,m_abHomeOpener=false;

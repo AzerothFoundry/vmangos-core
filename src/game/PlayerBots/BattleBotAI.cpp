@@ -23,6 +23,7 @@
 #include "CreatureAI.h"
 #include "Log.h"
 #include "MotionMaster.h"
+#include "PointMovementGenerator.h"
 #include "ObjectMgr.h"
 #include "PlayerBotMgr.h"
 #include "Opcodes.h"
@@ -35,6 +36,8 @@
 #include "TargetedMovementGenerator.h"
 #include "BattleGroundAB.h"
 #include "PathFinder.h"
+#include <iomanip>
+#include <sstream>
 #include "MoveSpline.h"
 #include "BattleGroundWS.h"
 #include "BattleGroundMgr.h"
@@ -386,62 +389,107 @@ std::string BattleBotAI::OpeningStatus() const
 {
     return std::string("prepWaiting=")+(m_preparationWaiting?"1":"0")+" buffDone="+(m_preparationBuffDone?"1":"0")+" openingNode="+std::to_string(m_abOpeningNode)+" grouping="+(m_abOpeningActualRaid?"actual_ui_subgroup":"logical_scaled")+" homeOpener="+(m_abHomeOpener?"1":"0");
 }
+std::string BattleBotAI::PreparationStatus() const
+{
+ std::ostringstream out;out<<std::fixed<<std::setprecision(1);
+ out<<"prepWaiting="<<m_preparationWaiting<<" prepPhase="<<m_prepPhase<<" prepTargetX="<<(m_prepGoalReady?m_prepTarget.x:0)<<" prepTargetY="<<(m_prepGoalReady?m_prepTarget.y:0)<<" prepTargetZ="<<(m_prepGoalReady?m_prepTarget.z:0)<<" prepMoves="<<m_prepMoves<<" prepRejectReason="<<m_prepReject<<" prepCandidateAttempts="<<m_prepAttempts<<" startDelayMs="<<(me&&me->GetBattleGround()?me->GetBattleGround()->GetStartDelayTime():0);
+ return out.str();
+}
+bool BattleBotAI::OwnsPreparationMovement() const
+{
+ if(!m_prepPoint||me->movespline->GetId()!=m_prepSpline)return false;
+ auto const* point=dynamic_cast<PointMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent());
+ return point&&point->GetMovementGeneratorType()==POINT_MOTION_TYPE&&point->GetId()==m_prepPoint;
+}
 bool BattleBotAI::UpdateBattleGroundPreparation()
 {
-    BattleGround* bg=me->GetBattleGround();if(!bg||(bg->GetTypeID()!=BATTLEGROUND_WS&&bg->GetTypeID()!=BATTLEGROUND_AB))return false;
-    if(bg->GetTypeID()==BATTLEGROUND_AB)RefreshArathiOpeningPlan();
-    auto gate=GateFor(bg,me->GetBGTeam());
-    if(bg->GetStatus()!=STATUS_WAIT_JOIN){
-        if(!m_preparationWaiting)return false;
-        if(bg->GetStatus()!=STATUS_IN_PROGRESS)return true;
-        auto* door=me->GetMap()->GetGameObject(ObjectGuid(HIGHGUID_GAMEOBJECT,gate.entry,gate.guid));
-        if(bg->IsActiveEvent(BG_EVENT_GHOST_GATE,0)||(door&&door->GetGoState()==GO_STATE_READY))return true;
-        m_preparationWaiting=false;ClearPath();StopMoving();return false;
-    }
-    m_preparationWaiting=true;if(!m_preparationAt)m_preparationAt=TacticalNow();
-    if(me->IsNonMeleeSpellCasted())return true;
-    auto now=TacticalNow();
-    if(!m_preparationBuffDone){
-        bool budget=now-m_preparationAt<45000&&bg->GetStartDelayTime()>12000;
-        if(budget){
-            m_preparationUpdating=true;m_preparationTriedSpell=false;UpdateOutOfCombatAI();m_preparationUpdating=false;
-            if(me->IsNonMeleeSpellCasted()||m_preparationTriedSpell||m_isBuffing){m_preparationQuiet=0;return true;}
-            if(++m_preparationQuiet<3)return true;
-        }
-        m_preparationBuffDone=true;m_isBuffing=false;
-    }
-    if(!me->IsMounted()&&me->GetPowerType()==POWER_MANA&&me->GetPowerPercent(POWER_MANA)<85&&now-m_preparationAt<60000&&bg->GetStartDelayTime()>12000)
-        if(DrinkAndEat())return true;
-    if(me->GetStandState()!=UNIT_STAND_STATE_STAND)me->SetStandState(UNIT_STAND_STATE_STAND);
-    if(UseMount(true))return true;
-    Position stage=gate.safe;
-    float nx=gate.safe.x-gate.gate.x,ny=gate.safe.y-gate.gate.y,length=std::sqrt(nx*nx+ny*ny);
-    float offset=(int(me->GetGUID()%5)-2)*0.35f;
-    if(length>0.01f){stage.x+=-ny/length*offset;stage.y+=nx/length*offset;}
-    float sx,sy,sz,so;bg->GetTeamStartLoc(me->GetBGTeam(),sx,sy,sz,so);
-    if(!me->IsWithinDist3d(sx,sy,sz,100)||!BattleBotTactics::InsideStartingGate(stage.x,stage.y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y))return true;
-    if(me->GetDistance(stage)<=1.2f){if(me->IsMoving()){ClearPath();StopMoving();}return true;}
-    if(me->IsMoving()||now<m_preparationMoveAt)return true;
-    m_preparationMoveAt=now+3000;PathInfo path(me);path.ExcludeSteepSlopes();path.calculate(stage.x,stage.y,stage.z);
-    if(path.getPathType()!=PATHFIND_NORMAL)return true;
-    for(auto const& p:path.getPath())if(!BattleBotTactics::InsideStartingGate(p.x,p.y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y))return true;
-    ClearPath();StopMoving();me->GetMotionMaster()->MovePoint(0,stage.x,stage.y,stage.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES,0,stage.o);
-    // Validate the exact launched control path as well as the preflight path:
-    // generator flags or dynamic obstacles must not choose a different exit.
-    if(me->movespline->Initialized() && !me->movespline->Finalized()){
-        auto safePoint=[&](float x,float y,float z){
-            float dx=x-sx,dy=y-sy,dz=z-sz;
-            return dx*dx+dy*dy+dz*dz<=10000 && BattleBotTactics::InsideStartingGate(x,y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y);
-        };
-        auto current=me->movespline->ComputePosition();bool safe=safePoint(current.x,current.y,current.z);
-        // Only active remaining points; padded spline control points are not travelled.
-        for(int32 i=me->movespline->_currentSplineIdx()+1;safe && i<=int32(me->movespline->CountSplinePoints());++i){
-            auto const point=me->movespline->GetPoint(i);safe=safePoint(point.x,point.y,point.z);
-        }
-        if(!safe){ClearPath();StopMoving();me->GetMotionMaster()->MoveIdle();}
-    }
-    return true;
+ BattleGround* bg=me->GetBattleGround();if(!bg||(bg->GetTypeID()!=BATTLEGROUND_WS&&bg->GetTypeID()!=BATTLEGROUND_AB))return false;
+ if(bg->GetTypeID()==BATTLEGROUND_AB)RefreshArathiOpeningPlan();
+ auto gate=GateFor(bg,me->GetBGTeam());auto now=TacticalNow();
+ bool recovery=(me->HasAura(BB_SPELL_FOOD)&&me->GetHealthPercent()<100)||(me->HasAura(BB_SPELL_DRINK)&&me->GetPowerPercent(POWER_MANA)<100);
+ if(bg->GetStatus()!=STATUS_WAIT_JOIN){
+  if(!m_preparationWaiting)return false;
+  if(bg->GetStatus()!=STATUS_IN_PROGRESS)return true;
+  auto* door=me->GetMap()->GetGameObject(ObjectGuid(HIGHGUID_GAMEOBJECT,gate.entry,gate.guid));
+  if(bg->IsActiveEvent(BG_EVENT_GHOST_GATE,0)||(door&&door->GetGoState()==GO_STATE_READY)){m_prepPhase="gate_wait";return true;}
+  if(me->IsNonMeleeSpellCasted()||recovery){m_prepPhase=recovery?"recover":"buff";return true;}
+  m_preparationWaiting=false;m_prepPhase="released";
+  if(OwnsPreparationMovement()){ClearPath();StopMoving();}return false;
+ }
+ m_preparationWaiting=true;if(!m_preparationAt)m_preparationAt=now;
+ if(me->IsNonMeleeSpellCasted()){m_prepPhase="buff";return true;}
+ if(recovery){m_prepPhase="recover";return true;}
+ if(me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE)){m_prepReject="controlled";return true;}
+ // Foreign distraction/charge/follow generators own their activity, even when stationary.
+ if(me->GetMotionMaster()->GetCurrentMovementGeneratorType()!=IDLE_MOTION_TYPE&&!OwnsPreparationMovement()){m_prepReject="external_motion";return true;}
+ bool final=bg->GetStartDelayTime()<=15000;
+ float sx,sy,sz,so;bg->GetTeamStartLoc(me->GetBGTeam(),sx,sy,sz,so);
+ auto safePoint=[&](float x,float y,float z){float dx=x-sx,dy=y-sy,dz=z-sz;return dx*dx+dy*dy+dz*dz<=10000&&BattleBotTactics::InsideStartingGate(x,y,gate.gate.x,gate.gate.y,gate.safe.x,gate.safe.y);};
+ auto actualSafe=[&](){
+  if(!me->movespline->Initialized()||me->movespline->Finalized())return true;
+  auto current=me->movespline->ComputePosition();bool safe=safePoint(current.x,current.y,current.z);
+  for(int32 i=me->movespline->_currentSplineIdx()+1;safe&&i<=int32(me->movespline->CountSplinePoints());++i){auto point=me->movespline->GetPoint(i);safe=safePoint(point.x,point.y,point.z);}return safe;
+ };
+ auto stopOwned=[&](){if(OwnsPreparationMovement()){ClearPath();StopMoving();}};
+ auto sampleGoals=[&](bool converge){
+  stopOwned();m_prepSpreadArrived=false;m_prepGoalReady=false;m_prepCandidates.clear();m_prepCandidate=0;++m_prepGeneration;
+  m_prepNextIdle=now+BattleBotTactics::PreparationIdleInterval(me->GetGUID(),bg->GetInstanceID(),m_prepGeneration);
+  float nx=gate.safe.x-gate.gate.x,ny=gate.safe.y-gate.gate.y,length=std::sqrt(nx*nx+ny*ny);if(length<=.01f){m_prepReject="plane";return;}
+  nx/=length;ny/=length;
+  for(unsigned i=0;i<8;++i){auto offset=BattleBotTactics::PreparationOffset(me->GetGUID(),bg->GetInstanceID(),m_prepGeneration,i,converge);
+   Position point{gate.gate.x+nx*offset.depth-ny*offset.lateral,gate.gate.y+ny*offset.depth+nx*offset.lateral,gate.safe.z,gate.safe.o};
+   float x,y,z;bool ground=me->GetRandomPoint(point.x,point.y,point.z,.35f,x,y,z);
+   if(ground)point=Position{x,y,z,gate.safe.o};m_prepCandidates.push_back({point,ground});
+  }
+ };
+ auto moveGoal=[&](){
+  if(m_prepGoalReady){
+   if(me->IsMoving()&&OwnsPreparationMovement()){
+    if(!actualSafe()){m_prepReject="actual_path";stopOwned();m_prepGoalReady=false;}
+    else {m_prepPhase="moving";return true;}
+   }
+   else if(me->GetDistance(m_prepTarget)<=1.2f){m_prepSpreadArrived=true;return false;}
+   else {m_prepGoalReady=false;m_prepReject="stopped";}
+  }
+  if(me->IsMoving()){m_prepReject="external_motion";return true;}
+  if(m_prepCandidates.empty()&&now>=m_preparationMoveAt)sampleGoals(final);
+  while(m_prepCandidate<m_prepCandidates.size()){
+   auto candidate=m_prepCandidates[m_prepCandidate++];++m_prepAttempts;
+   if(!candidate.second){m_prepReject="ground";continue;}
+   auto const& point=candidate.first;if(!safePoint(point.x,point.y,point.z)){m_prepReject="bounds";continue;}
+   PathInfo path(me);path.ExcludeSteepSlopes();bool calculated=path.calculate(point.x,point.y,point.z);
+   if(!calculated||path.getPath().empty()||path.getPathType()!=PATHFIND_NORMAL){m_prepReject="nav";continue;}
+   if(!BattleBotTactics::PreparationDetour(path.Length(),me->GetDistance(point))){m_prepReject="detour";continue;}
+   bool safe=true;for(auto const& p:path.getPath())if(!safePoint(p.x,p.y,p.z)){safe=false;break;}
+   if(!safe){m_prepReject="plane";continue;}
+   m_prepTarget=point;m_prepGoalReady=true;ClearPath();StopMoving();
+   m_prepPoint=0x42500000u+(m_prepAttempts&0xfffffu);
+   me->GetMotionMaster()->MovePoint(m_prepPoint,point.x,point.y,point.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES,0,point.o);m_prepSpline=me->movespline->GetId();
+   if(!OwnsPreparationMovement()||!me->movespline->Initialized()||me->movespline->Finalized()){m_prepReject="stopped";m_prepGoalReady=false;continue;}
+   if(!actualSafe()){m_prepReject="actual_path";stopOwned();m_prepGoalReady=false;continue;}
+   ++m_prepMoves;m_prepReject="none";m_prepPhase="moving";return true;
+  }
+  m_prepReject="exhausted";m_preparationMoveAt=now+8000;m_prepCandidates.clear();m_prepSpreadArrived=true;m_prepPhase="idle";return false;
+ };
+ if(final&&!m_prepConverge){m_prepConverge=true;sampleGoals(true);}
+ // First acquire a safe different preparation position, not 45-60s of spawn idle.
+ if(!m_prepSpreadArrived||final){if(moveGoal())return true;}
+ if(!m_preparationBuffDone){
+  bool budget=now-m_preparationAt<45000&&bg->GetStartDelayTime()>12000;
+  if(budget){m_prepPhase="buff";m_preparationUpdating=true;m_preparationTriedSpell=false;UpdateOutOfCombatAI();m_preparationUpdating=false;
+   if(me->IsNonMeleeSpellCasted()||m_preparationTriedSpell||m_isBuffing){m_preparationQuiet=0;return true;}
+   if(++m_preparationQuiet<3)return true;
+  }
+  m_preparationBuffDone=true;m_isBuffing=false;
+ }
+ if(!me->IsMounted()&&me->GetPowerType()==POWER_MANA&&me->GetPowerPercent(POWER_MANA)<85&&now-m_preparationAt<60000&&bg->GetStartDelayTime()>12000)if(DrinkAndEat()){m_prepPhase="recover";return true;}
+ if(me->GetStandState()!=UNIT_STAND_STATE_STAND)me->SetStandState(UNIT_STAND_STATE_STAND);
+ if(UseMount(true)){m_prepPhase="mount";return true;}
+ m_prepPhase=final?"converge":"idle";
+ if(!final&&now>=m_prepNextIdle){sampleGoals(false);moveGoal();}
+ return true;
 }
+
 void BattleBotAI::RefreshWarsongTask()
 {
     using namespace BattleBotTactics;
@@ -1185,6 +1233,7 @@ void BattleBotAI::OnEnterBattleGround()
     RefreshWarsongTask();
 
     m_preparationWaiting=false;m_preparationBuffDone=false;m_preparationAt=0;m_preparationMoveAt=0;m_preparationQuiet=0;
+    m_prepSpreadArrived=false;m_prepConverge=false;m_prepGoalReady=false;m_prepCandidates.clear();m_prepCandidate=0;m_prepGeneration=0;m_prepMoves=0;m_prepAttempts=0;m_prepSpline=0;m_prepPoint=0;m_prepNextIdle=0;m_prepPhase="idle";m_prepReject="none";
     m_abOpeningNode=-1;m_abOpeningComplete=false;m_abOpeningActualRaid=false;m_abHomeOpener=false;
     if(bg->GetTypeID()==BATTLEGROUND_WS||bg->GetTypeID()==BATTLEGROUND_AB){m_waitingSpot=BB_WSG_WAIT_SPOT_RIGHT;return;}
     if (bg->GetTypeID() == BATTLEGROUND_AV)
