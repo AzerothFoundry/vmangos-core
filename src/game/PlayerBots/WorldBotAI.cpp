@@ -5,6 +5,7 @@
 #include "MoveSpline.h"
 #include "WorldBotModes.h"
 #include "WorldBotPopulation.h"
+#include "WorldBotCorpsePolicy.h"
 #include "WorldBotAmmoPolicy.h"
 #include "PlayerBotMgr.h"
 #include "Creature.h"
@@ -504,8 +505,19 @@ void WorldBotAI::UpdateWorld(uint32 diff){
   if(!me->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST)){NullClientPacket request(CMSG_REPOP_REQUEST);me->GetSession()->HandleRepopRequestOpcode(request);return;}
   if(Corpse* corpse=me->GetCorpse()){
    if(corpse->GetMapId()!=me->GetMapId()){m_activity="blocked_cross_map_corpse";return;}
-   if(me->IsWithinDistInMap(corpse,20)){WorldPackets::Misc::ReclaimCorpse reclaim;reclaim.guid=corpse->GetObjectGuid();me->GetSession()->HandleReclaimCorpseOpcode(reclaim);}
-   else Navigate(corpse->GetPositionX(),corpse->GetPositionY(),corpse->GetPositionZ());
+   // The native handler owns reclaim radius, delay and BG eligibility.
+   if(corpse->IsWithinDistInMap(me,CORPSE_RECLAIM_RADIUS,true)){
+    WorldPackets::Misc::ReclaimCorpse reclaim;reclaim.guid=corpse->GetObjectGuid();me->GetSession()->HandleReclaimCorpseOpcode(reclaim);
+    m_activity=me->IsAlive()?"corpse_native_reclaim_success":"corpse_waiting_native_reclaim";if(me->IsAlive())sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"[WorldBot] character %u native corpse reclaim succeeded",me->GetGUIDLow());return;
+   }
+   PathInfo path(me);path.ExcludeSteepSlopes();path.calculate(corpse->GetPositionX(),corpse->GetPositionY(),corpse->GetPositionZ());
+   if(!path.getPath().empty()){
+    auto const& end=path.getPath().back();float dx=end.x-corpse->GetPositionX(),dy=end.y-corpse->GetPositionY(),dz=end.z-corpse->GetPositionZ();
+    if(WorldBotCorpsePolicy::LegalApproach(unsigned(path.getPathType()),path.getPath().size(),std::sqrt(dx*dx+dy*dy+dz*dz),CORPSE_RECLAIM_RADIUS)){
+     m_activity="corpse_approach_native_reclaim_radius";Navigate(end.x,end.y,end.z);return;
+    }
+   }
+   m_activity="corpse_no_legal_reclaim_approach";
   }return;
  }
  RefreshGrowth();if(m_save>=60000){me->SaveToDB();m_save=0;}
