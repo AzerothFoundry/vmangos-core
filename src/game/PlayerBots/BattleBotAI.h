@@ -87,6 +87,7 @@ public:
     void RefreshArathiGuardAssignment();
     bool UpdateArathiAdvanceMovement();
     bool TryCaptureNearbyBattleFlag();
+    bool TryCaptureArathiFlag();
     bool UpdateArathiGuardMovement();
     bool FindAndHealInjuredAlly(float selfHealPercent = 100.0f, float groupHealPercent = 100.0f);
 
@@ -179,6 +180,8 @@ public:
     Position m_prepTarget{};
     std::vector<std::pair<Position,bool>> m_prepCandidates;
     unsigned m_prepCandidate=0,m_prepGeneration=0,m_prepMoves=0,m_prepAttempts=0;
+    uint32 m_abCaptureHealth=0;
+    uint64 m_abCaptureHurtAt=0,m_abCaptureRetryAt=0,m_abCaptureActiveFlag=0;
     uint32 m_mountAttempts=0;
     bool m_mountPreparation=false;
     int32 m_mountCastResult=-1;

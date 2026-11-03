@@ -289,6 +289,7 @@ class BattleGround
         }
         ObjectGuid GetSingleCreatureGuid(uint8 event1, uint8 event2);
         ObjectGuid GetSingleGameObjectGuid(uint8 event1, uint8 event2);
+        std::vector<ObjectGuid> const& GetEventGameObjectGuids(uint8 event1, uint8 event2) const;
 
         void OpenDoorEvent(uint8 event1, uint8 event2 = 0);
         static bool IsDoor(uint8 event1, uint8 event2);

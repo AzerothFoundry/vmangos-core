@@ -156,6 +156,32 @@ int main()
     assert(old.lateral!=next.lateral||old.depth!=next.depth);
     assert(PreparationDetour(10,5));assert(!PreparationDetour(30,5));
     assert(!PreparationDetour(NAN,10));assert(!PreparationDetour(10,INFINITY));
+    AbCaptureRisk cap;assert(AbCaptureOpportunity(cap));
+    cap.enemies=1;cap.friends=2;assert(!AbCaptureOpportunity(cap));
+    cap.friends=3;assert(AbCaptureOpportunity(cap));
+    cap.threatened=true;assert(!AbCaptureOpportunity(cap));cap.threatened=false;
+    cap.periodic=true;assert(!AbCaptureOpportunity(cap));cap.periodic=false;
+    cap.recentDamage=true;assert(!AbCaptureOpportunity(cap));cap.recentDamage=false;
+    cap.healer=true;assert(!AbCaptureOpportunity(cap));cap.enemies=0;assert(AbCaptureOpportunity(cap));
+    AbCaptureLease lease;
+    assert(AbClaimCapture(lease,10,100,1000));assert(!AbClaimCapture(lease,11,100,1001));
+    assert(AbClaimCapture(lease,11,100,11000)); // expired owner cannot monopolize the flag
+    assert(AbClaimCapture(lease,12,101,11001)); // banner replacement invalidates old lease
+    assert(!AbClaimCapture(lease,0,101,12000));
+    assert(!AbCaptureCandidateReady(2000,3000,0));assert(AbCaptureCandidateReady(3000,3000,0));
+    assert(!AbCaptureCandidateReady(5000,0,3000));assert(AbCaptureCandidateReady(6000,0,3000));
+    // A failed low-GUID opener yields to a different eligible candidate during backoff.
+    std::vector<std::pair<uint64_t,uint64_t>> candidates{{10,6000},{11,0},{12,0}};uint64_t chosen=0;
+    for(auto c:candidates)if(AbCaptureCandidateReady(5000,c.second,0)&&(!chosen||c.first<chosen))chosen=c.first;
+    assert(chosen==11);
+    // Actual AB events contain the aura/decorations as well as a banner; load order is not semantic.
+    std::vector<uint32_t> eventObjects{180102,180218,180219,180059};unsigned banners=0;uint32_t actualBanner=0;
+    for(auto entry:eventObjects)if(AbBannerMatches(0,1,entry,true,true,true)){++banners;actualBanner=entry;}
+    assert(banners==1&&actualBanner==180059);
+    assert(AbBannerMatches(4,0,180091,true,true,true));assert(!AbBannerMatches(0,0,180091,true,true,true));
+    assert(!AbBannerMatches(0,1,180059,false,true,true));assert(!AbBannerMatches(0,1,180059,true,false,true));
+    assert(!AbBannerMatches(0,1,180059,true,true,false));assert(!AbBannerMatches(0,2,180059,true,true,true));
+    assert(!AbBannerMatches(5,1,180059,true,true,true));assert(!AbBannerMatches(0,5,180059,true,true,true));
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);

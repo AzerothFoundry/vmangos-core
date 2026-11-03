@@ -47,6 +47,12 @@ struct GuardCandidate
     bool healer=false;
     std::array<float,5> distance;
 };
+bool AbBannerMatches(unsigned node,unsigned state,uint32_t entry,bool locked,bool properType,bool spawned);
+struct AbCaptureRisk {unsigned friends=0,enemies=0;bool threatened=false,periodic=false,recentDamage=false,healer=false;};
+bool AbCaptureOpportunity(AbCaptureRisk const&);
+struct AbCaptureLease {std::uint64_t owner=0,flag=0,until=0;};
+bool AbClaimCapture(AbCaptureLease&,std::uint64_t owner,std::uint64_t flag,std::uint64_t now);
+bool AbCaptureCandidateReady(std::uint64_t now,std::uint64_t retryAt,std::uint64_t hurtAt);
 struct PrepOffset {float lateral=0,depth=0;};
 PrepOffset PreparationOffset(Guid actor,uint32_t instance,uint32_t generation,unsigned candidate,bool converge);
 uint32_t PreparationIdleInterval(Guid actor,uint32_t instance,uint32_t generation);

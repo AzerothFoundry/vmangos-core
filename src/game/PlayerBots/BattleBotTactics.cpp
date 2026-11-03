@@ -101,6 +101,25 @@ bool MountSavesTime(float pathLength,float currentSpeed,float mountedSpeed,float
 namespace {
 uint64_t PrepHash(uint64_t value){value+=0x9e3779b97f4a7c15ULL;value=(value^(value>>30))*0xbf58476d1ce4e5b9ULL;value=(value^(value>>27))*0x94d049bb133111ebULL;return value^(value>>31);}
 }
+bool AbBannerMatches(unsigned node,unsigned state,uint32_t entry,bool locked,bool properType,bool spawned)
+{
+ static uint32_t const entries[5]={0,180059,180061,180058,180060};
+ return node<5&&state<5&&locked&&properType&&spawned&&entry==(state?entries[state]:180087+node);
+}
+bool AbClaimCapture(AbCaptureLease& lease,uint64_t owner,uint64_t flag,uint64_t now)
+{
+ if(!owner||!flag)return false;
+ if(lease.flag!=flag||now>=lease.until)lease={};
+ if(lease.owner&&lease.owner!=owner)return false;
+ lease={owner,flag,now+10000};return true;
+}
+bool AbCaptureCandidateReady(uint64_t now,uint64_t retryAt,uint64_t hurtAt)
+{return now>=retryAt&&(!hurtAt||(now>=hurtAt&&now-hurtAt>=3000));}
+bool AbCaptureOpportunity(AbCaptureRisk const& r)
+{
+ if(r.threatened||r.periodic||r.recentDamage)return false;
+ return r.enemies==0 || (!r.healer && r.friends>r.enemies && r.friends-r.enemies>=2);
+}
 PrepOffset PreparationOffset(Guid actor,uint32_t instance,uint32_t generation,unsigned candidate,bool converge)
 {
  uint64_t hash=PrepHash(actor^(uint64_t(instance)<<32)^uint64_t(generation)*0x9e3779b97f4a7c15ULL^candidate);
