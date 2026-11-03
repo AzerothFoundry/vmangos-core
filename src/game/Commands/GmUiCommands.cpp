@@ -173,6 +173,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
            <<"|moving="<<actor->IsMoving()<<"|combat="<<actor->IsInCombat()<<"|"<<ai->OpeningStatus();
         SendSysMessage(out.str().c_str());
         SendSysMessage((std::string("GMUI|BGPREP|name=")+SafeField(actor->GetName())+"|"+ai->PreparationStatus()).c_str());
+        SendSysMessage((std::string("GMUI|BGMOUNT|name=")+SafeField(actor->GetName())+"|"+ai->MountStatus()).c_str());
         SendSysMessage("GMUI|DONE|bg_actor");return true;
     }
     // Console/SOAP gets one read-only inspection action; all mutations below still

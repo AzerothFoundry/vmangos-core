@@ -68,6 +68,7 @@ public:
     void RefreshArathiOpeningPlan();
     std::string OpeningStatus() const;
     std::string PreparationStatus() const;
+    std::string MountStatus() const;
     uint32 GetMountSpellId() const;
     bool CheckForUnreachableTarget();
     float GetMaxAggroDistanceForMap() const;
@@ -177,6 +178,10 @@ public:
     Position m_prepTarget{};
     std::vector<std::pair<Position,bool>> m_prepCandidates;
     unsigned m_prepCandidate=0,m_prepGeneration=0,m_prepMoves=0,m_prepAttempts=0;
+    uint32 m_mountAttempts=0;
+    bool m_mountPreparation=false;
+    int32 m_mountCastResult=-1;
+    std::string m_mountReason="not_called";
     uint32 m_prepSpline=0,m_prepPoint=0;
     uint64 m_prepNextIdle=0;
     std::string m_prepPhase="idle",m_prepReject="none";

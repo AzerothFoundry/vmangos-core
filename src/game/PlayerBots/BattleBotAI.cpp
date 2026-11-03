@@ -188,45 +188,54 @@ SpellCastResult BattleBotAI::PolicyAwareCast(Unit* target,SpellEntry const* spel
 }
 bool BattleBotAI::UseMount(bool preparation)
 {
-    if(me->IsMounted() || me->IsInCombat() || me->IsNonMeleeSpellCasted() || me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL|UNIT_STATE_CAN_NOT_MOVE) || me->HasAuraType(SPELL_AURA_MOD_STEALTH))return false;
+    ++m_mountAttempts;m_mountPreparation=preparation;m_mountCastResult=-1;
+    auto reject=[&](char const* reason){m_mountReason=reason;return false;};
+    if(me->IsMounted())return reject("mounted");
+    if(me->IsInCombat())return reject("combat");
+    if(me->IsNonMeleeSpellCasted())return reject("casting");
+    if(me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL|UNIT_STATE_CAN_NOT_MOVE))return reject("control");
+    if(me->HasAuraType(SPELL_AURA_MOD_STEALTH))return reject("stealth");
     BattleGround* bg=me->GetBattleGround();
-    if(!bg || (bg->GetStatus()!=STATUS_IN_PROGRESS && !(preparation&&bg->GetStatus()==STATUS_WAIT_JOIN)) || me->HasAura(AURA_WARSONG_FLAG) || me->HasAura(AURA_SILVERWING_FLAG))return false;
-    if(!me->GetTerrain()->IsOutdoors(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()))return false;
+    if(!bg || (bg->GetStatus()!=STATUS_IN_PROGRESS && !(preparation&&bg->GetStatus()==STATUS_WAIT_JOIN)) || me->HasAura(AURA_WARSONG_FLAG) || me->HasAura(AURA_SILVERWING_FLAG))return reject("scene_or_flag");
+    if(!me->GetTerrain()->IsOutdoors(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()))return reject("indoors");
     std::list<Unit*> close;me->GetEnemyListInRadiusAround(me,20.0f,close);
-    for(Unit* enemy:close)if(enemy->IsAlive() && me->IsValidAttackTarget(enemy) && me->IsWithinLOSInMap(enemy))return false;
+    for(Unit* enemy:close)if(enemy->IsAlive() && me->IsValidAttackTarget(enemy) && me->IsWithinLOSInMap(enemy))return reject("enemy_near");
     Position goal;
     if(preparation&&bg->GetTypeID()==BATTLEGROUND_AB){
         static Position const nodes[5]={{1169.52f,1198.71f,-56.2742f,0},{978.122f,1043.87f,-44.4682f,0},{803.826f,874.909f,-55.2547f,0},{857.674f,1146.16f,11.529f,0},{1145.14f,849.895f,-110.523f,0}};
-        if(m_abOpeningNode<0)return false;goal=nodes[m_abOpeningNode];
+        if(m_abOpeningNode<0)return reject("no_opening");goal=nodes[m_abOpeningNode];
     }
     else if(bg->GetTypeID()==BATTLEGROUND_WS && m_wsgGoalValid)goal=m_wsgGoal;
     else if(bg->GetTypeID()==BATTLEGROUND_AB && m_arathiGuardAnchorValid)goal=m_arathiGuardAnchor;
     else if(bg->GetTypeID()==BATTLEGROUND_AB && m_arathiAdvanceValid)goal=m_arathiAdvanceGoal;
     else if(m_currentPath && !m_currentPath->empty()){
         auto const& end=m_movingInReverse?m_currentPath->front():m_currentPath->back();goal=Position{end.x,end.y,end.z,0};
-    }else return false; // No known route: do not invent a travel distance.
+    }else return reject("no_route"); // No known route: do not invent a travel distance.
     PathInfo route(me);route.calculate(goal.x,goal.y,goal.z);
     float travel=route.getPathType()==PATHFIND_NORMAL?route.Length():preparation?me->GetDistance(goal):0;
-    if(travel<=3)return false;
-    SpellEntry const* spell=sSpellMgr.GetSpellEntry(GetMountSpellId());if(!spell||!BattleBotPolicyRuntime::CanLegacy(*this,spell))return false;
+    if(travel<=3)return reject("short_route");
+    SpellEntry const* spell=sSpellMgr.GetSpellEntry(GetMountSpellId());if(!spell)return reject("no_mount_spell");
+    if(!BattleBotPolicyRuntime::CanLegacy(*this,spell))return reject("policy_gate");
     float increase=0;
     for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));
-    if(increase<=0)return false;
+    if(increase<=0)return reject("no_speed_aura");
     float bonus=std::max(me->GetTotalAuraMultiplier(SPELL_AURA_MOD_MOUNTED_SPEED_ALWAYS),(100.0f+me->GetMaxPositiveAuraModifier(SPELL_AURA_MOD_MOUNTED_SPEED_NOT_STACK))/100.0f);
     float base=me->GetSpeed(MOVE_RUN)/std::max(0.01f,me->GetSpeedRate(MOVE_RUN));
     float mounted=base*bonus*(100.0f+increase)/100.0f;
     if(int32 cap=me->GetMaxPositiveAuraModifier(SPELL_AURA_USE_NORMAL_MOVEMENT_SPEED))mounted=std::min(mounted,float(cap));
     mounted*=(100.0f+me->GetMaxNegativeAuraModifier(SPELL_AURA_MOD_DECREASE_SPEED))/100.0f;
         uint32 castTime=BattleBotPolicyRuntime::ActualCastTime(me,spell);
-    if(preparation&&bg->GetStartDelayTime()<=int32(castTime+1000))return false;
+    if(preparation&&bg->GetStartDelayTime()<=int32(castTime+1000))return reject("late_cast");
     // During preparation the cast is paid by otherwise idle waiting time. If
     // closed gates prevent a full route query, direct distance is a conservative
     // lower bound for the later journey; no move is issued along that estimate.
-    if(!BattleBotTactics::MountSavesTime(travel,me->GetSpeed(MOVE_RUN),mounted,preparation?0:castTime/1000.0f))return false;
+    if(!BattleBotTactics::MountSavesTime(travel,me->GetSpeed(MOVE_RUN),mounted,preparation?0:castTime/1000.0f))return reject("no_time_gain");
     // Stop a healthy movement stream only for a worthwhile legal mount cast.
     StopMoving();
     if(me->IsInDisallowedMountForm())me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
-    return PolicyAwareCast(me,spell->Id,false)==SPELL_CAST_OK;
+    m_mountCastResult=int32(PolicyAwareCast(me,spell->Id,false));
+    m_mountReason=m_mountCastResult==SPELL_CAST_OK?"cast_ok":"native_reject";
+    return m_mountCastResult==SPELL_CAST_OK;
 }
 
 bool BattleBotAI::DrinkAndEat()
@@ -393,6 +402,16 @@ std::string BattleBotAI::PreparationStatus() const
 {
  std::ostringstream out;out<<std::fixed<<std::setprecision(1);
  out<<"prepWaiting="<<m_preparationWaiting<<" prepPhase="<<m_prepPhase<<" prepTargetX="<<(m_prepGoalReady?m_prepTarget.x:0)<<" prepTargetY="<<(m_prepGoalReady?m_prepTarget.y:0)<<" prepTargetZ="<<(m_prepGoalReady?m_prepTarget.z:0)<<" prepMoves="<<m_prepMoves<<" prepRejectReason="<<m_prepReject<<" prepCandidateAttempts="<<m_prepAttempts<<" startDelayMs="<<(me&&me->GetBattleGround()?me->GetBattleGround()->GetStartDelayTime():0);
+ return out.str();
+}
+std::string BattleBotAI::MountStatus() const
+{
+ std::ostringstream out;
+ out<<"mountReason="<<m_mountReason<<" mountCalls="<<m_mountAttempts<<" mountPrep="<<m_mountPreparation
+    <<" mountResult="<<m_mountCastResult<<" class="<<uint32(me->GetClass())<<" race="<<uint32(me->GetRace())
+    <<" stealth="<<me->HasAuraType(SPELL_AURA_MOD_STEALTH)<<" form="<<uint32(me->GetShapeshiftForm())
+    <<" outdoors="<<me->GetTerrain()->IsOutdoors(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ())
+    <<" mountSpell="<<GetMountSpellId();
  return out.str();
 }
 bool BattleBotAI::OwnsPreparationMovement() const
