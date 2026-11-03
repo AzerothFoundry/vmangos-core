@@ -1,6 +1,7 @@
 #ifndef MANGOS_WORLD_BOT_AI_H
 #define MANGOS_WORLD_BOT_AI_H
 #include "PartyBotAI.h"
+#include "WorldBotRouteRecovery.h"
 #include "WorldPvpFlavorPolicy.h"
 #include "BattleBotPolicyRuntime.h"
 #include <functional>
@@ -20,7 +21,7 @@ public:
  WorldBotAI() : PartyBotAI() {}
  void Configure(WorldBotProfile const& profile){m_profile=profile;}
  WorldBotProfile const& GetProfile() const{return m_profile;}
- void SetDestination(uint32 map,float x,float y,float z,float radius){m_profile.map=map;m_profile.x=x;m_profile.y=y;m_profile.z=z;m_profile.radius=radius;}
+ void SetDestination(uint32 map,float x,float y,float z,float radius){if(map!=m_profile.map||WorldBotRouteRecovery::Changed({{x,y,z}},{{m_profile.x,m_profile.y,m_profile.z}},1))m_routeStall.Clear();m_profile.map=map;m_profile.x=x;m_profile.y=y;m_profile.z=z;m_profile.radius=radius;}
  bool AllowsPersistentSave() const override {return true;}
  bool OnSessionLoaded(PlayerBotEntry*,WorldSession*) override;
  void OnPlayerLogin() override;
@@ -39,14 +40,18 @@ public:
  bool NeedsService() const{return m_needsVendor||m_needsTrainer;}
  bool NeedsVendor() const{return m_needsVendor;}
  bool NeedsTrainer() const{return m_needsTrainer;}
- void SetServiceDestination(uint32 map,float x,float y,float z,uint32 entry=0){m_serviceEntry=entry;m_serviceMap=map;m_serviceX=x;m_serviceY=y;m_serviceZ=z;m_hasService=true;}
+ void SetServiceDestination(uint32 map,float x,float y,float z,uint32 entry=0){if(!m_hasService||entry!=m_serviceEntry||map!=m_serviceMap||WorldBotRouteRecovery::Changed({{x,y,z}},{{m_serviceX,m_serviceY,m_serviceZ}},1))m_routeStall.Clear();m_serviceEntry=entry;m_serviceMap=map;m_serviceX=x;m_serviceY=y;m_serviceZ=z;m_hasService=true;}
  bool HasServiceGoal() const{return m_hasService;}
  uint32 ServiceEntry() const{return m_serviceEntry;}
  uint32 ServiceMap() const{return m_serviceMap;}
  std::array<float,3> ServiceGoal() const{return {{m_serviceX,m_serviceY,m_serviceZ}};}
+ WorldBotRouteRecovery::Stall const& RouteStall() const{return m_routeStall;}
+ std::string const& RouteRecoveryReason() const{return m_routeRecoveryReason;}
+ bool RouteHearthPending() const{return m_routeHearthPending;}
+ uint32 RouteHearthCastTime() const{return m_routeHearthCastMs;}
  WorldBotNavDiagnostic const& NavDiagnostic() const{return m_navDiagnostic;}
  WorldBotServiceObservation const& ServiceObservation() const{return m_serviceObservation;}
- void ClearServiceDestination(){m_hasService=false;}
+ void ClearServiceDestination(){if(m_hasService)m_routeStall.Clear();m_hasService=false;}
  std::string const& GetActivity() const{return m_activity;}
 private:
  bool MaybeStartWorldPvp();bool MaintainWorldPvp(uint32 diff);void CancelWorldPvpOwnedActions();
@@ -59,6 +64,9 @@ private:
  std::atomic<bool> m_worldLoginPending{false};
  std::mutex m_worldPacketMutex;std::deque<std::unique_ptr<WorldPacket>> m_worldPackets;
  bool RecoverPreset();
+ bool TryRouteHearth();
+ WorldBotRouteRecovery::Stall m_routeStall;bool m_routeHearthPending=false;uint32 m_routeHearthCastMs=0;
+ std::string m_routeRecoveryReason="idle";
  bool Navigate(float x,float y,float z);
  bool Bootstrap();  void RefreshGrowth(); bool ServiceNearby(); bool LootNearby();
  mutable BattleBotPolicyRuntime::State m_pvpPolicy;

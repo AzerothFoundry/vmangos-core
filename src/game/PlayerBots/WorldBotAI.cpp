@@ -155,14 +155,46 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
 }
 bool WorldBotAI::Navigate(float x,float y,float z){
  if(!me||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z))return false;
- if(m_navGoalValid&&std::fabs(x-m_navX)<1&&std::fabs(y-m_navY)<1&&std::fabs(z-m_navZ)<1&&me->IsMoving()&&me->GetMotionMaster()->GetCurrentMovementGeneratorType()==POINT_MOTION_TYPE)return true;
+ if(m_navGoalValid&&std::fabs(x-m_navX)<1&&std::fabs(y-m_navY)<1&&std::fabs(z-m_navZ)<1&&me->IsMoving()&&me->GetMotionMaster()->GetCurrentMovementGeneratorType()==POINT_MOTION_TYPE){m_routeStall.Clear();return true;}
  m_navDiagnostic.at=WorldTimer::getMSTime();m_navDiagnostic.map=me->GetMapId();m_navDiagnostic.start={{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}};m_navDiagnostic.goal={{x,y,z}};
  PathInfo path(me);path.ExcludeSteepSlopes();path.calculate(x,y,z);
  m_navDiagnostic.type=int32(path.getPathType());m_navDiagnostic.points=path.getPath().size();m_navDiagnostic.end={{0,0,0}};
  if(!path.getPath().empty()){auto const& point=path.getPath().back();m_navDiagnostic.end={{point.x,point.y,point.z}};}
- if(path.getPathType()!=PATHFIND_NORMAL){m_activity="needs_route_no_legal_navmesh_path";return false;}
+ if(path.getPathType()!=PATHFIND_NORMAL){m_routeStall.Failed(WorldTimer::getMSTime(),me->GetMapId(),{{x,y,z}},{{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}});m_activity="needs_route_no_legal_navmesh_path";return false;}
+ m_routeStall.Clear();
  m_navGoalValid=true;m_navX=x;m_navY=y;m_navZ=z;
  me->GetMotionMaster()->MovePoint(0,x,y,z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);return true;
+}
+bool WorldBotAI::TryRouteHearth(){
+ if(!me)return false;
+ auto spell=me->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+ if(m_routeHearthPending){
+  if(spell&&spell->m_spellInfo->Id==8690){m_activity="route_hearth_casting";return true;}
+  if(me->IsBeingTeleported())return true;
+  m_routeHearthPending=false;
+  auto const& home=me->GetHomeBindLocation();
+  m_routeRecoveryReason=me->GetMapId()==me->GetHomeBindMap()&&me->IsWithinDist3d(home.x,home.y,home.z,20)?"hearth_at_home":"hearth_interrupted_or_unconfirmed";
+ }
+ uint32 now=WorldTimer::getMSTime();
+ m_routeStall.Progress(me->GetMapId(),{{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}});
+ if(!m_routeStall.Due(now))return false;
+ auto mode=WorldBotModes::Detect(me);WorldBotRouteRecovery::Safety safe;
+ safe.freeScene=mode==WorldBotModes::Mode::World||mode==WorldBotModes::Mode::City;
+ if(Group* group=me->GetGroup())safe.freeGroup=group->GetMembersCount()==1&&group->GetLeaderGuid()==me->GetObjectGuid();
+ safe.alive=me->IsAlive();safe.combat=me->IsInCombat();safe.duel=me->m_duel!=nullptr;safe.bg=me->InBattleGround();safe.queue=me->InBattleGroundQueue();safe.instance=me->GetMap()&&me->GetMap()->IsDungeon();
+ safe.control=me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL|UNIT_STATE_CAN_NOT_MOVE);safe.casting=me->IsNonMeleeSpellCasted();safe.water=me->IsInWater();safe.teleport=me->IsBeingTeleported();safe.taxi=me->IsTaxiFlying();safe.transport=me->GetTransport()!=nullptr;safe.trade=me->GetTradeData()!=nullptr;safe.victim=me->GetVictim()!=nullptr||!m_voluntaryPvpTarget.IsEmpty()||m_voluntaryPvpReturning;
+ if(!WorldBotRouteRecovery::Safe(safe)){m_routeRecoveryReason="safety_gate_blocked";return false;}
+ Item* stone=StackHearth();SpellEntry const* hearth=sSpellMgr.GetSpellEntry(8690);
+ if(!stone||stone->GetEntry()!=6948||stone->GetOwnerGuid()!=me->GetObjectGuid()){m_routeRecoveryReason="own_hearthstone_missing";return false;}
+ if(!hearth||me->CanUseItem(stone)!=EQUIP_ERR_OK||!me->IsSpellReady(hearth)||me->HasGCD(hearth)){m_routeRecoveryReason="native_item_cd_or_gcd_blocked";return false;}
+ me->StopMoving();me->GetMotionMaster()->Clear();me->GetMotionMaster()->MoveIdle();me->SetStandState(UNIT_STAND_STATE_STAND);
+ SpellCastTargets targets;targets.setUnitTarget(me);m_routeHearthCastMs=hearth->GetCastTime(me);
+ me->CastItemUseSpell(stone,targets); // Native non-triggered cast, costs and cooldown; never TeleportTo.
+ spell=me->GetCurrentSpell(CURRENT_GENERIC_SPELL);bool accepted=spell&&spell->m_spellInfo->Id==8690;
+ m_routeStall.Attempt(now,accepted);m_routeHearthPending=accepted;
+ m_routeRecoveryReason=accepted?"native_hearth_cast_accepted":"native_hearth_cast_rejected";
+ m_activity=accepted?"route_hearth_casting":"route_hearth_rejected";
+ return true;
 }
 bool WorldBotAI::Bootstrap(){
  if(!m_profile.initialize)return true;
@@ -430,11 +462,14 @@ bool WorldBotAI::LootNearby(){
 void WorldBotAI::UpdateAI(uint32 /*diff*/){}
 void WorldBotAI::UpdateWorld(uint32 diff){
  if(!me)return;
+ // Native far-hearth transfers temporarily leave the map but still need ACK.
+ if(!me->IsInWorld()){if(m_initialized&&(me->IsBeingTeleportedNear()||me->IsBeingTeleportedFar()))PlayerBotAI::UpdateAI(diff);return;}
  if(m_worldLoginPending.exchange(false))CompleteWorldLogin();
  if(!m_initialized || (botEntry&&botEntry->requestRemoval))return;
  std::deque<std::unique_ptr<WorldPacket>> packets;{std::lock_guard<std::mutex> lock(m_worldPacketMutex);packets.swap(m_worldPackets);}
  for(auto const& packet:packets)HandleWorldPacket(packet.get());
  PlayerBotAI::UpdateAI(diff);
+ if(m_routeHearthPending&&TryRouteHearth())return;
  m_tick+=diff;m_save+=diff;m_service+=diff;m_roam+=diff;m_fastElapsed+=diff;
  if(MaintainWorldPvp(diff))return;
  if(me->IsAlive()&&IsInDuel()&&WorldBotModes::Update(*this,diff))return;
@@ -446,6 +481,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  if(m_tick<750)return;
  m_tick=0;
  if(me->IsBeingTeleported())return;
+ if(TryRouteHearth())return;
  if(WorldBotModes::Update(*this,diff))return;
  if(m_externalScope&&BattleBotPolicyRuntime::TickExternal(*this,m_pvpPolicy,m_externalDuel,false))return;
  // AttackStart may be approaching before the first real swing/spell enters
