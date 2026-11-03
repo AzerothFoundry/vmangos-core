@@ -69,6 +69,7 @@ public:
     std::string OpeningStatus() const;
     std::string PreparationStatus() const;
     std::string MountStatus() const;
+    static std::vector<std::string> ArathiFlagStatus(Player* actor);
     uint32 GetMountSpellId() const;
     bool CheckForUnreachableTarget();
     float GetMaxAggroDistanceForMap() const;

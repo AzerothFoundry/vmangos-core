@@ -414,6 +414,19 @@ std::string BattleBotAI::MountStatus() const
     <<" mountSpell="<<GetMountSpellId();
  return out.str();
 }
+std::vector<std::string> BattleBotAI::ArathiFlagStatus(Player* me)
+{
+ std::vector<std::string> rows;if(!me)return rows;auto* bg=me->GetBattleGround();
+ if(!bg||bg->GetTypeID()!=BATTLEGROUND_AB)return rows;
+ std::ostringstream actor;actor<<"GMUI|ABFLAGACTOR|guid="<<me->GetGUID()<<" gm="<<me->IsGameMaster()<<" mounted="<<me->IsMounted()<<" immune="<<me->IsTotalImmune()<<" control="<<me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)<<" canUse="<<me->CanUseBattleGroundObject()<<" bgStatus="<<uint32(bg->GetStatus());rows.push_back(actor.str());
+ for(unsigned node=0;node<5;++node)for(unsigned state=0;state<5;++state)if(bg->IsActiveEvent(node,state)){
+  auto guid=bg->GetSingleGameObjectGuid(node,state);auto* flag=me->GetMap()->GetGameObject(guid);
+  std::ostringstream out;out<<"GMUI|ABFLAG|node="<<node<<" state="<<state<<" guid="<<guid.GetRawValue()<<" exists="<<(flag!=nullptr);
+  if(flag)out<<" entry="<<flag->GetEntry()<<" type="<<uint32(flag->GetGoType())<<" goState="<<uint32(flag->GetGoState())<<" flags="<<flag->GetUInt32Value(GAMEOBJECT_FLAGS)<<" lock="<<flag->GetGOInfo()->GetLockId()<<" spawn="<<flag->isSpawned()<<" near="<<flag->IsAtInteractDistance(me);
+  rows.push_back(out.str());
+ }
+ return rows;
+}
 bool BattleBotAI::OwnsPreparationMovement() const
 {
  if(!m_prepPoint||me->movespline->GetId()!=m_prepSpline)return false;
