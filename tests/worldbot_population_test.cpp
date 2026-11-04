@@ -5,6 +5,11 @@
 #include <limits>
 using namespace WorldBotPopulation;
 int main(){
+ using CR=WorldBotPopulation::CityRole;
+ assert(CityQuota(CR::Gate,80)==20);assert(CityQuota(CR::Gate,8)==8);assert(CityQuota(CR::Ambient,6)==3);assert(CityQuota(CR::Healer,4)==2);assert(CityQuota(CR::Healer,0)==0);
+ assert(2*(CityQuota(CR::Gate,80)+CityQuota(CR::Ambient,6)+CityQuota(CR::Healer,4))==50);
+ assert(AdmissionPriority(true,false,true)<AdmissionPriority(false,true,true));assert(AdmissionPriority(false,true,true)<AdmissionPriority(false,false,true));
+
  assert(!WorldBotDuelPolicy::ReturnToCenter(59,false));assert(WorldBotDuelPolicy::ReturnToCenter(61,false));assert(WorldBotDuelPolicy::ReturnToCenter(30,true));assert(!WorldBotDuelPolicy::ReturnToCenter(10,true));assert(!WorldBotDuelPolicy::ReturnToCenter(NAN,true));
  assert(WorldBotDuelPolicy::InsideReturnEnvelope(69,61));assert(!WorldBotDuelPolicy::InsideReturnEnvelope(75,61));assert(WorldBotDuelPolicy::InsideReturnEnvelope(79,80));assert(!WorldBotDuelPolicy::InsideReturnEnvelope(81,80));
  assert(SeedSnapshot(60,60,20000000,0,4));assert(SeedSnapshot(1,1,20000000,0,4));assert(!SeedSnapshot(60,60,1000000,0,4));assert(!SeedSnapshot(60,60,20000000,1,4));assert(!SeedSnapshot(60,60,20000000,0,3));assert(!SeedSnapshot(1,60,20000000,0,4));assert(!SeedSnapshot(0,0,20000000,0,4));

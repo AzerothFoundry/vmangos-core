@@ -184,7 +184,10 @@ void Update(uint32 diff){auto& s=state();
  static std::mt19937 random(std::random_device{}());
  uint32 now=WorldTimer::getMSTime();unsigned total=0,online60=0,ready60=0;std::map<std::string,unsigned> occupied,cityClasses;
  json counts={{"registered",s.profiles.size()},{"online",0},{"loading",0},{"transferring",0},{"grinding",0},{"party",0},{"battleground",0},{"instance",0},{"city",0},{"duel",0},{"level60",0}};json rows=json::array(),deficits=json::array();
- auto target=[&](Profile const& p){if(p.withdrawn)return 0u;std::string slot=ProfileSlot(p,p.level);return p.purpose=="grinding"?(s.targets.count(slot)?s.targets[slot]:s.perSlot):p.purpose=="city_duel"?s.cityTargets[p.city]:s.cityTargets[p.purpose];};
+ auto target=[&](Profile const& p){if(p.withdrawn)return 0u;std::string slot=ProfileSlot(p,p.level);if(p.purpose=="grinding")return s.targets.count(slot)?s.targets[slot]:s.perSlot;
+  unsigned configured=p.purpose=="city_duel"?s.cityTargets[p.city]:s.cityTargets[p.purpose];
+  auto role=p.purpose=="city_duel"?WorldBotPopulation::CityRole::Gate:p.purpose=="city_ambient"?WorldBotPopulation::CityRole::Ambient:p.purpose=="city_healer"?WorldBotPopulation::CityRole::Healer:WorldBotPopulation::CityRole::Other;
+  return WorldBotPopulation::CityQuota(role,configured);};
  auto safety=[](Player* player){WorldBotPopulation::Safety a;a.alive=player->IsAlive();a.combat=player->IsInCombat();a.duel=player->m_duel!=nullptr;a.bg=player->InBattleGround();a.instance=player->GetMap()&&player->GetMap()->IsDungeon();a.teleport=player->IsBeingTeleported();a.casting=player->IsNonMeleeSpellCasted();if(Group* group=player->GetGroup())for(auto const& member:group->GetMemberSlots()){Player* other=ObjectAccessor::FindPlayer(member.guid);if(!other||!other->IsBot()){a.humanParty=true;break;}}return a;};
  auto retire=[&](uint32 guid){sPlayerBotMgr.RequestBotRemoval(guid);s.managed.erase(guid);s.sessionAt.erase(guid);s.sessionLength.erase(guid);s.cooldownAt[guid]=now;};
  for(auto& p:s.profiles){
@@ -200,7 +203,7 @@ void Update(uint32 diff){auto& s=state();
     bool transfer=presence==WorldBotPopulation::Presence::Transferring;std::string key=transfer?"transferring":"loading";
     row["state"]=key;counts[key]=counts[key].get<unsigned>()+1;++total;++occupied[ProfileSlot(p,transfer?p.level:p.ai.seedLevel)];
     if(std::max(p.level,unsigned(p.ai.seedLevel))>=60)++online60;
-    if(p.purpose=="city_duel")++cityClasses[p.city+":"+std::to_string(p.cls)];
+    if(p.purpose=="city_duel")++cityClasses[p.city+":r"+std::to_string(p.race)+":c"+std::to_string(p.cls)];
     rows.push_back(row);continue; // No navigation, safety/retirement or normal actor reads until back in world.
    }
    if(p.ai.specId&&p.ai.gearId&&(ai->PresetMigrationPending()||ai->GetProfile().specId!=p.ai.specId||ai->GetProfile().gearId!=p.ai.gearId)){
@@ -231,19 +234,19 @@ void Update(uint32 diff){auto& s=state();
    auto const& seen=ai->ServiceObservation();row["service_seen"]={{"at_ms",seen.at},{"entry",seen.entry},{"flags",seen.flags},{"trainer_type",seen.trainerType},{"trainer_class",seen.trainerClass},{"faction",seen.faction},{"distance",seen.distance},{"alive",seen.alive},{"friendly",seen.friendly},{"los",seen.los},{"trainer_compatible",seen.trainerCompatible},{"affordable",seen.affordable}};row["name"]=player->GetName();row["map"]=player->GetMapId();row["position"]={player->GetPositionX(),player->GetPositionY(),player->GetPositionZ()};row["goal"]={ai->GetProfile().x,ai->GetProfile().y,ai->GetProfile().z};row["health_pct"]=player->GetHealthPercent();row["mana_pct"]=player->GetPowerPercent(POWER_MANA);row["victim_guid"]=std::to_string(player->GetVictim()?player->GetVictim()->GetGUID():0);row["world_pvp"]=ai->WorldPvpFlavorReport();row["pvp_policy"]=ai->PolicyReport();row["preset_verified"]=ai->PresetVerified();row["equipment"]=ai->EquipmentReport();
    auto mode=WorldBotModes::Detect(player);std::string key=WorldBotModes::Name(mode);row["state"]=key;
    counts["online"]=counts["online"].get<unsigned>()+1;if(counts.count(key))counts[key]=counts[key].get<unsigned>()+1;
-   ++total;++occupied[ProfileSlot(p,p.level)];if(p.purpose=="city_duel")++cityClasses[p.city+":"+std::to_string(p.cls)];
+   ++total;++occupied[ProfileSlot(p,p.level)];if(p.purpose=="city_duel")++cityClasses[p.city+":r"+std::to_string(p.race)+":c"+std::to_string(p.cls)];
    if(p.level>=60){++online60;++ready60;if(!s.sessionAt.count(p.ai.characterGuid)){s.sessionAt[p.ai.characterGuid]=now;s.sessionLength[p.ai.characterGuid]=WorldBotPopulation::SessionSeconds(s.sessionMin60,s.sessionMax60,random);}row["session_seconds"]=uint32(now-s.sessionAt[p.ai.characterGuid])/1000;}
    bool overdue=p.level>=60&&WorldBotPopulation::Expired(now,s.sessionAt[p.ai.characterGuid],s.sessionLength[p.ai.characterGuid]);
    row["rotation_pending"]=overdue;if(p.level>=60)row["session_limit_seconds"]=s.sessionLength[p.ai.characterGuid];
    auto safe=safety(player);
-   bool excess=p.level>=60?online60>s.cap60:occupied[ProfileSlot(p,p.level)]>target(p);
+   bool excess=(p.level>=60&&online60>s.cap60)||occupied[ProfileSlot(p,p.level)]>target(p);
    if(s.managed.count(p.ai.characterGuid)&&WorldBotPopulation::Safe(safe)&&(!s.enabled||p.withdrawn||overdue||excess)){retire(p.ai.characterGuid);row["state"]="retiring";}
    s.loadingAt.erase(p.ai.characterGuid);
   }else if(s.managed.count(p.ai.characterGuid)){
    auto started=s.loadingAt.find(p.ai.characterGuid);
    if(started==s.loadingAt.end()){retire(p.ai.characterGuid);row["state"]="session_missing";}
    else if(WorldBotPopulation::LoginTimedOut(false,true,now,started->second)){retire(p.ai.characterGuid);s.retryAt[p.ai.characterGuid]=now+300000;row["state"]="login_timeout";}
-   else{row["state"]="loading";counts["loading"]=counts["loading"].get<unsigned>()+1;++total;++occupied[ProfileSlot(p,p.ai.seedLevel)];if(std::max(p.level,unsigned(p.ai.seedLevel))>=60)++online60;if(p.purpose=="city_duel")++cityClasses[p.city+":"+std::to_string(p.cls)];}
+   else{row["state"]="loading";counts["loading"]=counts["loading"].get<unsigned>()+1;++total;++occupied[ProfileSlot(p,p.ai.seedLevel)];if(std::max(p.level,unsigned(p.ai.seedLevel))>=60)++online60;if(p.purpose=="city_duel")++cityClasses[p.city+":r"+std::to_string(p.race)+":c"+std::to_string(p.cls)];}
   }
   if(s.cooldownAt.count(p.ai.characterGuid)){unsigned elapsed=uint32(now-s.cooldownAt[p.ai.characterGuid])/1000;row["cooldown_remaining"]=elapsed<s.cooldown60?s.cooldown60-elapsed:0;}
   rows.push_back(row);
@@ -252,8 +255,9 @@ void Update(uint32 diff){auto& s=state();
  if(s.enabled){
   std::vector<Profile const*> candidates;for(auto const& p:s.profiles)if(!p.withdrawn)candidates.push_back(&p);
   std::shuffle(candidates.begin(),candidates.end(),random);
-  // Random order within a priority, but an absent city-duel class gets first chance.
-  std::stable_sort(candidates.begin(),candidates.end(),[&](Profile const* a,Profile const* b){auto missing=[&](Profile const* p){return p->purpose=="city_duel"&&!cityClasses[p->city+":"+std::to_string(p->cls)];};bool fullA=std::max(a->level,unsigned(a->ai.seedLevel))>=60,fullB=std::max(b->level,unsigned(b->ai.seedLevel))>=60;return WorldBotPopulation::Priority(missing(a),fullA)<WorldBotPopulation::Priority(missing(b),fullB);});
+  // Fill explicitly provisioned non-duel city roles before gate variants; quotas
+  // cap each city at 20 gate + 3 ambient + 2 healer without evicting protected groups.
+  std::stable_sort(candidates.begin(),candidates.end(),[&](Profile const* a,Profile const* b){auto missing=[&](Profile const* p){return p->purpose=="city_duel"&&!cityClasses[p->city+":r"+std::to_string(p->race)+":c"+std::to_string(p->cls)];};bool fullA=std::max(a->level,unsigned(a->ai.seedLevel))>=60,fullB=std::max(b->level,unsigned(b->ai.seedLevel))>=60;auto priority=[&](Profile const* p,bool full){bool service=(p->purpose=="city_ambient"||p->purpose=="city_healer")&&occupied[ProfileSlot(*p,p->level)]<target(*p);return WorldBotPopulation::AdmissionPriority(service,missing(p),full);};return priority(a,fullA)<priority(b,fullB);});
   for(auto ptr:candidates){auto const& p=*ptr;if(total>=s.cap)break;
    bool full=std::max(p.level,unsigned(p.ai.seedLevel))>=60;
    bool cooling=s.cooldownAt.count(p.ai.characterGuid)&&!WorldBotPopulation::Expired(now,s.cooldownAt[p.ai.characterGuid],s.cooldown60);

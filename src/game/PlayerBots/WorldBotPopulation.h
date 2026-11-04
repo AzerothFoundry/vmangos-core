@@ -4,7 +4,11 @@
 #include <array>
 #include <cmath>
 #include <random>
+#include <algorithm>
 namespace WorldBotPopulation {
+enum class CityRole {Gate,Ambient,Healer,Other};
+inline unsigned CityQuota(CityRole role,unsigned configured){return role==CityRole::Gate?std::min(configured,20u):role==CityRole::Ambient?std::min(configured,3u):role==CityRole::Healer?std::min(configured,2u):configured;}
+inline unsigned AdmissionPriority(bool missingCityRole,bool missingCityClass,bool full){return missingCityRole?0u:missingCityClass?1u:full?2u:3u;}
 inline unsigned Priority(bool missingCityClass,bool full){return missingCityClass?0:full?1:2;}
 inline unsigned Deficit(unsigned online,unsigned target){return online<target?target-online:0;}
 template<class Rng> unsigned SessionSeconds(unsigned low,unsigned high,Rng& rng){return std::uniform_int_distribution<unsigned>(low,high)(rng);}
