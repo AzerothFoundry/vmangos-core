@@ -656,7 +656,8 @@ std::vector<std::string> BattleBotAI::WarsongRouteStatus(Player* actor)
     for(bool alliance:{true,false})for(bool pressed:{false,true})for(auto const& place:WsgWaitPlaces(alliance,pressed)){
         Position start=alliance?WS_FLAG_POS_ALLIANCE:WS_FLAG_POS_HORDE;PathInfo path(actor);path.ExcludeSteepSlopes();
         bool ok=path.calculate(Movement::Vector3{start.x,start.y,start.z},Movement::Vector3{place.point.x,place.point.y,place.point.z});
-        std::ostringstream out;out<<"GMUI|WSGROUTE|team="<<(alliance?469:67)<<" pressed="<<pressed<<" id="<<place.id<<" calculated="<<ok<<" type="<<uint32(path.getPathType())<<" length="<<(path.getPath().size()>1?path.Length():0)<<" x="<<place.point.x<<" y="<<place.point.y<<" z="<<place.point.z;rows.push_back(out.str());
+        float endpointError=-1,zError=-1,endZ=0;if(!path.getPath().empty()){auto const& end=path.getPath().back();endpointError=(end-Movement::Vector3{place.point.x,place.point.y,place.point.z}).length();zError=std::abs(end.z-place.point.z);endZ=end.z;}
+        std::ostringstream out;out<<"GMUI|WSGROUTE|team="<<(alliance?469:67)<<" pressed="<<pressed<<" id="<<place.id<<" calculated="<<ok<<" type="<<uint32(path.getPathType())<<" length="<<(path.getPath().size()>1?path.Length():0)<<" x="<<place.point.x<<" y="<<place.point.y<<" z="<<place.point.z<<" endZ="<<endZ<<" error="<<endpointError<<" zError="<<zError;rows.push_back(out.str());
     }
     for(bool alliance:{true,false}){
         Position exits[2]={alliance?Position{1510.502f,1493.385f,351.995f,0}:Position{944.981f,1423.478f,345.434f,0},alliance?Position{1415.33f,1554.79f,343.156f,0}:Position{1029.14f,1387.49f,340.836f,0}};

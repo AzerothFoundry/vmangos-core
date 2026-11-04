@@ -161,7 +161,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         }
         return error("Invalid fixed-path policy operation or argument count");
     }
-    if(words.size()==3 && words[0]=="bg" && (words[1]=="actor" || words[1]=="flags" || words[1]=="route"))
+    if(words.size()==3 && words[0]=="bg" && (words[1]=="actor" || words[1]=="flags" || words[1]=="route" || words[1]=="wsgroute"))
     {
         if(GetAccessLevel()<SEC_ADMINISTRATOR)return error("Administrator access required");
         std::string name=words[2];if(!normalizePlayerName(name))return error("Invalid actor name");
@@ -171,6 +171,11 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             if(!actor||!actor->IsInWorld()||!actor->GetBattleGround()||actor->GetBattleGround()->GetTypeID()!=BATTLEGROUND_AB)return error("Online Arathi player required");
             for(auto const& row:BattleBotAI::ArathiRouteStatus(actor))SendSysMessage(row.c_str());
             SendSysMessage("GMUI|DONE|bg_route");return true;
+        }
+        if(words[1]=="wsgroute"){
+            if(!actor||!actor->IsInWorld()||!actor->GetBattleGround()||actor->GetBattleGround()->GetTypeID()!=BATTLEGROUND_WS)return error("Online Warsong player required");
+            for(auto const& row:BattleBotAI::WarsongRouteStatus(actor))SendSysMessage(row.c_str());
+            SendSysMessage("GMUI|DONE|wsg_route");return true;
         }
         if(words[1]=="flags"){
             if(!actor||!actor->IsInWorld()||!actor->GetBattleGround()||actor->GetBattleGround()->GetTypeID()!=BATTLEGROUND_AB)return error("Online Arathi player required");
@@ -185,6 +190,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         SendSysMessage(out.str().c_str());
         SendSysMessage((std::string("GMUI|BGPREP|name=")+SafeField(actor->GetName())+"|"+ai->PreparationStatus()).c_str());
         SendSysMessage((std::string("GMUI|BGMOUNT|name=")+SafeField(actor->GetName())+"|"+ai->MountStatus()).c_str());
+        if(actor->GetBattleGround()&&actor->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS)SendSysMessage((std::string("GMUI|WSGSCENE|name=")+SafeField(actor->GetName())+"|"+ai->WarsongStatus()).c_str());
         SendSysMessage("GMUI|DONE|bg_actor");return true;
     }
     // Console/SOAP gets one read-only inspection action; all mutations below still
