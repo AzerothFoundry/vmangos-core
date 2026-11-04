@@ -83,13 +83,25 @@ void Destination(Profile& profile,Player* player){
    candidates.push_back({player->GetDistance(npc.x,npc.y,npc.z),&npc});
   }
   std::sort(candidates.begin(),candidates.end(),[](auto const& a,auto const& b){return a.first<b.first;});
-  Support const* best=nullptr;
-  for(unsigned i=0;i<std::min<size_t>(6,candidates.size());++i){auto npc=candidates[i].second;PathInfo route(player);route.ExcludeSteepSlopes();if(!route.calculate(npc->x,npc->y,npc->z)||route.getPath().size()<2)continue;
-   bool legal=route.getPathType()==PATHFIND_NORMAL;
-   if(route.getPathType()==PATHFIND_INCOMPLETE){auto end=route.getPath().back();float dx=end.x-npc->x,dy=end.y-npc->y,dz=end.z-npc->z;legal=WorldBotAmbient::StageProgress(player->GetDistance(end.x,end.y,end.z),std::sqrt(dx*dx+dy*dy+dz*dz));}
-   if(legal){best=npc;break;}
+  Support const* best=nullptr;float approachX=0,approachY=0,approachZ=0;
+  for(unsigned i=0;i<std::min<size_t>(6,candidates.size());++i){auto npc=candidates[i].second;PathInfo route(player);route.ExcludeSteepSlopes();bool calculated=route.calculate(npc->x,npc->y,npc->z);
+   bool legal=calculated&&route.getPath().size()>=2&&route.getPathType()==PATHFIND_NORMAL;
+   if(route.getPath().size()>=2&&route.getPathType()==PATHFIND_INCOMPLETE){auto end=route.getPath().back();float dx=end.x-npc->x,dy=end.y-npc->y,dz=end.z-npc->z;legal=WorldBotAmbient::StageProgress(player->GetDistance(end.x,end.y,end.z),std::sqrt(dx*dx+dy*dy+dz*dz));}
+   if(legal){best=npc;approachX=npc->x;approachY=npc->y;approachZ=npc->z;break;}
+   // A vendor is used within interaction range; an unreachable NPC center is
+   // not evidence that every legal nearby standing point is unreachable.
+   for(unsigned point=0;point<8;++point){float angle=point*float(M_PI)/4;
+    float x=npc->x+3.5f*std::cos(angle),y=npc->y+3.5f*std::sin(angle);
+    float z=player->GetMap()->GetHeight(x,y,npc->z+2,true,6);
+    if(!std::isfinite(z)||std::fabs(z-npc->z)>2.5f)continue;
+    PathInfo near(player);near.ExcludeSteepSlopes();if(!near.calculate(x,y,z)||near.getPathType()!=PATHFIND_NORMAL||near.getPath().size()<2)continue;
+    auto end=near.getPath().back();float dx=end.x-npc->x,dy=end.y-npc->y,dz=end.z-npc->z;
+    if(dx*dx+dy*dy+dz*dz>20.25f||!player->GetMap()->isInLineOfSight(end.x,end.y,end.z+1.5f,npc->x,npc->y,npc->z+1.5f,true))continue;
+    best=npc;approachX=end.x;approachY=end.y;approachZ=end.z;break;
+   }
+   if(best)break;
   }
-  if(best){ai->SetServiceDestination(best->map,best->x,best->y,best->z,best->entry);profile.routeWarning="";}
+  if(best){ai->SetServiceDestination(best->map,approachX,approachY,approachZ,best->entry);profile.routeWarning="";}
   else{ai->ClearServiceDestination();profile.routeWarning=ai->NeedsPracticeSupplies()?"no_legal_friendly_ration_vendor_route":"no_legal_friendly_service_route";}
   return;
  }
