@@ -1366,6 +1366,7 @@ void BattleBotAI::DoGraveyardJump()
 
 void BattleBotAI::StopMoving()
 {
+    BattleBotWaypointPolicy::Invalidate(m_waypointTicket);
     me->StopMoving();
     me->GetMotionMaster()->Clear();
     me->GetMotionMaster()->MoveIdle();

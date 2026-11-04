@@ -19,6 +19,7 @@
 
 #include "CombatBotBaseAI.h"
 #include "BattleBotWaypoints.h"
+#include "BattleBotWaypointPolicy.h"
 #include "PlayerBotMatch.h"
 #include "BattleBotTactics.h"
 #include "BattleBotPolicyRuntime.h"
@@ -163,6 +164,8 @@ public:
     void UpdateWaypointMovement();
     void DoGraveyardJump();
     void MoveToNextPoint();
+    void AdvanceLegacyWaypoint(uint32 options,bool allowTaskTravel);
+    BattleBotWaypointPolicy::Ticket m_waypointTicket;
     bool StartNewPathFromBeginning();
     void StartNewPathFromAnywhere();
     bool StartNewPathToObjective();
