@@ -536,18 +536,22 @@ std::vector<std::string> WorldBotAI::EquipmentReport() const {
 }
 bool WorldBotAI::PresetVerified() const {
  if(!me || !m_profile.specId || !m_profile.gearId)return false;
+ auto fail=[&](char const* reason,uint32 detail=0){sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotPreset] guid=%u spec=%u gear=%u reason=%s detail=%u level=%u role=%u spent=%u free=%u",me->GetGUIDLow(),m_profile.specId,m_profile.gearId,reason,detail,me->GetLevel(),uint32(m_role),TalentPointsReport(),me->GetFreeTalentPoints());return false;};
  auto const& specs=sObjectMgr.GetPlayerPremadeSpecTemplates();auto const& gears=sObjectMgr.GetPlayerPremadeGearTemplates();
  auto spec=specs.find(m_profile.specId);auto gear=gears.find(m_profile.gearId);
- if(spec==specs.end()||gear==gears.end()||me->GetLevel()!=60||spec->second.requiredClass!=me->GetClass()||gear->second.requiredClass!=me->GetClass()||m_role!=spec->second.role)return false;
- for(uint32 spell:spec->second.spells){if(me->HasSpell(spell))continue;bool covered=false;uint32 first=sSpellMgr.GetFirstSpellInChain(spell);for(auto const& known:me->GetSpellMap())if(first&&known.second.state!=PLAYERSPELL_REMOVED&&!known.second.disabled&&sSpellMgr.GetFirstSpellInChain(known.first)==first&&sSpellMgr.GetSpellRank(known.first)>=sSpellMgr.GetSpellRank(spell)){covered=true;break;}if(!covered)return false;}
+ if(spec==specs.end()||gear==gears.end()||me->GetLevel()!=60||spec->second.requiredClass!=me->GetClass()||gear->second.requiredClass!=me->GetClass()||m_role!=spec->second.role)return fail("identity_or_role");
+ for(uint32 spell:spec->second.spells){if(me->HasSpell(spell))continue;bool covered=false;uint32 first=sSpellMgr.GetFirstSpellInChain(spell);for(auto const& known:me->GetSpellMap())if(first&&known.second.state!=PLAYERSPELL_REMOVED&&!known.second.disabled&&sSpellMgr.GetFirstSpellInChain(known.first)==first&&sSpellMgr.GetSpellRank(known.first)>=sSpellMgr.GetSpellRank(spell)){covered=true;break;}if(!covered)return fail("missing_native_spell",spell);}
  std::multiset<std::pair<uint32,uint32>> actual;
  for(uint8 slot=EQUIPMENT_SLOT_START;slot<EQUIPMENT_SLOT_END;++slot)if(Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))actual.insert({item->GetEntry(),item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT)});
  unsigned expected=0;
- for(auto const& item:gear->second.items){if(item.requiredTeam&&item.requiredTeam!=uint32(me->GetTeam()))continue;auto proto=sObjectMgr.GetItemPrototype(item.itemId);if(!proto)return false;
+ for(auto const& item:gear->second.items){if(item.requiredTeam&&item.requiredTeam!=uint32(me->GetTeam()))continue;auto proto=sObjectMgr.GetItemPrototype(item.itemId);if(!proto)return fail("missing_item_prototype",item.itemId);
   if(proto->InventoryType==INVTYPE_NON_EQUIP||proto->InventoryType==INVTYPE_BAG||proto->InventoryType==INVTYPE_AMMO||proto->InventoryType==INVTYPE_QUIVER)continue;
-  auto found=actual.find({item.itemId,item.enchantId});if(found==actual.end())return false;actual.erase(found);++expected;
+  auto found=actual.find({item.itemId,item.enchantId});if(found==actual.end())return fail("equipped_item_or_enchant_missing",item.itemId);actual.erase(found);++expected;
  }
- return expected>=15&&TalentPointsReport()==51&&me->GetFreeTalentPoints()==0;
+ if(expected<15)return fail("expected_gear_count",expected);
+ if(TalentPointsReport()!=51)return fail("spent_talents_not_51");
+ if(me->GetFreeTalentPoints()!=0)return fail("free_talents_not_zero");
+ return true;
 }
 void WorldBotAI::MovementInform(uint32 type,uint32 data){WorldBotModes::MovementInform(*this,type,data);}
 void WorldBotAI::OnPacketReceived(WorldPacket const* packet){
