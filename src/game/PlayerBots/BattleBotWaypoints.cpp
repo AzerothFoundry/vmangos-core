@@ -178,6 +178,9 @@ std::vector<uint32> const vFlagsAB = { GO_AB_ALLIANCE_BANNER , GO_AB_CONTESTED_B
 
 void AtFlag(BattleBotAI* pAI, std::vector<uint32> const& vFlagIds)
 {
+    // AB legacy waypoint callbacks use the same capture lease/risk/native gate.
+    if(pAI->me->GetBattleGround()&&pAI->me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AB){pAI->TryCaptureArathiFlag();return;}
+
     if (Player* pFriend = pAI->me->FindNearestFriendlyPlayer(INTERACTION_DISTANCE))
     {
         if (pFriend->GetCurrentSpell(CURRENT_GENERIC_SPELL) &&

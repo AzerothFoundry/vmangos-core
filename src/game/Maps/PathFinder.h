@@ -85,6 +85,7 @@ class PathInfo
         bool UpdateForMelee(Unit* pTarget, float meleeReach);
         void CutPathWithDynamicLoS();
         float Length() const;
+        void ExcludeLiquids() { m_filter.setExcludeFlags(m_filter.getExcludeFlags() | NAV_WATER | NAV_MAGMA | NAV_SLIME); }
         void ExcludeSteepSlopes() { m_filter.setExcludeFlags(NAV_STEEP_SLOPES); }
         static dtPolyRef FindWalkPoly(dtNavMeshQuery const* query, float const* pointYZX, dtQueryFilter const& filter, float* closestPointYZX, float zSearchDist = 10.0f);
         void SetTransport(GenericTransport* t) { m_transport = t; }

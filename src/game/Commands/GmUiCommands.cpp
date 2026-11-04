@@ -161,12 +161,17 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         }
         return error("Invalid fixed-path policy operation or argument count");
     }
-    if(words.size()==3 && words[0]=="bg" && (words[1]=="actor" || words[1]=="flags"))
+    if(words.size()==3 && words[0]=="bg" && (words[1]=="actor" || words[1]=="flags" || words[1]=="route"))
     {
         if(GetAccessLevel()<SEC_ADMINISTRATOR)return error("Administrator access required");
         std::string name=words[2];if(!normalizePlayerName(name))return error("Invalid actor name");
         Player* actor=ObjectAccessor::FindPlayerByName(name.c_str());
         auto* ai=actor && actor->AI()?dynamic_cast<BattleBotAI*>(actor->AI()):nullptr;
+        if(words[1]=="route"){
+            if(!actor||!actor->IsInWorld()||!actor->GetBattleGround()||actor->GetBattleGround()->GetTypeID()!=BATTLEGROUND_AB)return error("Online Arathi player required");
+            for(auto const& row:BattleBotAI::ArathiRouteStatus(actor))SendSysMessage(row.c_str());
+            SendSysMessage("GMUI|DONE|bg_route");return true;
+        }
         if(words[1]=="flags"){
             if(!actor||!actor->IsInWorld()||!actor->GetBattleGround()||actor->GetBattleGround()->GetTypeID()!=BATTLEGROUND_AB)return error("Online Arathi player required");
             for(auto const& row:BattleBotAI::ArathiFlagStatus(actor))SendSysMessage(row.c_str());

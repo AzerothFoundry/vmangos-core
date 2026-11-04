@@ -88,6 +88,8 @@ public:
     bool UpdateArathiAdvanceMovement();
     bool TryCaptureNearbyBattleFlag();
     bool TryCaptureArathiFlag();
+    bool OwnsArathiAdvanceMovement();
+    static std::vector<std::string> ArathiRouteStatus(Player* actor);
     bool UpdateArathiGuardMovement();
     bool FindAndHealInjuredAlly(float selfHealPercent = 100.0f, float groupHealPercent = 100.0f);
 
@@ -181,8 +183,18 @@ public:
     std::vector<std::pair<Position,bool>> m_prepCandidates;
     unsigned m_prepCandidate=0,m_prepGeneration=0,m_prepMoves=0,m_prepAttempts=0;
     std::string m_abCaptureTrace="none",m_abCaptureEnd="unobserved";
+    bool m_abLandRoute=false,m_abLandViaValid=false,m_abLandEscape=false;
+    Position m_abLandVia{},m_abAdvanceDestination{};
+    uint32 m_abAdvancePoint=0;
+    float m_abLandEscapeLimit=20;
+    uint32 m_abLandSpline=0;
+    std::string m_abLandTrace="none";
+    int32 m_abCaptureResult=-1;
+    uint64 m_abCaptureAttemptAt=0;
     uint32 m_abCaptureHealth=0;
     uint64 m_abCaptureHurtAt=0,m_abCaptureRetryAt=0,m_abCaptureActiveFlag=0;
+    uint64 m_abRushUntil=0;
+    uint32 m_mountCost=0;
     uint32 m_mountAttempts=0;
     bool m_mountPreparation=false;
     int32 m_mountCastResult=-1;

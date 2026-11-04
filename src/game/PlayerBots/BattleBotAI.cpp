@@ -36,6 +36,7 @@
 #include "TargetedMovementGenerator.h"
 #include "BattleGroundAB.h"
 #include "PathFinder.h"
+#include "GridMap.h"
 #include <iomanip>
 #include <sstream>
 #include "MoveSpline.h"
@@ -198,6 +199,8 @@ bool BattleBotAI::UseMount(bool preparation)
     BattleGround* bg=me->GetBattleGround();
     if(!bg || (bg->GetStatus()!=STATUS_IN_PROGRESS && !(preparation&&bg->GetStatus()==STATUS_WAIT_JOIN)) || me->HasAura(AURA_WARSONG_FLAG) || me->HasAura(AURA_SILVERWING_FLAG))return reject("scene_or_flag");
     if(!me->GetTerrain()->IsOutdoors(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()))return reject("indoors");
+    // Conservative native-water preflight: keep the egress stream running.
+    if(me->IsSwimming()||me->IsInWater()||me->GetTerrain()->IsInWater(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()))return reject("water");
     std::list<Unit*> close;me->GetEnemyListInRadiusAround(me,20.0f,close);
     for(Unit* enemy:close)if(enemy->IsAlive() && me->IsValidAttackTarget(enemy) && me->IsWithinLOSInMap(enemy))return reject("enemy_near");
     Position goal;
@@ -230,6 +233,11 @@ bool BattleBotAI::UseMount(bool preparation)
     // closed gates prevent a full route query, direct distance is a conservative
     // lower bound for the later journey; no move is issued along that estimate.
     if(!BattleBotTactics::MountSavesTime(travel,me->GetSpeed(MOVE_RUN),mounted,preparation?0:castTime/1000.0f))return reject("no_time_gain");
+    // Read-only native readiness/cost checks precede all movement/form changes.
+    if(!me->IsSpellReady(spell))return reject("cooldown");
+    if(me->HasGCD(spell))return reject("gcd");
+    m_mountCost=Spell::CalculatePowerCost(spell,me,nullptr,nullptr,false);
+    if(spell->powerType==POWER_HEALTH?me->GetHealth()<=m_mountCost:me->GetPower(Powers(spell->powerType))<m_mountCost)return reject("resource");
     // Stop a healthy movement stream only for a worthwhile legal mount cast.
     StopMoving();
     if(me->IsInDisallowedMountForm())me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
@@ -241,8 +249,11 @@ bool BattleBotAI::UseMount(bool preparation)
 bool BattleBotAI::DrinkAndEat()
 {
     // Never let a recovery caller seize a live native capture cast.
-    if(Spell* opening=me->GetCurrentSpell(CURRENT_GENERIC_SPELL))if(opening->m_spellInfo->Id==21651)return true;
-    if(Spell* opening=me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))if(opening->m_spellInfo->Id==21651)return true;
+    if(Spell* opening=me->GetCurrentSpell(CURRENT_GENERIC_SPELL))if((opening->m_spellInfo->Id==21651||opening->m_spellInfo->Id==23932))return true;
+    if(Spell* opening=me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))if((opening->m_spellInfo->Id==21651||opening->m_spellInfo->Id==23932))return true;
+
+    if(me->GetCurrentSpell(CURRENT_GENERIC_SPELL)||me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))return true;
+    if(me->IsInCombat()||me->IsInWater())return false;
 
     if (m_isBuffing)
         return false;
@@ -404,6 +415,62 @@ GameObject* ResolveArathiBanner(BattleGround* bg,Map* map,unsigned node,unsigned
  }
  return selected;
 }
+bool IsArathiOpening(Player* observer,Unit* caster,Spell* spell)
+{
+    if(!observer||!caster||!spell||!caster->IsPlayer()||!(spell->m_spellInfo->Id==21651||spell->m_spellInfo->HasEffect(SPELL_EFFECT_OPEN_LOCK)))return false;
+    auto* bg=observer->GetBattleGround();if(!bg||bg->GetTypeID()!=BATTLEGROUND_AB)return false;
+    if(!caster->IsVisibleForOrDetect(observer,observer,false)||!observer->IsWithinLOSInMap(caster)||!observer->IsWithinDistInMap(caster,80))return false;
+    auto* go=observer->GetMap()->GetGameObject(spell->m_targets.getGOTargetGuid());if(!go)return false;
+    for(auto const& event:sBattleGroundMgr.GetGameObjectEventsVector(go->GetGUIDLow()))
+        if(event.event1<BG_AB_NODES_MAX&&ResolveArathiBanner(bg,observer->GetMap(),event.event1,event.event2)==go)return true;
+    return false;
+}
+bool ArathiDryPath(Player* player,Movement::PointsArray const& points,bool allowWetPrefix,float limit)
+{
+    if(points.empty())return false;
+    bool drySeen=!allowWetPrefix;float prefix=0;
+    for(size_t i=0;i<points.size();++i){
+        auto const& p=points[i];auto const& prev=points[i?i-1:i];float length=(p-prev).length();
+        if(!std::isfinite(length))return false;
+        unsigned steps=std::max(1u,unsigned(std::ceil(length/3.0f)));
+        for(unsigned j=1;j<=steps;++j){auto q=prev+(p-prev)*(float(j)/steps);
+            if(!BattleBotTactics::AbLandSample(player->GetTerrain()->IsInWater(q.x,q.y,q.z),drySeen,prefix,length/steps,limit))return false;
+        }
+    }
+    auto const& end=points.back();return !player->GetTerrain()->IsInWater(end.x,end.y,end.z);
+}
+// An actor already in water gets its own normal-native-water egress leg. It is
+// never planned with the dry filter that would reject its start polygon.
+bool ArathiEgress(Player* player,Position const& goal,Position& destination,float& limit)
+{
+    float best=std::numeric_limits<float>::infinity();
+    for(float radius:{10.f,20.f})for(unsigned i=0;i<8;++i){
+        float angle=float(i)*float(M_PI)/4,px,py,pz;
+        if(!player->GetRandomPoint(player->GetPositionX()+std::cos(angle)*radius,player->GetPositionY()+std::sin(angle)*radius,player->GetPositionZ(),1,px,py,pz)||player->GetTerrain()->IsInWater(px,py,pz))continue;
+        float dx=px-player->GetPositionX(),dy=py-player->GetPositionY(),dz=pz-player->GetPositionZ();if(dx*dx+dy*dy+dz*dz>400)continue;
+        PathInfo path(player);path.ExcludeSteepSlopes();
+        if(!path.calculate(px,py,pz)||path.getPathType()!=PATHFIND_NORMAL||!ArathiDryPath(player,path.getPath(),true,20))continue;
+        if(path.Length()<best){best=path.Length();destination={px,py,pz,0};limit=20;}
+    }
+    if(std::isfinite(best))return true;
+    // Deep-water compatibility: preserve a safe native egress rather than freeze
+    // the actor. Pick the first real dry sample of the original native path, not
+    // an invented pose; this fallback does not claim a 20-yard escape guarantee.
+    PathInfo original(player);original.ExcludeSteepSlopes();
+    if(!original.calculate(goal.x,goal.y,goal.z)||original.getPathType()!=PATHFIND_NORMAL)return false;
+    auto const& points=original.getPath();
+    for(size_t i=1;i<points.size();++i){auto const& prev=points[i-1];auto const& p=points[i];float length=(p-prev).length();if(!std::isfinite(length))return false;
+        unsigned steps=std::max(1u,unsigned(std::ceil(length/3.f)));
+        for(unsigned j=1;j<=steps;++j){auto q=prev+(p-prev)*(float(j)/steps);if(player->GetTerrain()->IsInWater(q.x,q.y,q.z))continue;
+            PathInfo escape(player);escape.ExcludeSteepSlopes();
+            if(!escape.calculate(q.x,q.y,q.z)||escape.getPathType()!=PATHFIND_NORMAL||escape.getPath().empty())return false;
+            limit=std::max(20.f,escape.Length()+3.f);
+            if(!ArathiDryPath(player,escape.getPath(),true,limit))return false;
+            destination={q.x,q.y,q.z,0};return true;
+        }
+    }
+    return false;
+}
 struct StartingGate {Position safe;Position gate;uint32 entry,guid;};
 StartingGate GateFor(BattleGround* bg,Team team){
     if(bg->GetTypeID()==BATTLEGROUND_AB)return team==ALLIANCE?StartingGate{AB_WAITING_POS_ALLIANCE,{1284.6f,1281.17f,-15.9779f,0},180255,90054}:StartingGate{AB_WAITING_POS_HORDE,{708.09f,708.448f,-17.3899f,0},180256,90055};
@@ -424,7 +491,7 @@ std::string BattleBotAI::MountStatus() const
 {
  std::ostringstream out;
  out<<"mountReason="<<m_mountReason<<" mountCalls="<<m_mountAttempts<<" mountPrep="<<m_mountPreparation
-    <<" mountResult="<<m_mountCastResult<<" class="<<uint32(me->GetClass())<<" race="<<uint32(me->GetRace())
+    <<" mountCost="<<m_mountCost<<" mountResult="<<m_mountCastResult<<" class="<<uint32(me->GetClass())<<" race="<<uint32(me->GetRace())
     <<" stealth="<<me->HasAuraType(SPELL_AURA_MOD_STEALTH)<<" form="<<uint32(me->GetShapeshiftForm())
     <<" outdoors="<<me->GetTerrain()->IsOutdoors(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ())
     <<" mountSpell="<<GetMountSpellId();
@@ -434,14 +501,16 @@ std::vector<std::string> BattleBotAI::ArathiFlagStatus(Player* me)
 {
  std::vector<std::string> rows;if(!me)return rows;auto* bg=me->GetBattleGround();
  if(!bg||bg->GetTypeID()!=BATTLEGROUND_AB)return rows;
- std::ostringstream actor;actor<<"GMUI|ABFLAGACTOR|guid="<<me->GetGUID()<<" gm="<<me->IsGameMaster()<<" mounted="<<me->IsMounted()<<" immune="<<me->IsTotalImmune()<<" control="<<me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)<<" canUse="<<me->CanUseBattleGroundObject()<<" bgStatus="<<uint32(bg->GetStatus());rows.push_back(actor.str());
+ std::ostringstream actor;actor<<"GMUI|ABFLAGACTOR|guid="<<me->GetGUID()<<" gm="<<me->IsGameMaster()<<" mounted="<<me->IsMounted()<<" immune="<<me->IsTotalImmune()<<" control="<<me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)<<" canUse="<<me->CanUseBattleGroundObject()<<" bgStatus="<<uint32(bg->GetStatus())<<" map="<<me->GetMapId()<<" instance="<<me->GetInstanceId()<<" bgInstance="<<bg->GetInstanceID()<<" teleport="<<me->IsBeingTeleported();rows.push_back(actor.str());
  std::string reason="ok";
  if(me->GetClass()==CLASS_PRIEST&&me->HasAura(27827))reason="spirit_redemption";else if(me->IsGameMaster())reason="gm";else if(me->IsMounted())reason="mounted";else if(me->IsTotalImmune())reason="immune";else if(!me->IsAlive())reason="dead";else if(me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))reason="controlled";
  auto spellId=[&](CurrentSpellTypes lane){Spell* s=me->GetCurrentSpell(lane);return s?s->m_spellInfo->Id:0u;};
- std::ostringstream activity;activity<<"GMUI|ABACTIVITY|guid="<<me->GetGUID()<<" alive="<<me->IsAlive()<<" spirit="<<me->HasAura(27827)<<" combat="<<me->IsInCombat()<<" canUseReason="<<reason<<" generic="<<spellId(CURRENT_GENERIC_SPELL)<<" channel="<<spellId(CURRENT_CHANNELED_SPELL)<<" stand="<<uint32(me->GetStandState())<<" food="<<me->HasAura(BB_SPELL_FOOD)<<" drink="<<me->HasAura(BB_SPELL_DRINK)<<" hp="<<me->GetHealthPercent()<<" mana="<<me->GetPowerPercent(POWER_MANA);rows.push_back(activity.str());
+ std::ostringstream activity;activity<<"GMUI|ABACTIVITY|guid="<<me->GetGUID()<<" alive="<<me->IsAlive()<<" spirit="<<me->HasAura(27827)<<" combat="<<me->IsInCombat()<<" selfMover="<<me->IsSelfMover()<<" canUseReason="<<reason<<" generic="<<spellId(CURRENT_GENERIC_SPELL)<<" channel="<<spellId(CURRENT_CHANNELED_SPELL)<<" stand="<<uint32(me->GetStandState())<<" food="<<me->HasAura(BB_SPELL_FOOD)<<" drink="<<me->HasAura(BB_SPELL_DRINK)<<" hp="<<me->GetHealthPercent()<<" mana="<<me->GetPowerPercent(POWER_MANA);rows.push_back(activity.str());
  if(auto* ai=me->AI()?dynamic_cast<BattleBotAI*>(me->AI()):nullptr){
-  std::string phase=spellId(CURRENT_GENERIC_SPELL)==21651||spellId(CURRENT_CHANNELED_SPELL)==21651?"opening":ai->m_preparationWaiting?"prep":me->HasAura(BB_SPELL_FOOD)||me->HasAura(BB_SPELL_DRINK)?"recovery":me->IsInCombat()?"combat":ai->m_arathiGuardAnchorValid?"guard":ai->m_arathiAdvanceValid?"advance":"idle";
-  std::ostringstream state;state<<"GMUI|ABAI|guid="<<me->GetGUID()<<" phase="<<phase<<" capture="<<ai->m_abCaptureTrace<<" captureEnd="<<ai->m_abCaptureEnd<<" hurtAt="<<ai->m_abCaptureHurtAt<<" retryAt="<<ai->m_abCaptureRetryAt<<" node="<<ai->m_arathiAdvanceNode;rows.push_back(state.str());
+  std::string phase=spellId(CURRENT_GENERIC_SPELL)==21651||spellId(CURRENT_CHANNELED_SPELL)==21651||spellId(CURRENT_GENERIC_SPELL)==23932||spellId(CURRENT_CHANNELED_SPELL)==23932?"opening":ai->m_preparationWaiting?"prep":me->HasAura(BB_SPELL_FOOD)||me->HasAura(BB_SPELL_DRINK)?"recovery":me->IsInCombat()?"combat":ai->m_arathiGuardAnchorValid?"guard":ai->m_arathiAdvanceValid?"advance":"idle";
+  std::ostringstream state;state<<"GMUI|ABAI|guid="<<me->GetGUID()<<" phase="<<phase<<" capture="<<ai->m_abCaptureTrace<<" captureEnd="<<ai->m_abCaptureEnd<<" result="<<ai->m_abCaptureResult;rows.push_back(state.str());
+  auto now=TacticalNow();std::ostringstream timing;timing<<"GMUI|ABTIMING|guid="<<me->GetGUID()<<" hurtAt="<<ai->m_abCaptureHurtAt<<" retryAt="<<ai->m_abCaptureRetryAt<<" attemptedAt="<<ai->m_abCaptureAttemptAt<<" rushMs="<<(now<ai->m_abRushUntil?ai->m_abRushUntil-now:0);rows.push_back(timing.str());
+  std::ostringstream route;route<<"GMUI|ABROUTESTATE|guid="<<me->GetGUID()<<" node="<<ai->m_arathiAdvanceNode<<" land="<<ai->m_abLandTrace<<" water="<<me->IsInWater()<<" terrainWet="<<me->GetTerrain()->IsInWater(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ());rows.push_back(route.str());
  }
  for(unsigned node=0;node<5;++node)for(unsigned state=0;state<5;++state)if(bg->IsActiveEvent(node,state)){
   auto* flag=ResolveArathiBanner(bg,me->GetMap(),node,state);auto guid=flag?flag->GetObjectGuid():ObjectGuid();
@@ -475,6 +544,7 @@ bool BattleBotAI::UpdateBattleGroundPreparation()
    if(me->GetStandState()!=UNIT_STAND_STATE_STAND)me->SetStandState(UNIT_STAND_STATE_STAND);
    m_preparationBuffDone=true;m_isBuffing=false;
   }else if(me->IsNonMeleeSpellCasted()||recovery){m_prepPhase=recovery?"recover":"buff";return true;}
+  if(bg->GetTypeID()==BATTLEGROUND_AB)m_abRushUntil=now+60000;
   m_preparationWaiting=false;m_prepPhase="released";
   if(OwnsPreparationMovement()){ClearPath();StopMoving();}return false;
  }
@@ -744,6 +814,32 @@ bool BattleBotAI::UpdateArathiGuardMovement()
     if(!me->GetVictim() && !me->IsInCombat()) { ClearPath();StopMoving();me->GetMotionMaster()->MoveIdle(); }
     return false;
 }
+bool BattleBotAI::OwnsArathiAdvanceMovement()
+{
+    auto* point=dynamic_cast<PointMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent());
+    if(!point||point->GetMovementGeneratorType()!=POINT_MOTION_TYPE||point->GetId()!=m_abAdvancePoint||(m_abAdvancePoint!=0x41424c44&&m_abAdvancePoint!=0x41424144))return false;
+    float x,y,z;point->GetDestination(x,y,z);
+    if(std::abs(x-m_abAdvanceDestination.x)>.01f||std::abs(y-m_abAdvanceDestination.y)>.01f||std::abs(z-m_abAdvanceDestination.z)>.01f)return false;
+    // Native speed changes relaunch this same owned point goal with a new spline.
+    // Adopt only its exact private ID+destination, never a foreign generator.
+    m_abLandSpline=me->movespline->GetId();return true;
+}
+
+std::vector<std::string> BattleBotAI::ArathiRouteStatus(Player* player)
+{
+    std::vector<std::string> rows;if(!player||!player->GetBattleGround()||player->GetBattleGround()->GetTypeID()!=BATTLEGROUND_AB)return rows;
+    if(player->GetMapId()!=player->GetBattleGround()->GetMapId()||player->GetInstanceId()!=player->GetBattleGround()->GetInstanceID())return rows;
+    std::ostringstream context;context<<"GMUI|ABROUTEACTOR|guid="<<player->GetGUID()<<" map="<<player->GetMapId()<<" instance="<<player->GetInstanceId();rows.push_back(context.str());
+    Position nodes[3]={{1166.79f,1200.13f,-56.7086f,0},{977.08f,1046.54f,-44.8303f,0},{806.182f,874.272f,-55.9937f,0}};
+    for(auto pair:{std::make_pair(1u,0u),std::make_pair(0u,1u),std::make_pair(1u,2u),std::make_pair(2u,1u)})for(bool land:{false,true}){
+        auto from=nodes[pair.first],to=nodes[pair.second];PathInfo path(player);path.ExcludeSteepSlopes();if(land)path.ExcludeLiquids();
+        bool calculated=path.calculate(Movement::Vector3{from.x,from.y,from.z},Movement::Vector3{to.x,to.y,to.z});
+        std::ostringstream out;out<<"GMUI|ABROUTE|from="<<pair.first<<" to="<<pair.second<<" filter="<<(land?"land":"native")<<" calculated="<<calculated<<" type="<<uint32(path.getPathType())<<" length="<<(path.getPath().size()>1?path.Length():0)<<" points="<<path.getPath().size()<<" dry="<<ArathiDryPath(player,path.getPath(),false,0);rows.push_back(out.str());
+    }
+    bool wet=player->GetTerrain()->IsInWater(player->GetPositionX(),player->GetPositionY(),player->GetPositionZ());Position goal;float limit=20;bool found=wet&&ArathiEgress(player,nodes[1],goal,limit);
+    PathInfo escape(player);escape.ExcludeSteepSlopes();bool escapeCalculated=found&&escape.calculate(goal.x,goal.y,goal.z);
+    std::ostringstream out;out<<"GMUI|ABEGRESS|wetStart="<<wet<<" found="<<found<<" mode="<<(limit<=20?"bounded20":"native_first_dry")<<" prefixLimit="<<limit<<" type="<<uint32(escape.getPathType())<<" length="<<(escape.getPath().size()>1?escape.Length():0)<<" safe="<<(escapeCalculated&&escape.getPathType()==PATHFIND_NORMAL&&ArathiDryPath(player,escape.getPath(),true,limit))<<" x="<<(found?goal.x:0)<<" y="<<(found?goal.y:0)<<" z="<<(found?goal.z:0);rows.push_back(out.str());return rows;
+}
 bool BattleBotAI::TryCaptureArathiFlag()
 {
  using namespace BattleBotTactics;
@@ -764,13 +860,13 @@ bool BattleBotAI::TryCaptureArathiFlag()
   if(state==1+team||state==3+team||!bg->IsActiveEvent(node,state))continue;
   auto* flag=ResolveArathiBanner(bg,me->GetMap(),node,state);auto flagGuid=flag?flag->GetObjectGuid():ObjectGuid();
   if(!flag||!flag->isSpawned()||flag->GetGoState()!=GO_STATE_READY||!flag->IsAtInteractDistance(me)||me->GetReactionTo(flag)<REP_NEUTRAL)continue;
-  AbCaptureRisk risk;risk.healer=GetRole()==ROLE_HEALER;risk.combat=me->IsInCombat();risk.threatened=!me->GetAttackers().empty();
+  AbCaptureRisk risk;risk.healer=GetRole()==ROLE_HEALER;risk.combat=me->IsInCombat();risk.threatened=false;
   risk.periodic=me->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE)||me->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE_PERCENT)||me->HasAuraType(SPELL_AURA_PERIODIC_LEECH);
   risk.recentDamage=m_abCaptureHurtAt&&now-m_abCaptureHurtAt<3000;
   std::list<Unit*> enemies;me->GetEnemyListInRadiusAround(me,40,enemies);
   for(Unit* enemy:enemies)if(enemy->IsAlive()&&me->IsValidAttackTarget(enemy)&&enemy->IsVisibleForOrDetect(me,me,false)&&me->IsWithinLOSInMap(enemy)){
-   ++risk.enemies;
-   if(Spell* cast=enemy->GetCurrentSpell(CURRENT_GENERIC_SPELL))if(cast->m_spellInfo->Id==21651)risk.threatened=true;
+   ++risk.enemies;if(Threatens(enemy,me))risk.threatened=true;
+   for(CurrentSpellTypes lane:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})if(IsArathiOpening(me,enemy,enemy->GetCurrentSpell(lane)))risk.threatened=true;
   }
   std::list<Player*> local;me->GetAlivePlayerListInRange(me,local,40);
   uint64 best=0;
@@ -790,10 +886,12 @@ bool BattleBotAI::TryCaptureArathiFlag()
   {std::lock_guard<std::mutex> lock(arathiGuardMutex);auto& lease=arathiGuards[key].capture[node];
    if(!AbClaimCapture(lease,me->GetGUID(),flagGuid.GetRawValue(),now))return false;
   }
+  me->RemoveAurasDueToSpell(BB_SPELL_FOOD);me->RemoveAurasDueToSpell(BB_SPELL_DRINK);
+  me->SetStandState(UNIT_STAND_STATE_STAND);m_isBuffing=false;
   ClearPath();StopMoving();me->AttackStop();me->InterruptSpell(CURRENT_AUTOREPEAT_SPELL,true); // no CombatStop: native combat and incoming damage remain authoritative.
   me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
   if(me->IsInDisallowedMountForm())me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
-  SpellCastResult result=me->CastSpell(flag,21651,false);m_abCaptureTrace="native_"+std::to_string(uint32(result));
+  m_abCaptureAttemptAt=now;SpellCastResult result=me->CastSpell(flag,21651,false);m_abCaptureResult=int32(result);m_abCaptureTrace="native_"+std::to_string(uint32(result));
   if(result==SPELL_CAST_OK){m_abCaptureEnd="pending_unobserved";m_abCaptureActiveFlag=flagGuid.GetRawValue();return true;}
   {std::lock_guard<std::mutex> lock(arathiGuardMutex);auto& lease=arathiGuards[key].capture[node];if(lease.owner==me->GetGUID())lease={};}
   m_abCaptureRetryAt=now+3000;return false;
@@ -833,6 +931,8 @@ bool BattleBotAI::UpdateArathiAdvanceMovement()
     // Assigned defenders never enter the old follow/random-route fallback.
     if(m_arathiGuardAnchorValid)return true;
     if(me->IsNonMeleeSpellCasted() || me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE))return true;
+    auto currentMotion=me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+    if(currentMotion!=IDLE_MOTION_TYPE&&currentMotion!=CHASE_MOTION_TYPE&&currentMotion!=FOLLOW_MOTION_TYPE&&!OwnsArathiAdvanceMovement()){m_abLandTrace="foreign_motion";return true;}
     static Position const authored[5]={{1169.52f,1198.71f,-56.2742f,0},{978.122f,1043.87f,-44.4682f,0},{803.826f,874.909f,-55.2547f,0},{857.674f,1146.16f,11.529f,0},{1145.14f,849.895f,-110.523f,0}};
     std::array<AbState,5> states;std::array<Position,5> goals;std::array<ObjectGuid,5> flags;
     unsigned friendly=BattleGround::GetTeamIndexByTeamId(me->GetBGTeam());
@@ -859,7 +959,7 @@ bool BattleBotAI::UpdateArathiAdvanceMovement()
          shared.touched=now;side=shared.side;
         }
         int next=(!m_abOpeningComplete&&m_abOpeningNode>=0&&!AbSecured(states[m_abOpeningNode])&&std::isfinite(costs[m_abOpeningNode]))?m_abOpeningNode:AbAdvanceNode(me->GetBGTeam()==ALLIANCE,states,costs,side);
-        if(next!=m_arathiAdvanceNode){ClearPath();StopMoving();m_arathiMoveAt=0;}
+        if(next!=m_arathiAdvanceNode){if(OwnsArathiAdvanceMovement()){ClearPath();StopMoving();}m_arathiMoveAt=0;m_abLandRoute=false;m_abLandViaValid=false;}
         m_arathiAdvanceNode=next;m_arathiAdvanceValid=true;
         // All five secured: a central reserve still responds to nearby combat.
         m_arathiAdvanceGoal=next>=0?goals[next]:authored[1];m_arathiPlanAt=now+5000;
@@ -868,6 +968,10 @@ bool BattleBotAI::UpdateArathiAdvanceMovement()
     if(TryCaptureArathiFlag())return true;
     if(Unit* target=SelectTacticalTarget()){if(me->GetVictim()!=target)AttackStart(target);return true;}
     if(me->GetVictim())StopTacticalAttack(me);
+    // Target selection has rejected the old combat/follow purpose. A moving
+    // obsolete chase can keep making progress forever, so do not wait for stall.
+    auto obsoleteMotion=me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+    if(obsoleteMotion==CHASE_MOTION_TYPE||obsoleteMotion==FOLLOW_MOTION_TYPE){ClearPath();StopMoving();m_arathiMoveAt=0;m_arathiProgressAt=0;}
     float distance=me->GetDistance(m_arathiAdvanceGoal);
     if(m_arathiAdvanceNode>=0 && distance<=INTERACTION_DISTANCE){
         ClearPath();StopMoving();
@@ -878,12 +982,55 @@ bool BattleBotAI::UpdateArathiAdvanceMovement()
     if(distance>25 && UseMount())return true;
     bool refresh=BattleBotTactics::RouteNeedsRefresh(me->IsMoving(),me->GetDistance(m_arathiProgress),m_arathiProgressAt?now-m_arathiProgressAt:0);
     if(m_arathiProgressAt && now-m_arathiProgressAt>=6000){m_arathiProgress=me->GetPosition();m_arathiProgressAt=now;}
+    // Keep the BS/home corridor on real land navigation; never change a speed or pose.
+    bool home=m_arathiAdvanceNode==0||m_arathiAdvanceNode==2;
+    bool fromHome=me->GetDistance(authored[0])<180||me->GetDistance(authored[2])<180;
+    if(!m_abLandRoute&&((home&&me->GetDistance(authored[1])<250)||(m_arathiAdvanceNode==1&&fromHome))){m_abLandRoute=true;m_abLandEscape=me->GetTerrain()->IsInWater(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ());}
+    m_abLandEscape=m_abLandRoute&&me->GetTerrain()->IsInWater(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ());
+    if(!m_abLandEscape)m_abLandEscapeLimit=20;
+    auto dry=[&](Movement::PointsArray const& points){return ArathiDryPath(me,points,m_abLandEscape,m_abLandEscapeLimit);};
+    auto* point=dynamic_cast<PointMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent());
+    if(m_abLandRoute&&point&&point->GetId()==0x41424c44&&me->movespline->GetId()==m_abLandSpline&&!me->movespline->Finalized()){
+        Movement::PointsArray remaining;auto current=me->movespline->ComputePosition();remaining.push_back({current.x,current.y,current.z});
+        for(int32 i=me->movespline->_currentSplineIdx()+1;i<=int32(me->movespline->CountSplinePoints());++i)remaining.push_back(me->movespline->GetPoint(i));
+        if(!dry(remaining)){ClearPath();StopMoving();m_abLandTrace="actual_wet_replan";m_arathiMoveAt=now+1000;return true;}
+    }
+    if(m_abLandViaValid&&me->GetDistance(m_abLandVia)<4){m_abLandViaValid=false;m_arathiMoveAt=0;refresh=true;}
     if(refresh && now>=m_arathiMoveAt){
-        PathInfo path(me);path.calculate(m_arathiAdvanceGoal.x,m_arathiAdvanceGoal.y,m_arathiAdvanceGoal.z);
-        if(path.getPathType()==PATHFIND_NORMAL){
-            ClearPath();StopMoving();me->GetMotionMaster()->MovePoint(0,m_arathiAdvanceGoal.x,m_arathiAdvanceGoal.y,m_arathiAdvanceGoal.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);
-            m_arathiProgress=me->GetPosition();m_arathiProgressAt=now;
+        auto motion=me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+        if(motion!=IDLE_MOTION_TYPE&&motion!=CHASE_MOTION_TYPE&&motion!=FOLLOW_MOTION_TYPE&&!OwnsArathiAdvanceMovement()){m_abLandTrace="foreign_motion";return true;}
+        Position moveGoal=m_abLandViaValid?m_abLandVia:m_arathiAdvanceGoal;
+        if(m_abLandEscape){
+            if(!ArathiEgress(me,m_arathiAdvanceGoal,moveGoal,m_abLandEscapeLimit)){m_abLandTrace="native_egress_unavailable";m_arathiMoveAt=now+5000;return false;}
+            m_abLandVia=moveGoal;m_abLandViaValid=true;
         }
+        PathInfo path(me);path.ExcludeSteepSlopes();if(m_abLandRoute&&!m_abLandEscape)path.ExcludeLiquids();
+        bool valid=path.calculate(moveGoal.x,moveGoal.y,moveGoal.z)&&path.getPathType()==PATHFIND_NORMAL&&(!m_abLandRoute||dry(path.getPath()));
+        if(!valid&&m_abLandRoute&&!m_abLandEscape&&!m_abLandViaValid){
+            float dx=m_arathiAdvanceGoal.x-me->GetPositionX(),dy=m_arathiAdvanceGoal.y-me->GetPositionY(),length=std::sqrt(dx*dx+dy*dy),best=std::numeric_limits<float>::infinity();
+            if(length>1)for(float offset:{35.f,-35.f,70.f,-70.f}){
+                float x=(m_arathiAdvanceGoal.x+me->GetPositionX())*.5f-dy/length*offset,y=(m_arathiAdvanceGoal.y+me->GetPositionY())*.5f+dx/length*offset,z;
+                float px,py;if(!me->GetRandomPoint(x,y,me->GetPositionZ(),2,px,py,z)||me->GetTerrain()->IsInWater(px,py,z))continue;
+                PathInfo first(me),second(me);first.ExcludeSteepSlopes();first.ExcludeLiquids();second.ExcludeSteepSlopes();second.ExcludeLiquids();
+                if(!first.calculate(px,py,z)||first.getPathType()!=PATHFIND_NORMAL||!dry(first.getPath()))continue;
+                if(!second.calculate(Movement::Vector3{px,py,z},Movement::Vector3{m_arathiAdvanceGoal.x,m_arathiAdvanceGoal.y,m_arathiAdvanceGoal.z})||second.getPathType()!=PATHFIND_NORMAL||!dry(second.getPath()))continue;
+                float total=first.Length()+second.Length();if(total<best&&total<=length*2.5f+40){best=total;moveGoal={px,py,z,0};m_abLandVia=moveGoal;m_abLandViaValid=true;}
+            }
+            if(m_abLandViaValid)valid=path.calculate(moveGoal.x,moveGoal.y,moveGoal.z)&&path.getPathType()==PATHFIND_NORMAL&&dry(path.getPath());
+        }
+        if(valid){
+            ClearPath();StopMoving();
+            m_abAdvancePoint=m_abLandRoute?0x41424c44:0x41424144;m_abAdvanceDestination=moveGoal;
+            me->GetMotionMaster()->MovePoint(m_abAdvancePoint,moveGoal.x,moveGoal.y,moveGoal.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES|(m_abLandRoute&&!m_abLandEscape?MOVE_EXCLUDE_LIQUID:0));
+            m_abLandSpline=me->movespline->GetId();m_abLandTrace=m_abLandEscape?(m_abLandEscapeLimit<=20?"egress20":"native_egress"):m_abLandRoute?(m_abLandViaValid?"dry_via":"dry_direct"):"native";
+            if(m_abLandRoute&&(!me->movespline->Initialized()||me->movespline->Finalized()))m_abLandTrace="launch_no_motion";
+            if(m_abLandRoute&&me->movespline->Initialized()&&!me->movespline->Finalized()){
+                Movement::PointsArray actual;auto current=me->movespline->ComputePosition();actual.push_back({current.x,current.y,current.z});
+                for(int32 i=me->movespline->_currentSplineIdx()+1;i<=int32(me->movespline->CountSplinePoints());++i)actual.push_back(me->movespline->GetPoint(i));
+                if(!dry(actual)){ClearPath();StopMoving();m_abLandTrace="launch_wet_rejected";}
+            }
+            m_arathiProgress=me->GetPosition();m_arathiProgressAt=now;
+        }else {m_abLandTrace="no_dry_path";m_abLandViaValid=false;if(m_abLandRoute&&point&&point->GetId()==0x41424c44&&me->movespline->GetId()==m_abLandSpline){ClearPath();StopMoving();}}
         m_arathiMoveAt=now+5000;
     }
     return true;
@@ -918,19 +1065,11 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
     if(bg->GetTypeID()==BATTLEGROUND_AV && target->IsPlayer())
         for(CurrentSpellTypes type:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})if(Spell* spell=target->GetCurrentSpell(type))if(spell->m_spellInfo->Id==21651)capper=true;
     if(bg->GetTypeID()==BATTLEGROUND_AB && target->IsPlayer())
-    {
-        for(CurrentSpellTypes type:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})
-            if(Spell* spell=target->GetCurrentSpell(type))
-                if(spell->m_spellInfo->Id==21651 || spell->m_spellInfo->HasEffect(SPELL_EFFECT_OPEN_LOCK))
-                    if(GameObject* go=me->GetMap()->GetGameObject(spell->m_targets.getGOTargetGuid()))
-                    {
-                        auto event=sBattleGroundMgr.GetGameObjectEventIndex(go->GetGUIDLow());
-                        if(event.event1<BG_AB_NODES_MAX && go->GetGOInfo()->type==GAMEOBJECT_TYPE_BUTTON && go->GetGOInfo()->button.noDamageImmune)capper=true;
-                    }
-    }
+        for(CurrentSpellTypes lane:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})
+            if(IsArathiOpening(me,target,target->GetCurrentSpell(lane)))capper=true;
     if(bg->GetTypeID()==BATTLEGROUND_WS && m_wsgGoalValid &&
         !BattleBotTactics::WsgObjectiveCombatAllowed(m_wsgTask,target->GetDistance(m_wsgGoal),me->GetDistance(m_wsgGoal),Threatens(target,me)))return false;
-    if(bg->GetTypeID()==BATTLEGROUND_AB && !m_arathiGuardAnchorValid && m_arathiAdvanceValid && !BattleBotTactics::AbAdvanceAttackAllowed(target->GetDistance(m_arathiAdvanceGoal),Threatens(target,me)))return false;
+    if(bg->GetTypeID()==BATTLEGROUND_AB && !capper && !m_arathiGuardAnchorValid && m_arathiAdvanceValid && !BattleBotTactics::AbAdvanceAttackAllowed(target->GetDistance(m_arathiAdvanceGoal),Threatens(target,me)))return false;
     rank.guid=target->GetObjectGuid().GetRawValue();
     rank.playerBody=target->IsPlayer();
     rank.tier=bg->GetTypeID()!=BATTLEGROUND_WS ? (capper ? 0 : humanThreat ? 1 : 2) : BattleBotTactics::WsgPriority(enemyCarrier,carrierThreat,humanThreat);
@@ -1339,6 +1478,8 @@ void BattleBotAI::OnEnterBattleGround()
     m_wsgOpeningDone=false;
     RefreshWarsongTask();
 
+    m_abRushUntil=0;
+    m_abCaptureResult=-1;m_abCaptureAttemptAt=0;m_abCaptureTrace="none";m_abCaptureEnd="unobserved";
     m_abCaptureHealth=0;m_abCaptureHurtAt=0;m_abCaptureRetryAt=0;m_abCaptureActiveFlag=0;
     m_preparationWaiting=false;m_preparationBuffDone=false;m_preparationAt=0;m_preparationMoveAt=0;m_preparationQuiet=0;
     m_prepSpreadArrived=false;m_prepConverge=false;m_prepGoalReady=false;m_prepCandidates.clear();m_prepCandidate=0;m_prepGeneration=0;m_prepMoves=0;m_prepAttempts=0;m_prepSpline=0;m_prepPoint=0;m_prepNextIdle=0;m_prepPhase="idle";m_prepReject="none";
@@ -1357,6 +1498,7 @@ void BattleBotAI::OnLeaveBattleGround()
 {
     BattleBotPolicyRuntime::Forget(*this);
     m_preparationWaiting=false;m_preparationBuffDone=false;m_preparationAt=0;m_abOpeningNode=-1;m_abOpeningComplete=false;
+    m_abLandRoute=false;m_abLandViaValid=false;m_abLandEscape=false;m_abLandSpline=0;m_abAdvancePoint=0;m_abLandTrace="none";
     m_arathiAdvanceNode=-1;m_arathiAdvanceValid=false;m_arathiPlanAt=0;m_arathiMoveAt=0;m_arathiProgressAt=0;
     m_arathiGuardNode=-1;m_arathiGuardAnchorValid=false;
     m_wsgGoalValid=false;m_wsgTravel=false;m_wsgCarrier.Clear();
@@ -1393,7 +1535,7 @@ void BattleBotAI::UpdateAI(uint32 const diff)
     // Incoming damage/control is still processed by the native Spell system.
     if(m_initialized&&botEntry&&!botEntry->requestRemoval&&me&&me->IsInWorld()&&!me->IsBeingTeleported()&&me->IsAlive()&&me->GetBattleGround()&&me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AB&&me->GetBattleGround()->GetStatus()==STATUS_IN_PROGRESS)
         for(CurrentSpellTypes lane:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})
-            if(Spell* opening=me->GetCurrentSpell(lane))if(opening->m_spellInfo->Id==21651)return;
+            if(Spell* opening=me->GetCurrentSpell(lane))if(opening->m_spellInfo->Id==21651||opening->m_spellInfo->Id==23932||IsArathiOpening(me,me,opening))return;
     m_updateTimer.Update(diff);
     if(BattleBotPolicyRuntime::Tick(*this,true))return;
     if (m_updateTimer.Passed())
@@ -1568,7 +1710,8 @@ void BattleBotAI::UpdateAI(uint32 const diff)
         if (m_wasDead)
         {
             m_wasDead = false;
-            m_arathiPlanAt=0;m_arathiMoveAt=0;m_arathiProgressAt=0;m_arathiAdvanceValid=false;
+            m_arathiPlanAt=0;m_arathiMoveAt=0;m_arathiProgressAt=0;m_arathiAdvanceValid=false;m_abLandRoute=false;m_abLandViaValid=false;m_abLandEscape=false;m_abAdvancePoint=0;
+            if(me->GetBattleGround()&&me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AB)m_abOpeningComplete=true; // Rejoining uses home/BS/side priorities, not the initial lane assignment.
             OnJustRevived();
             return;
         }
@@ -1635,7 +1778,7 @@ void BattleBotAI::UpdateAI(uint32 const diff)
 
     // A non-defender with safe travel resources advances before the legacy buff/rest loop.
     // Critical recovery remains possible; capture itself already owns the earliest action lane.
-    if(me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AB&&BattleBotTactics::AbAdvanceBeforeRecovery(m_arathiGuardAnchorValid,me->IsInCombat(),me->GetHealthPercent(),me->GetPowerPercent(POWER_MANA),me->GetMaxPower(POWER_MANA)>0)&&!SelectTacticalTarget())
+    if(me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AB&&BattleBotTactics::AbAdvanceBeforeRecovery(m_arathiGuardAnchorValid,me->IsInCombat(),me->GetHealthPercent(),me->GetPowerPercent(POWER_MANA),me->GetMaxPower(POWER_MANA)>0,TacticalNow()<m_abRushUntil&&!m_abOpeningComplete&&(!m_arathiAdvanceValid||me->GetDistance(m_arathiAdvanceGoal)>INTERACTION_DISTANCE))&&!SelectTacticalTarget())
         if(UpdateArathiAdvanceMovement())return;
 
     if (!me->IsInCombat())

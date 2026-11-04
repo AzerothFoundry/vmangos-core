@@ -203,6 +203,14 @@ int main()
     assert(!AbAdvanceBeforeRecovery(false,true,100,100,true));
     assert(!AbAdvanceBeforeRecovery(false,false,34,100,true));assert(!AbAdvanceBeforeRecovery(false,false,100,14,true));
     assert(AbAdvanceBeforeRecovery(false,false,100,0,false));assert(!AbAdvanceBeforeRecovery(false,false,NAN,100,true));
+    bool seenDry=true;float wetPrefix=0;assert(AbLandSample(false,seenDry,wetPrefix,3));assert(!AbLandSample(true,seenDry,wetPrefix,3));
+    seenDry=false;wetPrefix=0;assert(AbLandSample(true,seenDry,wetPrefix,10));assert(AbLandSample(false,seenDry,wetPrefix,3));assert(!AbLandSample(true,seenDry,wetPrefix,1));
+    seenDry=false;wetPrefix=0;assert(!AbLandSample(true,seenDry,wetPrefix,21));assert(!AbLandSample(false,seenDry,wetPrefix,NAN));
+    seenDry=false;wetPrefix=0;assert(AbLandSample(true,seenDry,wetPrefix,30,40));assert(AbLandSample(false,seenDry,wetPrefix,3,40));assert(!AbLandSample(true,seenDry,wetPrefix,1,40));
+    assert(AbAdvanceBeforeRecovery(false,false,100,0,true,true)); // opening travel is zero-mana legal
+    assert(!AbAdvanceBeforeRecovery(false,false,100,0,true,false));
+    assert(!AbAdvanceBeforeRecovery(true,false,100,0,true,true));
+    assert(!AbAdvanceBeforeRecovery(false,false,34,0,true,true));
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);

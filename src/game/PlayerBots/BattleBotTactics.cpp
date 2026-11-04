@@ -115,8 +115,15 @@ bool AbClaimCapture(AbCaptureLease& lease,uint64_t owner,uint64_t flag,uint64_t 
 }
 bool AbCaptureCandidateReady(uint64_t now,uint64_t retryAt,uint64_t hurtAt)
 {return now>=retryAt&&(!hurtAt||(now>=hurtAt&&now-hurtAt>=3000));}
-bool AbAdvanceBeforeRecovery(bool guard,bool combat,float health,float mana,bool usesMana)
-{return !guard&&!combat&&std::isfinite(health)&&health>=35&&(!usesMana||(std::isfinite(mana)&&mana>=15));}
+bool AbLandSample(bool wet,bool& drySeen,float& prefixWet,float step,float limit)
+{
+ if(!std::isfinite(step)||step<0||!std::isfinite(limit)||limit<0)return false;
+ if(!wet){drySeen=true;return true;}
+ if(drySeen)return false;
+ prefixWet+=step;return prefixWet<=limit;
+}
+bool AbAdvanceBeforeRecovery(bool guard,bool combat,float health,float mana,bool usesMana,bool openingRush)
+{return !guard&&!combat&&std::isfinite(health)&&health>=35&&(!usesMana||openingRush||(std::isfinite(mana)&&mana>=15));}
 bool AbCaptureOpportunity(AbCaptureRisk const& r)
 {
  if(r.threatened||r.periodic||r.recentDamage)return false;
