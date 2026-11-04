@@ -17,9 +17,9 @@ inline double Weight(Candidate const& c,Id now){
 inline void Forget(Commitment& s){s.task=0;s.event=0;s.candidate=0;s.until=0;}
 // Candidates must already be constructed from legal observed information/native
 // paths. This layer has no world pointers and cannot authorize hidden knowledge.
-inline Id Choose(Commitment& s,Id actor,Id task,Id event,Id now,Id holdMs,std::vector<Candidate> const& candidates,bool completed=false){
+inline Id Choose(Commitment& s,Id actor,Id task,Id event,Id now,Id holdMs,std::vector<Candidate> const& candidates,bool completed=false,bool preserveValid=false){
  if(completed){Forget(s);return 0;}
- if(s.task==task&&s.event==event&&now<s.until)for(auto const& c:candidates)if(c.id==s.candidate&&Weight(c,now)>0)return c.id;
+ if(s.task==task&&s.event==event&&(now<s.until||preserveValid))for(auto const& c:candidates)if(c.id==s.candidate&&Weight(c,now)>0)return c.id;
  s.task=task;s.event=event;s.candidate=0;s.until=now+holdMs;
  double total=0;for(auto const& c:candidates)total+=Weight(c,now);
  if(!(total>0)||!std::isfinite(total))return 0;

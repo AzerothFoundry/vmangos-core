@@ -10,6 +10,10 @@ int main(){
  for(auto& row:c)if(row.id==state.candidate)row.reachable=false;
  Choose(state,10,1,2,201,4000,c);assert(state.draws==3);
  assert(Choose(state,10,1,2,202,4000,c,true)==0&&state.candidate==0);
+ Commitment hold;std::vector<Candidate> anchors{{1,1,1,0,0,true,100000},{2,1,1,0,0,true,100000}};
+ auto anchor=Choose(hold,1,1,1,100,5000,anchors,false,true);assert(anchor);
+ assert(Choose(hold,1,1,1,10000,5000,anchors,false,true)==anchor&&hold.draws==1);
+ Choose(hold,1,1,2,10001,5000,anchors,false,true);assert(hold.draws==2); // pressure/flag event always breaks hold
  assert(!CanLeaveGuard(true,false)&&CanLeaveGuard(true,true)&&CanLeaveGuard(false,false));
  assert(CanExecute({0,0,Execution::Shared},10,100));assert(CanExecute({10,101,Execution::SingleOwner},10,100));assert(!CanExecute({10,100,Execution::SingleOwner},10,100));assert(!CanExecute({11,101,Execution::SingleOwner},10,100));
  assert(ObservationFresh(100,3100,3000)&&!ObservationFresh(100,3101,3000)&&!ObservationFresh(0,100,3000));

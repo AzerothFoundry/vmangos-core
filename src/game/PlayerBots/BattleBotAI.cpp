@@ -537,7 +537,7 @@ bool BattleBotAI::UpdateBattleGroundPreparation()
   if(bg->GetStatus()!=STATUS_IN_PROGRESS)return true;
   auto* door=me->GetMap()->GetGameObject(ObjectGuid(HIGHGUID_GAMEOBJECT,gate.entry,gate.guid));
   if(bg->IsActiveEvent(BG_EVENT_GHOST_GATE,0)||(door&&door->GetGoState()==GO_STATE_READY)){m_prepPhase="gate_wait";return true;}
-  if(bg->GetTypeID()==BATTLEGROUND_AB){
+  if(bg->GetTypeID()==BATTLEGROUND_AB||bg->GetTypeID()==BATTLEGROUND_WS){
    // Doors are open: only cancel our preparation activity, never an objective/heal/control.
    if(Spell* cast=me->GetCurrentSpell(CURRENT_GENERIC_SPELL))if(m_preparationUpdating||m_preparationTriedSpell||m_isBuffing)if(cast->m_spellInfo->IsPositiveSpell()&&!cast->m_spellInfo->IsHealSpell())me->InterruptSpell(CURRENT_GENERIC_SPELL,true);
    me->RemoveAurasDueToSpell(BB_SPELL_FOOD);me->RemoveAurasDueToSpell(BB_SPELL_DRINK);
@@ -622,87 +622,153 @@ bool BattleBotAI::UpdateBattleGroundPreparation()
  return true;
 }
 
+namespace {
+struct WsgPlace {uint64 id;Position point;float benefit;};
+std::vector<WsgPlace> WsgWaitPlaces(bool alliance,bool pressed){
+    // These are independently authored route points for each faction. Runtime
+    // normal-nav and threat/healer LOS checks are mandatory, never mirrored XYZ.
+    if(alliance)return pressed?std::vector<WsgPlace>{{11,{1484.42f,1396.69f,346.117f,0},4},{12,{1471.86f,1456.65f,342.794f,0},2}}:
+        std::vector<WsgPlace>{{1,{1503.73f,1457.67f,373.684f,0},6},{2,{1492.61f,1494.72f,373.721f,0},5},{3,WS_FLAG_POS_ALLIANCE,1}};
+    return pressed?std::vector<WsgPlace>{{11,{951.188f,1520.99f,356.377f,0},4},{12,{981.948f,1459.07f,336.154f,0},2}}:
+        std::vector<WsgPlace>{{1,{956.972f,1459.48f,367.291f,0},6},{2,{978.632f,1430.71f,367.125f,0},5},{3,WS_FLAG_POS_HORDE,1}};
+}
+bool WsgSeen(Player* observer,Unit* unit){return unit&&unit->IsAlive()&&unit->IsInWorld()&&unit->GetMap()==observer->GetMap()&&observer->IsWithinDistInMap(unit,80)&&unit->IsVisibleForOrDetect(observer,observer,false)&&observer->IsWithinLOSInMap(unit);}
+}
+std::string BattleBotAI::WarsongStatus() const
+{
+    std::ostringstream out;out<<"scenario="<<m_wsgScenario<<" task="<<uint32(m_wsgTask)<<" squad="<<uint32(m_wsgSquad)<<" choice="<<m_wsgChoice.candidate<<" draws="<<m_wsgChoice.draws<<" until="<<m_wsgChoice.until<<" enemySeen="<<m_wsgEnemySeenAt<<" move="<<m_wsgMotionReason;return out.str();
+}
+bool BattleBotAI::OwnsLegacyWaypointMovement() const
+{
+    auto* point=dynamic_cast<PointMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent());
+    return point&&point->GetMovementGeneratorType()==POINT_MOTION_TYPE&&m_currentPath&&m_waypointTicket.pending&&point->GetId()==m_waypointTicket.pending;
+}
+bool BattleBotAI::OwnsWarsongMovement()
+{
+    auto* point=dynamic_cast<PointMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent());
+    if(!point||point->GetMovementGeneratorType()!=POINT_MOTION_TYPE||point->GetId()!=0x5753474f)return false;
+    float x,y,z;point->GetDestination(x,y,z);if(std::abs(x-m_wsgMotionGoal.x)>.01f||std::abs(y-m_wsgMotionGoal.y)>.01f||std::abs(z-m_wsgMotionGoal.z)>.01f)return false;
+    m_wsgMotionSpline=me->movespline->GetId();return true;
+}
+std::vector<std::string> BattleBotAI::WarsongRouteStatus(Player* actor)
+{
+    std::vector<std::string> rows;if(!actor||!actor->GetBattleGround()||actor->GetBattleGround()->GetTypeID()!=BATTLEGROUND_WS)return rows;
+    for(bool alliance:{true,false})for(bool pressed:{false,true})for(auto const& place:WsgWaitPlaces(alliance,pressed)){
+        Position start=alliance?WS_FLAG_POS_ALLIANCE:WS_FLAG_POS_HORDE;PathInfo path(actor);path.ExcludeSteepSlopes();
+        bool ok=path.calculate(Movement::Vector3{start.x,start.y,start.z},Movement::Vector3{place.point.x,place.point.y,place.point.z});
+        std::ostringstream out;out<<"GMUI|WSGROUTE|team="<<(alliance?469:67)<<" pressed="<<pressed<<" id="<<place.id<<" calculated="<<ok<<" type="<<uint32(path.getPathType())<<" length="<<(path.getPath().size()>1?path.Length():0)<<" x="<<place.point.x<<" y="<<place.point.y<<" z="<<place.point.z;rows.push_back(out.str());
+    }
+    for(bool alliance:{true,false}){
+        Position exits[2]={alliance?Position{1510.502f,1493.385f,351.995f,0}:Position{944.981f,1423.478f,345.434f,0},alliance?Position{1415.33f,1554.79f,343.156f,0}:Position{1029.14f,1387.49f,340.836f,0}};
+        for(unsigned scenario=0;scenario<2;++scenario){auto start=exits[scenario];Position dest{1233.88f,1476.29f,308.015f,0};PathInfo route(actor);route.ExcludeSteepSlopes();bool ok=route.calculate(Movement::Vector3{start.x,start.y,start.z},Movement::Vector3{dest.x,dest.y,dest.z});
+            std::ostringstream out;out<<"GMUI|WSGEXIT|team="<<(alliance?469:67)<<" scene="<<(scenario?"revive":"opening")<<" normal="<<(ok&&route.getPathType()==PATHFIND_NORMAL)<<" length="<<(route.getPath().size()>1?route.Length():0)<<" outdoors="<<actor->GetTerrain()->IsOutdoors(start.x,start.y,start.z);rows.push_back(out.str());}
+    }
+    return rows;
+}
 void BattleBotAI::RefreshWarsongTask()
 {
-    using namespace BattleBotTactics;
-    BattleGround* bg=me ? me->GetBattleGround() : nullptr;
-    if(!bg || bg->GetTypeID()!=BATTLEGROUND_WS){m_wsgGoalValid=false;m_wsgTravel=false;return;}
-    std::vector<WsgCandidate> candidates;
-    for(auto const& entry:bg->GetPlayers())
-        if(Player* player=ObjectAccessor::FindPlayer(entry.first))
-            if(player->IsInWorld() && player->GetBattleGround()==bg && player->GetBGTeam()==me->GetBGTeam() && player->IsBot())
-                if(auto ai=player->AI() ? dynamic_cast<BattleBotAI*>(player->AI()) : nullptr)
-                    if(ai->m_initialized)candidates.push_back({player->GetObjectGuid().GetRawValue(),player->GetClass(),ai->GetRole()==ROLE_HEALER});
-    auto squads=AssignWsgSquads(candidates);
-    auto mine=squads.find(me->GetObjectGuid().GetRawValue());
-    if(mine==squads.end()){m_wsgGoalValid=false;m_wsgTravel=false;return;}
-    WsgSquad squad=mine->second;
-    auto ws=static_cast<BattleGroundWS*>(bg);
-    bool alliance=me->GetBGTeam()==ALLIANCE;
-    Team ours=alliance ? ALLIANCE : HORDE,other=alliance ? HORDE : ALLIANCE;
-    ObjectGuid ownPicker=alliance ? ws->GetAllianceFlagPickerGuid() : ws->GetHordeFlagPickerGuid();
-    ObjectGuid enemyPicker=alliance ? ws->GetHordeFlagPickerGuid() : ws->GetAllianceFlagPickerGuid();
-    Player* friendly=enemyPicker.IsEmpty() ? nullptr : ObjectAccessor::FindPlayer(enemyPicker);
-    Player* enemy=ownPicker.IsEmpty() ? nullptr : ObjectAccessor::FindPlayer(ownPicker);
-    auto valid=[bg](Player* player){return player && player->IsInWorld() && player->IsAlive() && player->GetBattleGround()==bg;};
-    bool friendValid=valid(friendly) && friendly->GetBGTeam()==ours;
-    bool enemyValid=valid(enemy) && enemy->GetBGTeam()!=ours;
-    bool ownAway=ws->GetFlagState(ours)==BG_WS_FLAG_STATE_ON_PLAYER || ws->GetFlagState(ours)==BG_WS_FLAG_STATE_ON_GROUND;
-    unsigned flagIndex=0;
-    for(auto const& entry:squads)if(entry.second==WsgSquad::Flag){if(entry.first==me->GetGUID())break;++flagIndex;}
-    WsgTask task=PlanWsgTask(squad,HasWsgFlag(me),friendValid,ownAway,flagIndex);
-    if(task==WsgTask::Escort && !WsgSupportEligible(me->GetDistance(friendly),friendly->GetPositionX()))task=WsgTask::Midfield;
-    Position goal;bool goalValid=true;ObjectGuid carrier;
-    switch(task)
-    {
-        case WsgTask::Return:goal=alliance ? WS_FLAG_POS_ALLIANCE : WS_FLAG_POS_HORDE;break;
-        case WsgTask::Escort:
-            goal=friendly->GetPosition();carrier=friendly->GetObjectGuid();break;
-        case WsgTask::Recover:
-            if(enemyValid){goal=enemy->GetPosition();carrier=enemy->GetObjectGuid();}
-            else if(GameObject* flag=me->GetMap()->GetGameObject(ws->GetDroppedFlagGuid(ours)))goal=flag->GetPosition();
-            else goalValid=false;
-            break;
-        case WsgTask::Capture:
-            goal=alliance ? WS_FLAG_POS_HORDE : WS_FLAG_POS_ALLIANCE;
-            if(GameObject* flag=me->GetMap()->GetGameObject(ws->GetDroppedFlagGuid(other)))if(flag->isSpawned())goal=flag->GetPosition();
-            break;
-        case WsgTask::Midfield:
-            // Authored tunnel-to-tunnel path points, not guessed ground heights.
-            if(GetRole()==ROLE_HEALER)goal=alliance ? Position{1250.52f,1470.94f,309.8f,0} : Position{1212.99f,1477.94f,306.929f,0};
-            else goal=Position{1233.88f,1476.29f,308.015f,0};
-            {std::list<Player*> players;me->GetAlivePlayerListInRange(me,players,90.0f);float closest=FLT_MAX;
-             for(Player* player:players)if(player->GetBattleGround()==bg && player->GetBGTeam()!=ours && std::abs(player->GetPositionX()-1233.88f)<220.0f){float d=me->GetDistance(player);if(d<closest){closest=d;goal=player->GetPosition();}}}
-            break;
+    using namespace BattleBotTactics;using namespace BattleBotObjectivePolicy;
+    BattleGround* bg=me?me->GetBattleGround():nullptr;if(!bg||bg->GetTypeID()!=BATTLEGROUND_WS){m_wsgGoalValid=false;m_wsgTravel=false;return;}
+    uint64 now=TacticalNow();std::vector<WsgCandidate> roster;
+    for(auto const& entry:bg->GetPlayers())if(Player* p=ObjectAccessor::FindPlayer(entry.first))if(p->IsInWorld()&&p->GetBattleGround()==bg&&p->GetBGTeam()==me->GetBGTeam()&&p->IsBot())if(auto* ai=p->AI()?dynamic_cast<BattleBotAI*>(p->AI()):nullptr)if(ai->m_initialized)roster.push_back({p->GetGUID(),p->GetClass(),ai->GetRole()==ROLE_HEALER});
+    auto squads=AssignWsgSquads(roster);auto mine=squads.find(me->GetGUID());if(mine==squads.end()){m_wsgGoalValid=false;return;}
+    auto squad=mine->second;auto* ws=static_cast<BattleGroundWS*>(bg);bool alliance=me->GetBGTeam()==ALLIANCE;Team ours=alliance?ALLIANCE:HORDE,other=alliance?HORDE:ALLIANCE;
+    ObjectGuid ownPicker=alliance?ws->GetAllianceFlagPickerGuid():ws->GetHordeFlagPickerGuid(),enemyPicker=alliance?ws->GetHordeFlagPickerGuid():ws->GetAllianceFlagPickerGuid();
+    Player* friendly=enemyPicker.IsEmpty()?nullptr:ObjectAccessor::FindPlayer(enemyPicker);Player* enemy=ownPicker.IsEmpty()?nullptr:ObjectAccessor::FindPlayer(ownPicker);
+    bool friendValid=friendly&&friendly->IsInWorld()&&friendly->IsAlive()&&friendly->GetBattleGround()==bg&&friendly->GetBGTeam()==ours;
+    bool enemySeen=WsgSeen(me,enemy)&&enemy->GetBGTeam()!=ours;
+    bool ownAway=ws->GetFlagState(ours)!=BG_WS_FLAG_STATE_ON_BASE;
+    if(ownPicker!=m_wsgSeenEnemy||!ownAway){m_wsgEnemySeenAt=0;m_wsgSeenEnemy.Clear();}
+    if(enemySeen&&ownAway&&me->IsValidAttackTarget(enemy)){m_wsgEnemyLast=enemy->GetPosition();m_wsgEnemySeenAt=now;m_wsgSeenEnemy=ownPicker;}
+    Position home=alliance?WS_FLAG_POS_ALLIANCE:WS_FLAG_POS_HORDE;
+    std::list<Player*> observed;me->GetAlivePlayerListInRange(me,observed,80);bool localThreat=false,pressed=false;
+    for(Player* p:observed)if(p->GetBattleGround()==bg&&p->GetBGTeam()!=ours&&WsgSeen(me,p)&&me->IsValidAttackTarget(p)){
+        if(p->GetDistance(home)<115||p->GetDistance(alliance?Position{1415.33f,1554.79f,343.156f,0}:Position{1029.14f,1387.49f,340.836f,0})<65){localThreat=true;m_wsgThreatLast=p->GetPosition();m_wsgThreatSeenAt=now;}
+        if(me->GetDistance(p)<28||Threatens(p,me))pressed=true;
     }
-    bool changed=!m_wsgGoalValid || task!=m_wsgTask || squad!=m_wsgSquad || carrier!=m_wsgCarrier;
-    m_wsgSquad=squad;m_wsgTask=task;m_wsgGoal=goal;m_wsgGoalValid=goalValid;m_wsgCarrier=carrier;
-    if(changed){m_wsgProgressAt=0;ClearPath();if(!me->IsNonMeleeSpellCasted(false,false,true)){if(me->GetVictim())StopTacticalAttack(me);StopMoving();}m_wsgTravel=false;m_wsgRepathAt=0;}
+    if(pressed)m_wsgPressureUntil=now+3000;
+    pressed=pressed||now<m_wsgPressureUntil;
+    if(!ObservationFresh(m_wsgThreatSeenAt,now,4000))m_wsgThreatSeenAt=0;
+    m_wsgLocalDefense=m_wsgRevived&&(localThreat||m_wsgThreatSeenAt!=0);
+    unsigned index=0;for(auto const& row:squads)if(row.second==WsgSquad::Flag){if(row.first==me->GetGUID())break;++index;}
+    WsgTask task=PlanWsgTask(squad,HasWsgFlag(me),friendValid,ownAway,index);
+    if(task==WsgTask::Escort&&!WsgSupportEligible(me->GetDistance(friendly),friendly->GetPositionX()))task=WsgTask::Midfield;
+    if(m_wsgLocalDefense&&!HasWsgFlag(me))task=WsgTask::Recover;
+    Position goal{};bool valid=true;ObjectGuid carrier;std::vector<WsgPlace> places;
+    if(task==WsgTask::Return){if(!ownAway){goal=home;m_wsgScenario="score_now";}else{places=WsgWaitPlaces(alliance,pressed);m_wsgScenario=pressed?"carrier_ramp_retreat":"carrier_upper_hold";}}
+    else if(task==WsgTask::Escort){goal=friendly->GetPosition();carrier=friendly->GetObjectGuid();m_wsgScenario="escort";}
+    else if(task==WsgTask::Recover){
+        if(m_wsgLocalDefense){goal=m_wsgThreatLast;m_wsgScenario="revive_defend";}
+        else if(enemySeen){goal=m_wsgEnemyLast;carrier=ownPicker;m_wsgScenario="recover_seen";}
+        else if(ObservationFresh(m_wsgEnemySeenAt,now,4000)){goal=m_wsgEnemyLast;carrier=m_wsgSeenEnemy;m_wsgScenario="recover_last_known";}
+        else if(GameObject* flag=me->GetMap()->GetGameObject(ws->GetDroppedFlagGuid(ours))){if(flag->isSpawned()&&flag->IsVisibleForInState(me,me,false)&&me->IsWithinDistInMap(flag,80)&&me->IsWithinLOSInMap(flag)){goal=flag->GetPosition();m_wsgScenario="recover_dropped";}else valid=false;}
+        else valid=false;
+        if(!valid){task=WsgTask::Midfield;valid=true;}
+    }
+    if(task==WsgTask::Capture){goal=alliance?WS_FLAG_POS_HORDE:WS_FLAG_POS_ALLIANCE;m_wsgScenario="capture";
+        if(GameObject* flag=me->GetMap()->GetGameObject(ws->GetDroppedFlagGuid(other)))if(flag->isSpawned()&&flag->IsVisibleForInState(me,me,false)&&me->IsWithinDistInMap(flag,80)&&me->IsWithinLOSInMap(flag))goal=flag->GetPosition();}
+    if(task==WsgTask::Midfield){m_wsgScenario=m_wsgRevived?"revive_midfield":"midfield";if(GetRole()==ROLE_HEALER)places={{21,alliance?Position{1250.52f,1470.94f,309.8f,0}:Position{1212.99f,1477.94f,306.929f,0},4}};else places={{21,{1233.88f,1476.29f,308.015f,0},4},{22,{1250.52f,1470.94f,309.8f,0},2},{23,{1212.99f,1477.94f,306.929f,0},2}};}
+    uint64 event=Hash(ownPicker.GetRawValue())^Hash(enemyPicker.GetRawValue())^uint64(ws->GetFlagState(ours))^uint64(ws->GetFlagState(other)<<8)^uint64(pressed<<16)^uint64(m_wsgLocalDefense<<17)^uint64(m_wsgRevived<<18);
+    uint64 previousChoice=m_wsgChoice.candidate;
+    if(!places.empty()){
+        bool evaluate=m_wsgEvaluated.empty()||m_wsgEvaluatedEvent!=event||m_wsgEvaluatedTask!=uint64(task)||now-m_wsgEvaluatedAt>=1000||me->GetDistance(m_wsgEvaluatedPosition)>=5;
+        if(evaluate){m_wsgEvaluated.clear();m_wsgEvaluatedAt=now;m_wsgEvaluatedEvent=event;m_wsgEvaluatedTask=uint64(task);m_wsgEvaluatedPosition=me->GetPosition();
+        for(auto const& place:places){PathInfo route(me);route.ExcludeSteepSlopes();bool reachable=route.calculate(place.point.x,place.point.y,place.point.z)&&route.getPathType()==PATHFIND_NORMAL&&!route.getPath().empty();
+            if(reachable){auto const& end=route.getPath().back();if(std::abs(end.z-place.point.z)>2.5f||(end-Movement::Vector3{place.point.x,place.point.y,place.point.z}).length()>4)reachable=false;}float distance=me->GetDistance(place.point);if(reachable&&route.Length()>std::max(80.f,distance*3+30))reachable=false;
+            double friendlyForce=0,enemyForce=0;bool healerLos=false,healerNearby=false;
+            for(auto const& row:bg->GetPlayers())if(Player* p=ObjectAccessor::FindPlayer(row.first))if(p->GetBGTeam()==ours&&p!=me&&p->IsAlive()&&p->IsInWorld()&&p->GetBattleGround()==bg){auto* ai=p->AI()?dynamic_cast<BattleBotAI*>(p->AI()):nullptr;if(ai&&ai->GetRole()==ROLE_HEALER&&me->IsWithinDistInMap(p,60)){healerNearby=true;if(p->GetDistance(place.point)<35&&p->IsWithinLOSAtPosition(p->GetPositionX(),p->GetPositionY(),p->GetPositionZ(),place.point.x,place.point.y,place.point.z))healerLos=true;}if(p->GetDistance(place.point)<35)friendlyForce+=p->GetHealthPercent()/100.;}
+            for(Player* p:observed)if(p->GetBGTeam()!=ours&&WsgSeen(me,p)&&me->IsValidAttackTarget(p)&&p->GetDistance(place.point)<35)enemyForce+=p->GetHealthPercent()/100.;
+            if(task==WsgTask::Return&&healerNearby&&!healerLos&&place.id!=3)reachable=false;
+            if(task==WsgTask::Return&&enemyForce>friendlyForce+1&&me->GetDistance(place.point)<20)reachable=false;
+            m_wsgEvaluated.push_back({place.id,double(place.benefit)*(healerLos?2.:1.),reachable?route.Length()/std::max(1.f,me->GetSpeed(MOVE_RUN)):0,friendlyForce,enemyForce,reachable,now+5000});
+        }
+        }
+        uint64 pick=Choose(m_wsgChoice,me->GetGUID(),uint64(task)+1,event,now,5000,m_wsgEvaluated,false,task==WsgTask::Return);
+        valid=false;for(auto const& place:places)if(place.id==pick){goal=place.point;valid=true;break;}
+        if(!valid){m_wsgScenario="blocked_nav_candidates";m_wsgMotionReason="candidate_nav_unavailable";}
+    }else {Forget(m_wsgChoice);m_wsgEvaluated.clear();}
+    bool changed=!m_wsgGoalValid||task!=m_wsgTask||squad!=m_wsgSquad||carrier!=m_wsgCarrier||event!=m_wsgScenarioEvent;
+    bool goalChanged=(previousChoice!=m_wsgChoice.candidate&&!places.empty())||(m_wsgGoalValid&&(goal.x!=m_wsgGoal.x||goal.y!=m_wsgGoal.y||goal.z!=m_wsgGoal.z)&&task==WsgTask::Return);
+    m_wsgSquad=squad;m_wsgTask=task;m_wsgGoal=goal;m_wsgGoalValid=valid;m_wsgCarrier=carrier;m_wsgOwnFlagAway=ownAway;m_wsgPressed=pressed;m_wsgScenarioEvent=event;
+    if(changed||goalChanged){bool ownMotion=OwnsWarsongMovement()||OwnsLegacyWaypointMovement();m_wsgProgressAt=0;if(!me->IsNonMeleeSpellCasted(false,false,true)){ClearPath();if(me->GetVictim())StopTacticalAttack(me);if(ownMotion)StopMoving();}m_wsgTravel=false;m_wsgRepathAt=0;}
 }
 bool BattleBotAI::StartWarsongObjective()
 {
     using namespace BattleBotTactics;
     if(!m_wsgGoalValid)return false;
+    auto motion=me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+    if(motion!=IDLE_MOTION_TYPE&&motion!=CHASE_MOTION_TYPE&&motion!=FOLLOW_MOTION_TYPE&&!OwnsWarsongMovement()){m_wsgMotionReason="foreign_motion";return true;}
     if((m_wsgTask==WsgTask::Midfield || m_wsgTask==WsgTask::Escort || m_wsgTask==WsgTask::Recover) && me->GetDistance(m_wsgGoal)<WsgStandOff(m_wsgTask,GetRole()==ROLE_HEALER,m_wsgCarrier.IsEmpty()))
     {ClearPath();StopMoving();return true;}
-    if(UseMount())return true;
+    if(UseMount()){ClearPath();return true;}
     m_wsgPathGoal=m_wsgGoal;m_wsgRepathAt=TacticalNow()+3000;
     m_wsgProgressPosition=me->GetPosition();m_wsgProgressAt=TacticalNow();
     // The authored endpoint heuristic is not a shortest-path algorithm. Objective
     // movement uses the navigation mesh, without selecting a scenic whole path.
-    me->GetMotionMaster()->MovePoint(0,m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);
+    PathInfo route(me);route.ExcludeSteepSlopes();
+    if(!route.calculate(m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z)||route.getPathType()!=PATHFIND_NORMAL||route.getPath().empty()||(route.getPath().back()-Movement::Vector3{m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z}).length()>4){m_wsgMotionReason="nav_unavailable";return false;}
+    m_wsgMotionGoal=m_wsgGoal;me->GetMotionMaster()->MovePoint(0x5753474f,m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);
+    m_wsgMotionSpline=me->movespline->GetId();m_wsgMotionReason="native_objective";
     return true;
 }
 bool BattleBotAI::UpdateWarsongMovement()
 {
     using namespace BattleBotTactics;
     BattleGround* bg=me->GetBattleGround();
-    if(!bg || bg->GetTypeID()!=BATTLEGROUND_WS || bg->GetStatus()!=STATUS_IN_PROGRESS || !m_wsgGoalValid)return false;
+    if(!bg || bg->GetTypeID()!=BATTLEGROUND_WS || bg->GetStatus()!=STATUS_IN_PROGRESS )return false;
+    auto sceneMotion=me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+    if(sceneMotion!=IDLE_MOTION_TYPE&&sceneMotion!=CHASE_MOTION_TYPE&&sceneMotion!=FOLLOW_MOTION_TYPE&&!OwnsWarsongMovement()&&!OwnsLegacyWaypointMovement()){m_wsgMotionReason="foreign_motion";return true;}
     // A late join/recovered actor already outside the flag room must not walk
     // backwards through the opening route. This route is only an opening action.
     Position home=me->GetBGTeam()==ALLIANCE ? WS_FLAG_POS_ALLIANCE : WS_FLAG_POS_HORDE;
     if(!m_wsgOpeningDone && !m_currentPath && me->GetDistance(home)>100.0f)m_wsgOpeningDone=true;
     if(!m_wsgOpeningDone && !HasWsgFlag(me)){
+        auto openingMotion=me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+        if(openingMotion!=IDLE_MOTION_TYPE&&openingMotion!=CHASE_MOTION_TYPE&&openingMotion!=FOLLOW_MOTION_TYPE&&!OwnsLegacyWaypointMovement()&&!OwnsWarsongMovement()){m_wsgMotionReason="foreign_motion";return true;}
+        if(me->IsNonMeleeSpellCasted(false,false,true)||me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE))return true;
+        // The current location decides outdoors legality; mount as soon as the
+        // ordinary cast saves journey time, not only after reaching the GY.
+        if(!me->IsMounted()&&UseMount()){ClearPath();return true;}
         Position exit=me->GetBGTeam()==ALLIANCE ? Position{1415.33f,1554.79f,343.156f,0} : Position{1029.14f,1387.49f,340.836f,0};
         if(me->GetDistance(exit)<12.0f){m_wsgOpeningDone=true;ClearPath();StopMoving();if(UseMount())return true;}
         else {
@@ -712,6 +778,7 @@ bool BattleBotAI::UpdateWarsongMovement()
             return true;
         }
     }
+    if(!m_wsgGoalValid){if(HasWsgFlag(me)){ActivateNearbyAreaTrigger();if(!me->IsNonMeleeSpellCasted(false,false,true))UpdateFlagCarrierAI();}if(OwnsWarsongMovement()){ClearPath();StopMoving();}m_wsgTravel=false;return true;}
     if(HasWsgFlag(me)){
         ActivateNearbyAreaTrigger();
         if(!HasWsgFlag(me)){m_wsgGoalValid=false;return true;}
@@ -732,9 +799,9 @@ bool BattleBotAI::UpdateWarsongMovement()
         auto now=TacticalNow();
         bool refresh=BattleBotTactics::RouteNeedsRefresh(me->IsMoving(),me->GetDistance(m_wsgProgressPosition),m_wsgProgressAt?now-m_wsgProgressAt:0);
         if(m_wsgProgressAt && now-m_wsgProgressAt>=6000){m_wsgProgressPosition=me->GetPosition();m_wsgProgressAt=now;}
-        if(refresh){ClearPath();StartWarsongObjective();}return true;
+        bool reroute=me->GetDistance(m_wsgPathGoal)>3&&((m_wsgGoal.x-m_wsgPathGoal.x)*(m_wsgGoal.x-m_wsgPathGoal.x)+(m_wsgGoal.y-m_wsgPathGoal.y)*(m_wsgGoal.y-m_wsgPathGoal.y)+(m_wsgGoal.z-m_wsgPathGoal.z)*(m_wsgGoal.z-m_wsgPathGoal.z)>9);
+        if(refresh||reroute){ClearPath();if(OwnsWarsongMovement())StopMoving();StartWarsongObjective();}return true;
     }
-    if(m_wsgTask!=WsgTask::Recover && m_wsgTask!=WsgTask::Escort && m_wsgTask!=WsgTask::Midfield){m_wsgTravel=false;return false;}
     if(me->IsNonMeleeSpellCasted(false,false,true) || me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE)){m_wsgProgressAt=0;return false;}
     // Reissue a failed navigation request even when the objective has not moved.
     // Never teleport or change the match state to recover a blocked actor.
@@ -750,8 +817,8 @@ bool BattleBotAI::UpdateWarsongMovement()
         Rank rank;if(TacticalRank(target,rank) && (rank.tier<=1 || m_wsgTask==WsgTask::Midfield) && (m_wsgTask==WsgTask::Recover || distance<=30.0f))
         {m_wsgTravel=false;return false;}
     }
-    float support=WsgStandOff(m_wsgTask,GetRole()==ROLE_HEALER,m_wsgCarrier.IsEmpty());
-    if(distance<=support){if(m_wsgTravel){ClearPath();StopMoving();}m_wsgTravel=false;return false;}
+    float support=m_wsgTask==WsgTask::Capture?2.f:WsgStandOff(m_wsgTask,GetRole()==ROLE_HEALER,m_wsgCarrier.IsEmpty());
+    if(distance<=support){if(m_wsgTravel){ClearPath();StopMoving();}m_wsgTravel=false;UpdateBattleGroundAI();return false;}
     if(me->GetVictim())StopTacticalAttack(me);
     if(!m_wsgTravel){ClearPath();StopMoving();m_wsgTravel=true;}
     if((!me->IsMoving() && !m_currentPath) || (TacticalNow()>=m_wsgRepathAt && ((m_wsgGoal.x-m_wsgPathGoal.x)*(m_wsgGoal.x-m_wsgPathGoal.x)+(m_wsgGoal.y-m_wsgPathGoal.y)*(m_wsgGoal.y-m_wsgPathGoal.y)+(m_wsgGoal.z-m_wsgPathGoal.z)*(m_wsgGoal.z-m_wsgPathGoal.z)>225.0f)))
@@ -1453,6 +1520,7 @@ void BattleBotAI::UpdateWaypointMovement()
 
 void BattleBotAI::OnJustDied()
 {
+    BattleBotObjectivePolicy::Forget(m_wsgChoice);m_wsgEvaluated.clear();m_wsgEnemySeenAt=0;m_wsgThreatSeenAt=0;m_wsgPressureUntil=0;m_wsgSeenEnemy.Clear();
     BattleBotPolicyRuntime::Forget(*this);
     ClearPath();
     if (me->GetMotionMaster()->GetCurrentMovementGeneratorType())
@@ -1462,6 +1530,7 @@ void BattleBotAI::OnJustDied()
 void BattleBotAI::OnJustRevived()
 {
     SummonPetIfNeeded();
+    if(me->GetBattleGround()&&me->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS){m_wsgRevived=true;m_wsgOpeningDone=true;BattleBotObjectivePolicy::Forget(m_wsgChoice);m_wsgGoalValid=false;RefreshWarsongTask();return;}
     if (!me->SelectRandomUnfriendlyTarget(nullptr, 30.0f))
         DoGraveyardJump();
 }
@@ -1476,6 +1545,7 @@ void BattleBotAI::OnEnterBattleGround()
         return;
 
     SummonPetIfNeeded();
+    m_wsgRevived=false;m_wsgEnemySeenAt=0;m_wsgThreatSeenAt=0;m_wsgPressureUntil=0;m_wsgSeenEnemy.Clear();m_wsgScenarioEvent=0;m_wsgEvaluated.clear();BattleBotObjectivePolicy::Forget(m_wsgChoice);
     m_wsgOpeningDone=false;
     RefreshWarsongTask();
 
@@ -1502,7 +1572,7 @@ void BattleBotAI::OnLeaveBattleGround()
     m_abLandRoute=false;m_abLandViaValid=false;m_abLandEscape=false;m_abLandSpline=0;m_abAdvancePoint=0;m_abLandTrace="none";
     m_arathiAdvanceNode=-1;m_arathiAdvanceValid=false;m_arathiPlanAt=0;m_arathiMoveAt=0;m_arathiProgressAt=0;
     m_arathiGuardNode=-1;m_arathiGuardAnchorValid=false;
-    m_wsgGoalValid=false;m_wsgTravel=false;m_wsgCarrier.Clear();
+    m_wsgGoalValid=false;m_wsgTravel=false;m_wsgCarrier.Clear();m_wsgEnemySeenAt=0;m_wsgThreatSeenAt=0;m_wsgPressureUntil=0;m_wsgSeenEnemy.Clear();m_wsgRevived=false;BattleBotObjectivePolicy::Forget(m_wsgChoice);
     ClearPath();
     if (me->GetMotionMaster()->GetCurrentMovementGeneratorType())
         StopMoving();
@@ -1843,6 +1913,7 @@ void BattleBotAI::UpdateAI(uint32 const diff)
             }
 
             if(m_arathiGuardAnchorValid)return;
+            if(me->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS)return; // WSG task owns the route; no unrelated legacy random path.
             if (UseMount())
                 return;
 

@@ -20,6 +20,7 @@
 #include "CombatBotBaseAI.h"
 #include "BattleBotWaypoints.h"
 #include "BattleBotWaypointPolicy.h"
+#include "BattleBotObjectivePolicy.h"
 #include "PlayerBotMatch.h"
 #include "BattleBotTactics.h"
 #include "BattleBotPolicyRuntime.h"
@@ -83,6 +84,10 @@ public:
     bool UpdateTacticalTarget();
     bool IsValidHostileTarget(Unit const* target) const;
     void RefreshWarsongTask();
+    std::string WarsongStatus() const;
+    static std::vector<std::string> WarsongRouteStatus(Player*);
+    bool OwnsWarsongMovement();
+    bool OwnsLegacyWaypointMovement() const;
     bool UpdateWarsongMovement();
     bool StartWarsongObjective();
     void RefreshArathiGuardAssignment();
@@ -150,6 +155,15 @@ public:
     uint64 m_lastTacticalSwitch = 0;
     BattleBotTactics::WsgSquad m_wsgSquad = BattleBotTactics::WsgSquad::Midfield;
     BattleBotTactics::WsgTask m_wsgTask = BattleBotTactics::WsgTask::Midfield;
+    BattleBotObjectivePolicy::Commitment m_wsgChoice;
+    std::vector<BattleBotObjectivePolicy::Candidate> m_wsgEvaluated;
+    uint64 m_wsgEvaluatedAt=0,m_wsgEvaluatedEvent=0,m_wsgEvaluatedTask=0;
+    Position m_wsgEvaluatedPosition{};
+    uint64 m_wsgEnemySeenAt=0,m_wsgScenarioEvent=0,m_wsgMotionSpline=0,m_wsgThreatSeenAt=0,m_wsgPressureUntil=0;
+    ObjectGuid m_wsgSeenEnemy;
+    Position m_wsgEnemyLast{},m_wsgThreatLast{},m_wsgMotionGoal{};
+    bool m_wsgRevived=false,m_wsgOwnFlagAway=false,m_wsgLocalDefense=false,m_wsgPressed=false;
+    std::string m_wsgScenario="none",m_wsgMotionReason="none";
     bool m_wsgGoalValid = false;
     bool m_wsgTravel = false;
     Position m_wsgGoal;
