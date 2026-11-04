@@ -48,8 +48,9 @@ struct GuardCandidate
     std::array<float,5> distance;
 };
 bool AbBannerMatches(unsigned node,unsigned state,uint32_t entry,bool locked,bool properType,bool spawned);
-struct AbCaptureRisk {unsigned friends=0,enemies=0;bool threatened=false,periodic=false,recentDamage=false,healer=false;};
+struct AbCaptureRisk {unsigned friends=0,enemies=0;bool combat=false;bool threatened=false,periodic=false,recentDamage=false,healer=false;};
 bool AbCaptureOpportunity(AbCaptureRisk const&);
+bool AbAdvanceBeforeRecovery(bool guard,bool combat,float health,float mana,bool usesMana);
 struct AbCaptureLease {std::uint64_t owner=0,flag=0,until=0;};
 bool AbClaimCapture(AbCaptureLease&,std::uint64_t owner,std::uint64_t flag,std::uint64_t now);
 bool AbCaptureCandidateReady(std::uint64_t now,std::uint64_t retryAt,std::uint64_t hurtAt);

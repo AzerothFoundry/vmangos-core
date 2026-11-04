@@ -115,10 +115,12 @@ bool AbClaimCapture(AbCaptureLease& lease,uint64_t owner,uint64_t flag,uint64_t 
 }
 bool AbCaptureCandidateReady(uint64_t now,uint64_t retryAt,uint64_t hurtAt)
 {return now>=retryAt&&(!hurtAt||(now>=hurtAt&&now-hurtAt>=3000));}
+bool AbAdvanceBeforeRecovery(bool guard,bool combat,float health,float mana,bool usesMana)
+{return !guard&&!combat&&std::isfinite(health)&&health>=35&&(!usesMana||(std::isfinite(mana)&&mana>=15));}
 bool AbCaptureOpportunity(AbCaptureRisk const& r)
 {
  if(r.threatened||r.periodic||r.recentDamage)return false;
- return r.enemies==0 || (!r.healer && r.friends>r.enemies && r.friends-r.enemies>=2);
+ return !r.combat || r.enemies==0 || (!r.healer && r.friends>r.enemies && r.friends-r.enemies>=2);
 }
 PrepOffset PreparationOffset(Guid actor,uint32_t instance,uint32_t generation,unsigned candidate,bool converge)
 {

@@ -240,6 +240,10 @@ bool BattleBotAI::UseMount(bool preparation)
 
 bool BattleBotAI::DrinkAndEat()
 {
+    // Never let a recovery caller seize a live native capture cast.
+    if(Spell* opening=me->GetCurrentSpell(CURRENT_GENERIC_SPELL))if(opening->m_spellInfo->Id==21651)return true;
+    if(Spell* opening=me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))if(opening->m_spellInfo->Id==21651)return true;
+
     if (m_isBuffing)
         return false;
 
@@ -431,10 +435,18 @@ std::vector<std::string> BattleBotAI::ArathiFlagStatus(Player* me)
  std::vector<std::string> rows;if(!me)return rows;auto* bg=me->GetBattleGround();
  if(!bg||bg->GetTypeID()!=BATTLEGROUND_AB)return rows;
  std::ostringstream actor;actor<<"GMUI|ABFLAGACTOR|guid="<<me->GetGUID()<<" gm="<<me->IsGameMaster()<<" mounted="<<me->IsMounted()<<" immune="<<me->IsTotalImmune()<<" control="<<me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)<<" canUse="<<me->CanUseBattleGroundObject()<<" bgStatus="<<uint32(bg->GetStatus());rows.push_back(actor.str());
+ std::string reason="ok";
+ if(me->GetClass()==CLASS_PRIEST&&me->HasAura(27827))reason="spirit_redemption";else if(me->IsGameMaster())reason="gm";else if(me->IsMounted())reason="mounted";else if(me->IsTotalImmune())reason="immune";else if(!me->IsAlive())reason="dead";else if(me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))reason="controlled";
+ auto spellId=[&](CurrentSpellTypes lane){Spell* s=me->GetCurrentSpell(lane);return s?s->m_spellInfo->Id:0u;};
+ std::ostringstream activity;activity<<"GMUI|ABACTIVITY|guid="<<me->GetGUID()<<" alive="<<me->IsAlive()<<" spirit="<<me->HasAura(27827)<<" combat="<<me->IsInCombat()<<" canUseReason="<<reason<<" generic="<<spellId(CURRENT_GENERIC_SPELL)<<" channel="<<spellId(CURRENT_CHANNELED_SPELL)<<" stand="<<uint32(me->GetStandState())<<" food="<<me->HasAura(BB_SPELL_FOOD)<<" drink="<<me->HasAura(BB_SPELL_DRINK)<<" hp="<<me->GetHealthPercent()<<" mana="<<me->GetPowerPercent(POWER_MANA);rows.push_back(activity.str());
+ if(auto* ai=me->AI()?dynamic_cast<BattleBotAI*>(me->AI()):nullptr){
+  std::string phase=spellId(CURRENT_GENERIC_SPELL)==21651||spellId(CURRENT_CHANNELED_SPELL)==21651?"opening":ai->m_preparationWaiting?"prep":me->HasAura(BB_SPELL_FOOD)||me->HasAura(BB_SPELL_DRINK)?"recovery":me->IsInCombat()?"combat":ai->m_arathiGuardAnchorValid?"guard":ai->m_arathiAdvanceValid?"advance":"idle";
+  std::ostringstream state;state<<"GMUI|ABAI|guid="<<me->GetGUID()<<" phase="<<phase<<" capture="<<ai->m_abCaptureTrace<<" captureEnd="<<ai->m_abCaptureEnd<<" hurtAt="<<ai->m_abCaptureHurtAt<<" retryAt="<<ai->m_abCaptureRetryAt<<" node="<<ai->m_arathiAdvanceNode;rows.push_back(state.str());
+ }
  for(unsigned node=0;node<5;++node)for(unsigned state=0;state<5;++state)if(bg->IsActiveEvent(node,state)){
   auto* flag=ResolveArathiBanner(bg,me->GetMap(),node,state);auto guid=flag?flag->GetObjectGuid():ObjectGuid();
   std::ostringstream out;out<<"GMUI|ABFLAG|node="<<node<<" state="<<state<<" guid="<<guid.GetRawValue()<<" exists="<<(flag!=nullptr);
-  if(flag)out<<" entry="<<flag->GetEntry()<<" type="<<uint32(flag->GetGoType())<<" goState="<<uint32(flag->GetGoState())<<" flags="<<flag->GetUInt32Value(GAMEOBJECT_FLAGS)<<" lock="<<flag->GetGOInfo()->GetLockId()<<" spawn="<<flag->isSpawned()<<" near="<<flag->IsAtInteractDistance(me);
+  if(flag)out<<" level="<<flag->GetUInt32Value(GAMEOBJECT_LEVEL)<<" entry="<<flag->GetEntry()<<" type="<<uint32(flag->GetGoType())<<" goState="<<uint32(flag->GetGoState())<<" flags="<<flag->GetUInt32Value(GAMEOBJECT_FLAGS)<<" lock="<<flag->GetGOInfo()->GetLockId()<<" spawn="<<flag->isSpawned()<<" near="<<flag->IsAtInteractDistance(me);
   rows.push_back(out.str());
  }
  return rows;
@@ -456,7 +468,13 @@ bool BattleBotAI::UpdateBattleGroundPreparation()
   if(bg->GetStatus()!=STATUS_IN_PROGRESS)return true;
   auto* door=me->GetMap()->GetGameObject(ObjectGuid(HIGHGUID_GAMEOBJECT,gate.entry,gate.guid));
   if(bg->IsActiveEvent(BG_EVENT_GHOST_GATE,0)||(door&&door->GetGoState()==GO_STATE_READY)){m_prepPhase="gate_wait";return true;}
-  if(me->IsNonMeleeSpellCasted()||recovery){m_prepPhase=recovery?"recover":"buff";return true;}
+  if(bg->GetTypeID()==BATTLEGROUND_AB){
+   // Doors are open: only cancel our preparation activity, never an objective/heal/control.
+   if(Spell* cast=me->GetCurrentSpell(CURRENT_GENERIC_SPELL))if(m_preparationUpdating||m_preparationTriedSpell||m_isBuffing)if(cast->m_spellInfo->IsPositiveSpell()&&!cast->m_spellInfo->IsHealSpell())me->InterruptSpell(CURRENT_GENERIC_SPELL,true);
+   me->RemoveAurasDueToSpell(BB_SPELL_FOOD);me->RemoveAurasDueToSpell(BB_SPELL_DRINK);
+   if(me->GetStandState()!=UNIT_STAND_STATE_STAND)me->SetStandState(UNIT_STAND_STATE_STAND);
+   m_preparationBuffDone=true;m_isBuffing=false;
+  }else if(me->IsNonMeleeSpellCasted()||recovery){m_prepPhase=recovery?"recover":"buff";return true;}
   m_preparationWaiting=false;m_prepPhase="released";
   if(OwnsPreparationMovement()){ClearPath();StopMoving();}return false;
  }
@@ -738,7 +756,7 @@ bool BattleBotAI::TryCaptureArathiFlag()
  if(m_abCaptureActiveFlag){
   std::lock_guard<std::mutex> lock(arathiGuardMutex);auto& shared=arathiGuards[key];
   for(auto& lease:shared.capture)if(lease.owner==me->GetGUID()&&lease.flag==m_abCaptureActiveFlag)lease={};
-  m_abCaptureActiveFlag=0;m_abCaptureRetryAt=now+3000;
+  m_abCaptureEnd="unclassified_cast_ended";m_abCaptureActiveFlag=0;m_abCaptureRetryAt=now+3000;
  }
  if(!me->IsAlive()||me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)||now<m_abCaptureRetryAt)return false;
  unsigned team=BattleGround::GetTeamIndexByTeamId(me->GetBGTeam());
@@ -746,16 +764,19 @@ bool BattleBotAI::TryCaptureArathiFlag()
   if(state==1+team||state==3+team||!bg->IsActiveEvent(node,state))continue;
   auto* flag=ResolveArathiBanner(bg,me->GetMap(),node,state);auto flagGuid=flag?flag->GetObjectGuid():ObjectGuid();
   if(!flag||!flag->isSpawned()||flag->GetGoState()!=GO_STATE_READY||!flag->IsAtInteractDistance(me)||me->GetReactionTo(flag)<REP_NEUTRAL)continue;
-  AbCaptureRisk risk;risk.healer=GetRole()==ROLE_HEALER;risk.threatened=!me->GetAttackers().empty();
+  AbCaptureRisk risk;risk.healer=GetRole()==ROLE_HEALER;risk.combat=me->IsInCombat();risk.threatened=!me->GetAttackers().empty();
   risk.periodic=me->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE)||me->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE_PERCENT)||me->HasAuraType(SPELL_AURA_PERIODIC_LEECH);
   risk.recentDamage=m_abCaptureHurtAt&&now-m_abCaptureHurtAt<3000;
-  std::list<Player*> local;me->GetAlivePlayerListInRange(flag,local,30);
+  std::list<Unit*> enemies;me->GetEnemyListInRadiusAround(me,40,enemies);
+  for(Unit* enemy:enemies)if(enemy->IsAlive()&&me->IsValidAttackTarget(enemy)&&enemy->IsVisibleForOrDetect(me,me,false)&&me->IsWithinLOSInMap(enemy)){
+   ++risk.enemies;
+   if(Spell* cast=enemy->GetCurrentSpell(CURRENT_GENERIC_SPELL))if(cast->m_spellInfo->Id==21651)risk.threatened=true;
+  }
+  std::list<Player*> local;me->GetAlivePlayerListInRange(me,local,40);
   uint64 best=0;
   for(Player* p:local){
    if(p->GetBattleGround()!=bg||p->IsGameMaster()||!p->IsVisibleForOrDetect(me,me,false)||!me->IsWithinLOSInMap(p))continue;
-   if(p->GetBGTeam()!=me->GetBGTeam()){if(me->IsValidAttackTarget(p)){++risk.enemies;
-    if(Spell* cast=p->GetCurrentSpell(CURRENT_GENERIC_SPELL))if(cast->m_spellInfo->Id==21651)risk.threatened=true;
-   }continue;}
+   if(p->GetBGTeam()!=me->GetBGTeam())continue;
    ++risk.friends;
    if(Spell* cast=p->GetCurrentSpell(CURRENT_GENERIC_SPELL))if(cast->m_spellInfo->Id==21651&&cast->m_targets.getGOTargetGuid()==flagGuid){
     // A real or already-started friendly opener owns this action; everyone else protects it.
@@ -765,14 +786,15 @@ bool BattleBotAI::TryCaptureArathiFlag()
    if(!p->IsBot()||!ai||ai->GetRole()==ROLE_HEALER||p->IsNonMeleeSpellCasted()||p->GetHealthPercent()<80||!p->GetAttackers().empty()||p->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)||p->IsTotalImmune()||p->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE)||p->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE_PERCENT)||p->HasAuraType(SPELL_AURA_PERIODIC_LEECH)||!AbCaptureCandidateReady(now,ai->m_abCaptureRetryAt,ai->m_abCaptureHurtAt)||!flag->IsAtInteractDistance(p))continue;
    if(!best||p->GetGUID()<best)best=p->GetGUID();
   }
-  if(!AbCaptureOpportunity(risk)||(risk.enemies&&best!=me->GetGUID()))continue;
+  if(!AbCaptureOpportunity(risk)||(risk.combat&&risk.enemies&&best!=me->GetGUID())){m_abCaptureTrace="risk_or_other_opener";continue;}
   {std::lock_guard<std::mutex> lock(arathiGuardMutex);auto& lease=arathiGuards[key].capture[node];
    if(!AbClaimCapture(lease,me->GetGUID(),flagGuid.GetRawValue(),now))return false;
   }
   ClearPath();StopMoving();me->AttackStop();me->InterruptSpell(CURRENT_AUTOREPEAT_SPELL,true); // no CombatStop: native combat and incoming damage remain authoritative.
   me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
   if(me->IsInDisallowedMountForm())me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
-  if(me->CastSpell(flag,21651,false)==SPELL_CAST_OK){m_abCaptureActiveFlag=flagGuid.GetRawValue();return true;}
+  SpellCastResult result=me->CastSpell(flag,21651,false);m_abCaptureTrace="native_"+std::to_string(uint32(result));
+  if(result==SPELL_CAST_OK){m_abCaptureEnd="pending_unobserved";m_abCaptureActiveFlag=flagGuid.GetRawValue();return true;}
   {std::lock_guard<std::mutex> lock(arathiGuardMutex);auto& lease=arathiGuards[key].capture[node];if(lease.owner==me->GetGUID())lease={};}
   m_abCaptureRetryAt=now+3000;return false;
  }
@@ -1370,7 +1392,8 @@ void BattleBotAI::UpdateAI(uint32 const diff)
     // A native AB capture owns the whole action lane, including the 200ms policy prefix.
     // Incoming damage/control is still processed by the native Spell system.
     if(m_initialized&&botEntry&&!botEntry->requestRemoval&&me&&me->IsInWorld()&&!me->IsBeingTeleported()&&me->IsAlive()&&me->GetBattleGround()&&me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AB&&me->GetBattleGround()->GetStatus()==STATUS_IN_PROGRESS)
-        if(Spell* opening=me->GetCurrentSpell(CURRENT_GENERIC_SPELL))if(opening->m_spellInfo->Id==21651)return;
+        for(CurrentSpellTypes lane:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})
+            if(Spell* opening=me->GetCurrentSpell(lane))if(opening->m_spellInfo->Id==21651)return;
     m_updateTimer.Update(diff);
     if(BattleBotPolicyRuntime::Tick(*this,true))return;
     if (m_updateTimer.Passed())
@@ -1545,6 +1568,7 @@ void BattleBotAI::UpdateAI(uint32 const diff)
         if (m_wasDead)
         {
             m_wasDead = false;
+            m_arathiPlanAt=0;m_arathiMoveAt=0;m_arathiProgressAt=0;m_arathiAdvanceValid=false;
             OnJustRevived();
             return;
         }
@@ -1608,6 +1632,11 @@ void BattleBotAI::UpdateAI(uint32 const diff)
             AttackStart(pVictim);
         return;
     }
+
+    // A non-defender with safe travel resources advances before the legacy buff/rest loop.
+    // Critical recovery remains possible; capture itself already owns the earliest action lane.
+    if(me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AB&&BattleBotTactics::AbAdvanceBeforeRecovery(m_arathiGuardAnchorValid,me->IsInCombat(),me->GetHealthPercent(),me->GetPowerPercent(POWER_MANA),me->GetMaxPower(POWER_MANA)>0)&&!SelectTacticalTarget())
+        if(UpdateArathiAdvanceMovement())return;
 
     if (!me->IsInCombat())
     {

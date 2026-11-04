@@ -158,7 +158,7 @@ int main()
     assert(PreparationDetour(10,5));assert(!PreparationDetour(30,5));
     assert(!PreparationDetour(NAN,10));assert(!PreparationDetour(10,INFINITY));
     AbCaptureRisk cap;assert(AbCaptureOpportunity(cap));
-    cap.enemies=1;cap.friends=2;assert(!AbCaptureOpportunity(cap));
+    cap.combat=true;cap.enemies=1;cap.friends=2;assert(!AbCaptureOpportunity(cap));
     cap.friends=3;assert(AbCaptureOpportunity(cap));
     cap.threatened=true;assert(!AbCaptureOpportunity(cap));cap.threatened=false;
     cap.periodic=true;assert(!AbCaptureOpportunity(cap));cap.periodic=false;
@@ -194,6 +194,15 @@ int main()
     assert(!RejectDirectArathiUse(true,0,1,180059,3,true,true)); // chest
     assert(!RejectDirectArathiUse(true,0,1,180059,1,false,true));
     assert(!RejectDirectArathiUse(true,0,1,180059,1,true,false));
+    cap.combat=false;cap.enemies=4;cap.friends=1;cap.healer=true;assert(AbCaptureOpportunity(cap));
+    cap.threatened=true;assert(!AbCaptureOpportunity(cap));cap.threatened=false;
+    cap.recentDamage=true;assert(!AbCaptureOpportunity(cap));cap.recentDamage=false;
+    cap.periodic=true;assert(!AbCaptureOpportunity(cap));
+    assert(AbAdvanceBeforeRecovery(false,false,50,50,true)); // resurrection resources suffice for movement
+    assert(!AbAdvanceBeforeRecovery(true,false,100,100,true)); // last assigned guard stays
+    assert(!AbAdvanceBeforeRecovery(false,true,100,100,true));
+    assert(!AbAdvanceBeforeRecovery(false,false,34,100,true));assert(!AbAdvanceBeforeRecovery(false,false,100,14,true));
+    assert(AbAdvanceBeforeRecovery(false,false,100,0,false));assert(!AbAdvanceBeforeRecovery(false,false,NAN,100,true));
     RollingDamage window;
     window.Add(1,10,100,1000);window.Add(1,10,200,2000);window.Add(2,10,999,2000);
     assert(window.Get(1,10,15999)==300);assert(window.Get(1,10,16000)==200);
