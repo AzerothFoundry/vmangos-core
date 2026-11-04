@@ -1,0 +1,196 @@
+{
+  "status": "STATIC_OWNER_AUDIT_PASS",
+  "builds": [
+    {
+      "id": 62001,
+      "class_id": 1,
+      "counts": {
+        "explicit_owner_class_mask": 33,
+        "selected_talent_or_trained_rank": 17
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62002,
+      "class_id": 1,
+      "counts": {
+        "explicit_owner_class_mask": 33,
+        "selected_talent_or_trained_rank": 17
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62003,
+      "class_id": 2,
+      "counts": {
+        "explicit_owner_class_mask": 43,
+        "selected_talent_or_trained_rank": 19,
+        "owner_class_skill_line": 1
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62004,
+      "class_id": 2,
+      "counts": {
+        "explicit_owner_class_mask": 43,
+        "selected_talent_or_trained_rank": 17,
+        "owner_class_skill_line": 1
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62005,
+      "class_id": 3,
+      "counts": {
+        "explicit_owner_class_mask": 91,
+        "selected_talent_or_trained_rank": 19
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62006,
+      "class_id": 3,
+      "counts": {
+        "explicit_owner_class_mask": 91,
+        "selected_talent_or_trained_rank": 18
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62007,
+      "class_id": 4,
+      "counts": {
+        "explicit_owner_class_mask": 33,
+        "selected_talent_or_trained_rank": 20
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62008,
+      "class_id": 4,
+      "counts": {
+        "explicit_owner_class_mask": 33,
+        "selected_talent_or_trained_rank": 18
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62009,
+      "class_id": 5,
+      "counts": {
+        "explicit_owner_class_mask": 28,
+        "selected_talent_or_trained_rank": 19
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62010,
+      "class_id": 5,
+      "counts": {
+        "explicit_owner_class_mask": 28,
+        "selected_talent_or_trained_rank": 21
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62011,
+      "class_id": 7,
+      "counts": {
+        "explicit_owner_class_mask": 44,
+        "selected_talent_or_trained_rank": 15,
+        "owner_class_skill_line": 1
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62012,
+      "class_id": 7,
+      "counts": {
+        "explicit_owner_class_mask": 44,
+        "selected_talent_or_trained_rank": 15,
+        "owner_class_skill_line": 1
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62013,
+      "class_id": 8,
+      "counts": {
+        "explicit_owner_class_mask": 33,
+        "selected_talent_or_trained_rank": 18,
+        "owner_class_skill_line": 1
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62014,
+      "class_id": 8,
+      "counts": {
+        "explicit_owner_class_mask": 33,
+        "selected_talent_or_trained_rank": 19,
+        "owner_class_skill_line": 1
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62015,
+      "class_id": 9,
+      "counts": {
+        "explicit_owner_class_mask": 44,
+        "selected_talent_or_trained_rank": 18,
+        "owner_class_skill_line": 1
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62016,
+      "class_id": 9,
+      "counts": {
+        "explicit_owner_class_mask": 44,
+        "selected_talent_or_trained_rank": 19,
+        "owner_class_skill_line": 1
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62017,
+      "class_id": 11,
+      "counts": {
+        "explicit_owner_class_mask": 44,
+        "selected_talent_or_trained_rank": 22,
+        "owner_class_skill_line": 1
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    },
+    {
+      "id": 62018,
+      "class_id": 11,
+      "counts": {
+        "explicit_owner_class_mask": 44,
+        "selected_talent_or_trained_rank": 16,
+        "owner_class_skill_line": 1
+      },
+      "racial_common_spells": 0,
+      "unproven_owner_spells": 0
+    }
+  ],
+  "native_runtime_verified": false
+}

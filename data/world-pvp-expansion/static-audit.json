@@ -1,0 +1,172 @@
+{
+  "status": "STATIC_AUDIT_PASS",
+  "builds": [
+    {
+      "id": 62001,
+      "class_id": 1,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 50,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62002,
+      "class_id": 1,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 50,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62003,
+      "class_id": 2,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 63,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62004,
+      "class_id": 2,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 61,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62005,
+      "class_id": 3,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 110,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62006,
+      "class_id": 3,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 109,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62007,
+      "class_id": 4,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 53,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62008,
+      "class_id": 4,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 51,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62009,
+      "class_id": 5,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 47,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62010,
+      "class_id": 5,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 49,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62011,
+      "class_id": 7,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 60,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62012,
+      "class_id": 7,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 60,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62013,
+      "class_id": 8,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 52,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62014,
+      "class_id": 8,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 53,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62015,
+      "class_id": 9,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 63,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62016,
+      "class_id": 9,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 64,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62017,
+      "class_id": 11,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 67,
+      "native_runtime_verified": false
+    },
+    {
+      "id": 62018,
+      "class_id": 11,
+      "points": 51,
+      "valid_class_rank_tier_prerequisite": true,
+      "valid_learn_order": true,
+      "spell_rows": 61,
+      "native_runtime_verified": false
+    }
+  ],
+  "dbc_sha256": {
+    "Talent.dbc": "ebf38e929bbadd8623201bf90415d1cd228bdb083c8997f6c931e57dd16ba532",
+    "TalentTab.dbc": "301888dad293fe5704673bc9c3dfd19f509085bfc532c0830eed6ba617c83a34"
+  },
+  "limitations": "This validates configuration against native DBC and rank order; it does not execute Player::LearnTalent, equip gear, or certify PvP tactics."
+}
