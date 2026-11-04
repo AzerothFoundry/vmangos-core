@@ -22,6 +22,7 @@
 #include "Utilities/Random.h"
 #include "Map.h"
 #include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "CellImpl.h"
 #include "Packets/Loot.h"
 #include "Packets/Npc.h"
