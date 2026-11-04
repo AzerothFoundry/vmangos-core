@@ -11,6 +11,8 @@
 #include "Map.h"
 #include "MotionMaster.h"
 #include "Spell.h"
+#include "Bag.h"
+#include "Pet.h"
 #include "PathFinder.h"
 #include "Formulas.h"
 #include "WorldBotAmbientPolicy.h"
@@ -207,6 +209,20 @@ void Update(uint32 diff){auto& s=state();
     row["preset_migration"]=ai->ApplyIdlePreset(desired)?"verified_and_saved":"waiting_safe_idle_or_failed";
    }
    Destination(p,player);p.level=player->GetLevel();row["level"]=p.level;row["route_warning"]=p.routeWarning;row["activity"]=ai->GetActivity();
+   row["identity"]={{"account_id",p.ai.accountId},{"created_at",p.ai.createdAt},{"managed",s.managed.count(p.ai.characterGuid)!=0},{"native_bot",player->IsBot()}};
+   row["wallet_copper"]=player->GetMoney();row["ammo_item"]=player->GetUInt32Value(PLAYER_AMMO_ID);
+   json talentRows=json::array();std::map<uint32,std::pair<uint32,uint32>> talentRanks;
+   for(auto const& known:player->GetSpellMap())if(known.second.state!=PLAYERSPELL_REMOVED&&!known.second.disabled)if(auto pos=GetTalentSpellPos(known.first)){
+    auto& rank=talentRanks[pos->talent_id];if(uint32(pos->rank)+1>rank.first)rank={uint32(pos->rank)+1,known.first};
+   }
+   for(auto const& talent:talentRanks)talentRows.push_back({{"talent_id",talent.first},{"points",talent.second.first},{"spell_id",talent.second.second}});
+   row["talents_actual"]=talentRows;
+   json abilities=json::object();for(uint32 spell:{12294u,12323u,12975u,19574u,19434u,19503u,14177u,14185u,16511u,15473u,10060u,17116u,18562u,16166u,16188u,12043u,11129u,19028u,18788u,18288u,982u,883u,691u,6346u,2944u})abilities[std::to_string(spell)]=player->HasSpell(spell);
+   row["core_abilities_actual"]=abilities;
+   json bags=json::array();for(uint8 slot=INVENTORY_SLOT_BAG_START;slot<INVENTORY_SLOT_BAG_END;++slot){auto bag=dynamic_cast<Bag*>(player->GetItemByPos(INVENTORY_SLOT_BAG_0,slot));bags.push_back({{"slot",slot},{"item",bag?bag->GetEntry():0},{"guid",bag?std::to_string(bag->GetGUID()):"0"},{"capacity",bag?bag->GetBagSize():0},{"free",bag?bag->GetFreeSlots():0}});}row["bags_actual"]=bags;
+   if(Pet* pet=player->GetPet())row["pet_actual"]={{"guid",std::to_string(pet->GetGUID())},{"entry",pet->GetEntry()},{"level",pet->GetLevel()},{"alive",pet->IsAlive()},{"health_pct",pet->GetHealthPercent()},{"victim",pet->GetVictim()?std::to_string(pet->GetVictim()->GetGUID()):"0"}};
+   else row["pet_actual"]=nullptr;
+   row["visibility_evidence"]="native_snapshot_only_not_observer_visibility";
    row["xp"]=player->GetUInt32Value(PLAYER_XP);row["xp_next"]=player->GetUInt32Value(PLAYER_NEXT_LEVEL_XP);row["movement_type"]=player->GetMotionMaster()->GetCurrentMovementGeneratorType();row["cast_id"]=player->GetCurrentSpell(CURRENT_GENERIC_SPELL)?player->GetCurrentSpell(CURRENT_GENERIC_SPELL)->m_spellInfo->Id:0;
    row["alive"]=player->IsAlive();row["ghost"]=player->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST);row["moving"]=player->IsMoving();row["combat"]=player->IsInCombat();row["free_talent_points"]=player->GetFreeTalentPoints();row["spent_talent_points"]=ai->TalentPointsReport();row["ration_food"]=player->GetItemCount(8952,false);row["ration_water"]=player->GetItemCount(8766,false);row["duel_phase"]=!player->m_duel?"none":player->m_duel->startTime?"active":player->m_duel->startTimer?"countdown":"preparing";row["duel_opponent"]=player->m_duel&&player->m_duel->opponent?player->m_duel->opponent->GetGUIDLow():0;
    row["needs_trainer"]=ai->NeedsTrainer();row["needs_vendor"]=ai->NeedsVendor();row["service_goal"]={{"active",ai->HasServiceGoal()},{"entry",ai->ServiceEntry()},{"map",ai->ServiceMap()},{"position",ai->ServiceGoal()}};
