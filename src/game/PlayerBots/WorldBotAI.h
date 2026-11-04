@@ -10,6 +10,7 @@
 #include <mutex>
 #include <deque>
 struct WorldBotProfile {
+ std::string purpose="grinding";
  std::string id; uint32 characterGuid=0,accountId=0; uint64 createdAt=0; uint8 seedLevel=1; uint32 map=0;
  float x=0,y=0,z=0,radius=120; bool initialize=false,allowLevel60=false; uint32 specId=0,gearId=0,ammoItem=0; bool presetInitialize=false;
  std::function<void()> initializedCallback,presetInitializedCallback;
@@ -37,7 +38,15 @@ public:
  std::string PolicyReport() const {return BattleBotPolicyRuntime::ExplainExternal(m_pvpPolicy);}
  bool PresetVerified() const;
  std::vector<std::string> EquipmentReport() const;
- bool NeedsService() const{return m_needsVendor||m_needsTrainer;}
+ bool PrepareDuel();
+ bool NativePracticeBuff();bool PracticeCombatAction();
+ void StopRationAuras();bool HasRationAura() const;
+ uint32 TalentPointsReport() const;
+ bool RecoverWithRations();
+ bool NeedsPracticeSupplies() const;
+ bool ApplyIdlePreset(WorldBotProfile const& desired);
+ bool PresetMigrationPending() const{return m_profile.presetInitialize;}
+ bool NeedsService() const{return m_needsVendor||m_needsTrainer||NeedsPracticeSupplies();}
  bool NeedsVendor() const{return m_needsVendor;}
  bool NeedsTrainer() const{return m_needsTrainer;}
  void SetServiceDestination(uint32 map,float x,float y,float z,uint32 entry=0){if(!m_hasService||entry!=m_serviceEntry||map!=m_serviceMap||WorldBotRouteRecovery::Changed({{x,y,z}},{{m_serviceX,m_serviceY,m_serviceZ}},1))m_routeStall.Clear();m_serviceEntry=entry;m_serviceMap=map;m_serviceX=x;m_serviceY=y;m_serviceZ=z;m_hasService=true;}
@@ -64,6 +73,10 @@ private:
  std::atomic<bool> m_worldLoginPending{false};
  std::mutex m_worldPacketMutex;std::deque<std::unique_ptr<WorldPacket>> m_worldPackets;
  bool RecoverPreset();
+ bool TryAmbientHeal();bool TrySpiritRecovery();
+ uint32 m_practiceActionAt=0,m_practiceBuffAt=0;std::set<uint32> m_practiceBuffTried;
+ uint32 m_rationUseAt=0;
+ uint32 m_helpAt=0,m_deadAt=0,m_spiritAt=0,m_duelPrepAt=0,m_duelQuiet=0;ObjectGuid m_duelPrepArbiter;bool m_duelPrepDone=false;
  bool TryRouteHearth();
  WorldBotRouteRecovery::Stall m_routeStall;bool m_routeHearthPending=false;uint32 m_routeHearthCastMs=0;
  std::string m_routeRecoveryReason="idle";
@@ -71,6 +84,7 @@ private:
  bool Bootstrap();  void RefreshGrowth(); bool ServiceNearby(); bool LootNearby();
  mutable BattleBotPolicyRuntime::State m_pvpPolicy;
  bool m_externalScope=false,m_externalDuel=false;uint32 m_fastElapsed=0;
+ uint32 m_navRetryAt=0,m_navProgressAt=0;float m_navProgressX=0,m_navProgressY=0,m_navProgressZ=0;
  bool m_navGoalValid=false;float m_navX=0,m_navY=0,m_navZ=0;
  WorldBotNavDiagnostic m_navDiagnostic;WorldBotServiceObservation m_serviceObservation;uint32 m_serviceEntry=0;
  bool m_needsVendor=false,m_needsTrainer=true,m_hasService=false;uint32 m_serviceMap=0;float m_serviceX=0,m_serviceY=0,m_serviceZ=0;

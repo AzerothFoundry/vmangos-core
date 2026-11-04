@@ -4,6 +4,8 @@
 #include "TargetedMovementGenerator.h"
 #include "MoveSpline.h"
 #include "WorldBotModes.h"
+#include "WorldBotAmbientPolicy.h"
+#include "Formulas.h"
 #include "WorldBotPopulation.h"
 #include "WorldBotCorpsePolicy.h"
 #include "WorldBotAmmoPolicy.h"
@@ -156,15 +158,37 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
 }
 bool WorldBotAI::Navigate(float x,float y,float z){
  if(!me||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z))return false;
- if(m_navGoalValid&&std::fabs(x-m_navX)<1&&std::fabs(y-m_navY)<1&&std::fabs(z-m_navZ)<1&&me->IsMoving()&&me->GetMotionMaster()->GetCurrentMovementGeneratorType()==POINT_MOTION_TYPE){m_routeStall.Clear();return true;}
+ if(!m_navGoalValid||std::fabs(x-m_navX)>=1||std::fabs(y-m_navY)>=1||std::fabs(z-m_navZ)>=1)m_navProgressAt=0;
+ uint32 progressNow=WorldTimer::getMSTime();
+ if(m_navGoalValid&&std::fabs(x-m_navX)<1&&std::fabs(y-m_navY)<1&&std::fabs(z-m_navZ)<1&&me->IsMoving()&&me->GetMotionMaster()->GetCurrentMovementGeneratorType()==POINT_MOTION_TYPE){
+  if(!m_navProgressAt||!me->IsWithinDist3d(m_navProgressX,m_navProgressY,m_navProgressZ,2)){
+   m_navProgressAt=progressNow;m_navProgressX=me->GetPositionX();m_navProgressY=me->GetPositionY();m_navProgressZ=me->GetPositionZ();m_routeStall.Clear();return true;
+  }
+  if(uint32(progressNow-m_navProgressAt)<15000)return true;
+  m_routeStall.Failed(progressNow,me->GetMapId(),{{x,y,z}},{{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}});
+  me->StopMoving();m_navGoalValid=false;m_navProgressAt=progressNow;m_activity="route_no_actual_progress_replanning";
+ }
+ uint32 navNow=WorldTimer::getMSTime();
+ if(m_navRetryAt&&int32(navNow-m_navRetryAt)<0&&std::fabs(x-m_navDiagnostic.goal[0])<1&&std::fabs(y-m_navDiagnostic.goal[1])<1&&std::fabs(z-m_navDiagnostic.goal[2])<1&&me->IsWithinDist3d(m_navDiagnostic.start[0],m_navDiagnostic.start[1],m_navDiagnostic.start[2],3))return false;
  m_navDiagnostic.at=WorldTimer::getMSTime();m_navDiagnostic.map=me->GetMapId();m_navDiagnostic.start={{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}};m_navDiagnostic.goal={{x,y,z}};
  PathInfo path(me);path.ExcludeSteepSlopes();path.calculate(x,y,z);
  m_navDiagnostic.type=int32(path.getPathType());m_navDiagnostic.points=path.getPath().size();m_navDiagnostic.end={{0,0,0}};
  if(!path.getPath().empty()){auto const& point=path.getPath().back();m_navDiagnostic.end={{point.x,point.y,point.z}};}
- if(path.getPathType()!=PATHFIND_NORMAL){m_routeStall.Failed(WorldTimer::getMSTime(),me->GetMapId(),{{x,y,z}},{{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}});m_activity="needs_route_no_legal_navmesh_path";return false;}
- m_routeStall.Clear();
+ float moveX=x,moveY=y,moveZ=z;
+ if(path.getPathType()==PATHFIND_INCOMPLETE&&path.getPath().size()>=2){
+  auto end=path.getPath().back();float progress=me->GetDistance(end.x,end.y,end.z);float dx=x-end.x,dy=y-end.y,dz=z-end.z;
+  if(WorldBotAmbient::StageProgress(progress,std::sqrt(dx*dx+dy*dy+dz*dz))){
+   PathInfo stage(me);stage.ExcludeSteepSlopes();
+   if(stage.calculate(end.x,end.y,end.z)&&stage.getPathType()==PATHFIND_NORMAL&&stage.getPath().size()>=2){
+    moveX=end.x;moveY=end.y;moveZ=end.z;
+   }
+  }
+ }
+ if(path.getPathType()!=PATHFIND_NORMAL&&moveX==x&&moveY==y&&moveZ==z){m_navRetryAt=navNow+5000;m_routeStall.Failed(WorldTimer::getMSTime(),me->GetMapId(),{{x,y,z}},{{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}});m_activity="needs_route_no_legal_navmesh_path";return false;}
+ m_navRetryAt=0;
  m_navGoalValid=true;m_navX=x;m_navY=y;m_navZ=z;
- me->GetMotionMaster()->MovePoint(0,x,y,z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);return true;
+ if(!m_navProgressAt){m_navProgressAt=progressNow;m_navProgressX=me->GetPositionX();m_navProgressY=me->GetPositionY();m_navProgressZ=me->GetPositionZ();}
+ me->GetMotionMaster()->MovePoint(0,moveX,moveY,moveZ,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);return true;
 }
 bool WorldBotAI::TryRouteHearth(){
  if(!me)return false;
@@ -196,6 +220,164 @@ bool WorldBotAI::TryRouteHearth(){
  m_routeRecoveryReason=accepted?"native_hearth_cast_accepted":"native_hearth_cast_rejected";
  m_activity=accepted?"route_hearth_casting":"route_hearth_rejected";
  return true;
+}
+bool WorldBotAI::ApplyIdlePreset(WorldBotProfile const& desired){
+ if(desired.specId==m_profile.specId&&desired.gearId==m_profile.gearId&&!m_profile.presetInitialize)return true;
+ if(!me||!m_initialized||!desired.specId||!desired.gearId||me->GetLevel()!=60||!me->IsAlive()||!me->IsInWorld()||me->IsInCombat()||me->m_duel||me->GetGroup()||me->InBattleGround()||me->InBattleGroundQueue()||me->IsBeingTeleported()||me->IsTaxiFlying()||me->GetTransport()||me->GetTradeData()||me->GetVictim()||me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_NO_FREE_MOVE))return false;
+ if(desired.characterGuid!=m_profile.characterGuid||desired.accountId!=m_profile.accountId||desired.createdAt!=m_profile.createdAt)return false;
+ auto const& specs=sObjectMgr.GetPlayerPremadeSpecTemplates();auto const& gears=sObjectMgr.GetPlayerPremadeGearTemplates();auto spec=specs.find(desired.specId);auto gear=gears.find(desired.gearId);
+ if(spec==specs.end()||gear==gears.end()||spec->second.level!=60||gear->second.level!=60||spec->second.requiredClass!=me->GetClass()||gear->second.requiredClass!=me->GetClass()||spec->second.role!=gear->second.role)return false;
+ me->StopMoving();m_profile=desired;m_profile.initialize=false;m_profile.presetInitialize=true;
+ // The native template reset/relearn and owned-item recovery are the same path as login.
+ // A partial failure retains the WB identity/items and is reported, never reprovisioned.
+ m_role=spec->second.role;
+ if(!RecoverPreset()){m_activity="preset_migration_recovery_pending";return false;}
+ me->UpdateSkillsToMaxSkillsForLevel();ResetSpellData();PopulateSpellData();
+ if(!PresetVerified()){m_activity="preset_migration_actual_verification_failed";return false;}
+ if(!me->SaveToDB(true,false,true)){m_activity="preset_migration_save_failed";return false;}
+ if(m_profile.presetInitializedCallback)m_profile.presetInitializedCallback();
+ m_profile.presetInitialize=false;m_activity="preset_migration_verified_saved";return true;
+}
+uint32 WorldBotAI::TalentPointsReport() const {
+ if(!me)return 0;
+ std::map<uint32,uint32> ranks;
+ for(auto const& known:me->GetSpellMap())if(known.second.state!=PLAYERSPELL_REMOVED&&!known.second.disabled)
+  if(auto pos=GetTalentSpellPos(known.first))ranks[pos->talent_id]=std::max(ranks[pos->talent_id],uint32(pos->rank)+1);
+ uint32 points=0;for(auto const& row:ranks)points+=row.second;return points;
+}
+bool WorldBotAI::NeedsPracticeSupplies() const {
+ return me&&me->GetLevel()==60&&m_profile.gearId&&(me->GetItemCount(8952,false)<3||(me->GetMaxPower(POWER_MANA)>0&&me->GetItemCount(8766,false)<3));
+}
+bool WorldBotAI::HasRationAura() const {
+ for(uint32 item:{8952u,8766u})if(auto proto=sObjectMgr.GetItemPrototype(item))for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId&&me->HasAura(row.SpellId))return true;
+ return false;
+}
+void WorldBotAI::StopRationAuras(){
+ for(uint32 item:{8952u,8766u})if(auto proto=sObjectMgr.GetItemPrototype(item))for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId)me->RemoveAurasDueToSpell(row.SpellId);
+ me->SetStandState(UNIT_STAND_STATE_STAND);
+}
+bool WorldBotAI::RecoverWithRations(){
+ if(!me||!me->IsAlive()||me->IsInCombat()||me->IsBeingTeleported()||me->GetVictim()||(me->m_duel&&me->m_duel->startTime)||me->HasUnitState(UNIT_STATE_NO_FREE_MOVE))return false;
+ bool food=me->GetHealthPercent()<99,water=me->GetMaxPower(POWER_MANA)>0&&me->GetPowerPercent(POWER_MANA)<95;
+ if(!food&&!water)return false;
+ if(me->IsNonMeleeSpellCasted())return true;
+ bool anyAura=HasRationAura();
+ if(anyAura){me->StopMoving();me->SetStandState(UNIT_STAND_STATE_SIT);}
+ uint32 now=WorldTimer::getMSTime();if(m_rationUseAt&&uint32(now-m_rationUseAt)<2500)return anyAura;
+ bool recovering=anyAura;
+ for(auto wanted:std::vector<std::pair<uint32,bool>>{{8766,water},{8952,food}}){if(!wanted.second)continue;
+  Item* item=nullptr;
+  for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END&&!item;++slot){auto found=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);if(found&&found->GetEntry()==wanted.first)item=found;}
+  for(uint8 bag=INVENTORY_SLOT_BAG_START;bag<INVENTORY_SLOT_BAG_END&&!item;++bag)if(auto container=dynamic_cast<Bag*>(me->GetItemByPos(INVENTORY_SLOT_BAG_0,bag)))for(uint8 slot=0;slot<container->GetBagSize();++slot){auto found=container->GetItemByPos(slot);if(found&&found->GetEntry()==wanted.first){item=found;break;}}
+  if(!item||item->GetOwnerGuid()!=me->GetObjectGuid())continue;
+  auto const* proto=item->GetProto();bool active=false;SpellEntry const* use=nullptr;
+  for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId){auto info=sSpellMgr.GetSpellEntry(row.SpellId);if(info&&me->HasAura(info->Id))active=true;if(info)use=info;}
+  if(active){recovering=true;me->StopMoving();me->SetStandState(UNIT_STAND_STATE_SIT);m_activity="native_ration_recovering";continue;}
+  if(!use||me->CanUseItem(item)!=EQUIP_ERR_OK||!me->IsSpellReady(use)||me->HasGCD(use))continue;
+  me->StopMoving();me->SetStandState(UNIT_STAND_STATE_SIT);SpellCastTargets targets;targets.setUnitTarget(me);m_rationUseAt=now;me->CastItemUseSpell(item,targets);m_activity="native_ration_use_attempt";return true;
+ }
+ m_activity=me->GetItemCount(8952,false)==0||(water&&me->GetItemCount(8766,false)==0)?"needs_native_practice_rations":"native_ration_recovering";return recovering;
+}
+bool WorldBotAI::NativePracticeBuff(){
+ uint32 now=WorldTimer::getMSTime();if(m_practiceBuffAt&&uint32(now-m_practiceBuffAt)<2000)return true;
+ m_practiceBuffAt=now;
+ auto cast=[&](Unit* target,uint32 id){auto spell=sSpellMgr.GetSpellEntry(id);if(!spell||!me->HasSpell(id)||!me->IsSpellReady(spell)||me->HasGCD(spell)||!CanTryToCastSpell(target,spell))return false;
+ return me->CastSpell(target,spell,false)==SPELL_CAST_OK;};
+ if(me->GetClass()==CLASS_HUNTER){
+  if(Pet* pet=me->GetPet()){if(!pet->IsAlive()&&cast(pet,982))return true;}
+  else if(!m_practiceBuffTried.count(883)){auto spell=sSpellMgr.GetSpellEntry(883);if(spell&&me->HasGCD(spell))return true;m_practiceBuffTried.insert(883);if(cast(me,883))return true;}
+ }
+ if(me->GetClass()==CLASS_WARLOCK&&!me->GetPet()){
+  for(uint32 id:{691u,697u,712u,688u})if(me->HasSpell(id)&&!m_practiceBuffTried.count(id)){auto spell=sSpellMgr.GetSpellEntry(id);if(spell&&me->HasGCD(spell))return true;m_practiceBuffTried.insert(id);if(cast(me,id))return true;break;}
+ }
+ std::vector<uint32> roots;
+ switch(me->GetClass()){
+ case CLASS_WARRIOR:roots={2457};break;
+ case CLASS_PRIEST:roots={1243,14752,588,17};break;
+ case CLASS_MAGE:roots={1459,168};break;
+ case CLASS_WARLOCK:roots={687,19028};break;
+ case CLASS_DRUID:roots={1126,467};break;
+ case CLASS_SHAMAN:roots={324};break;
+ case CLASS_PALADIN:roots={19740,465};break;
+ case CLASS_HUNTER:roots={13165};break;
+ case CLASS_ROGUE:roots={1784};break;
+ }
+ for(uint32 root:roots){uint32 best=0,rank=0;
+  for(auto const& known:me->GetSpellMap())if(known.second.state!=PLAYERSPELL_REMOVED&&!known.second.disabled){uint32 first=sSpellMgr.GetFirstSpellInChain(known.first);if((first?first:known.first)!=root)continue;uint32 next=sSpellMgr.GetSpellRank(known.first);if(!best||next>rank){best=known.first;rank=next;}}
+  if(best&&!me->HasAura(best)&&!m_practiceBuffTried.count(root)){auto spell=sSpellMgr.GetSpellEntry(best);if(spell&&me->HasGCD(spell))return true;m_practiceBuffTried.insert(root);if(cast(me,best))return true;}
+ }
+ return false;
+}
+bool WorldBotAI::PracticeCombatAction(){
+ if(!me||!me->IsAlive()||m_profile.purpose!="city_duel"||!IsInDuel()||!me->m_duel->startTime||me->IsNonMeleeSpellCasted()||!me->GetVictim())return false;
+ uint32 now=WorldTimer::getMSTime();if(m_practiceActionAt&&uint32(now-m_practiceActionAt)<1500)return false;
+ if(me->GetVictim()->IsNonMeleeSpellCasted())return false; // Shared PvP reaction gets first opportunity.
+ m_practiceActionAt=now;
+ auto cast=[&](Unit* target,SpellEntry const* spell){return spell&&me->HasSpell(spell->Id)&&me->IsSpellReady(spell)&&!me->HasGCD(spell)&&CanTryToCastSpell(target,spell)&&me->CastSpell(target,spell,false)==SPELL_CAST_OK;};
+ if(me->GetClass()==CLASS_HUNTER&&me->HasSpell(19574)&&me->GetPet()&&me->GetPet()->IsAlive())if(cast(me->GetPet(),sSpellMgr.GetSpellEntry(19574)))return true;
+ if(me->GetClass()==CLASS_WARLOCK&&me->HasSpell(19028)&&me->GetPet()&&me->GetPet()->IsAlive()&&!me->HasAura(19028))if(cast(me,sSpellMgr.GetSpellEntry(19028)))return true;
+ if(me->GetClass()==CLASS_MAGE&&m_spells.mage.pPresenceOfMind&&m_spells.mage.pPyroblast){
+  if(me->HasAura(m_spells.mage.pPresenceOfMind->Id))return cast(me->GetVictim(),m_spells.mage.pPyroblast);
+  if(CanTryToCastSpell(me->GetVictim(),m_spells.mage.pPyroblast)&&cast(me,m_spells.mage.pPresenceOfMind))return true;
+ }
+ if(me->GetClass()==CLASS_WARRIOR){
+  if(!me->IsInCombat()&&cast(me->GetVictim(),m_spells.warrior.pCharge))return true;
+  if(me->IsInCombat()&&me->GetPower(POWER_RAGE)<100&&me->GetHealthPercent()>60&&cast(me,m_spells.warrior.pBloodrage))return true;
+ }
+ return false;
+}
+bool WorldBotAI::PrepareDuel(){
+ if(!me||!me->m_duel||me->m_duel->startTime)return true;
+ if(me->m_duel->startTimer){StopRationAuras();m_activity="duel_countdown_ready";return true;}
+ auto arbiter=me->GetGuidValue(PLAYER_DUEL_ARBITER);uint32 now=WorldTimer::getMSTime();
+ if(arbiter!=m_duelPrepArbiter){m_duelPrepArbiter=arbiter;m_duelPrepAt=now;m_duelPrepDone=false;m_duelQuiet=0;m_practiceBuffTried.clear();m_practiceBuffAt=0;}
+ if(me->IsNonMeleeSpellCasted()) {m_activity="duel_preparing_cast";return false;}
+ if(!m_duelPrepDone&&WorldBotAmbient::DuelBuffBudget(now,m_duelPrepAt)){
+  me->SetStandState(UNIT_STAND_STATE_STAND);
+  if(me->GetClass()==CLASS_WARRIOR&&m_spells.warrior.pBattleStance&&!me->HasAura(m_spells.warrior.pBattleStance->Id)&&CanTryToCastSpell(me,m_spells.warrior.pBattleStance)){
+   me->CastSpell(me,m_spells.warrior.pBattleStance,false);m_activity="duel_battle_stance";return false;
+  }
+  m_isBuffing=false;bool prepared=NativePracticeBuff();
+  if(me->IsNonMeleeSpellCasted()||prepared){m_duelQuiet=0;m_activity="duel_preparing_buffs";return false;}
+  // Quiet samples during GCD/backoff are not proof of complete preparation.
+  m_activity="duel_preparing_budget";return false;
+ }
+ m_duelPrepDone=true;
+ bool recovered=me->GetHealthPercent()>=99&&(me->GetMaxPower(POWER_MANA)==0||me->GetPowerPercent(POWER_MANA)>=95)&&(!me->GetPet()||(me->GetPet()->IsAlive()&&me->GetPet()->GetHealthPercent()>=95));
+ if(!recovered){
+  // Consume real owned food/water via native item use; missing supplies remain observable.
+  if(!RecoverWithRations()){me->StopMoving();me->SetStandState(UNIT_STAND_STATE_SIT);m_activity="duel_pet_or_natural_recovery";}
+  return false;
+ }
+ StopRationAuras();m_activity="duel_prepared";return true;
+}
+bool WorldBotAI::TryAmbientHeal(){
+ if(m_profile.purpose!="city_healer"||!me||me->GetLevel()!=60||!me->IsAlive()||me->m_duel||me->IsFFAPvP()||me->IsInCombat()||me->IsBeingTeleported()||me->GetGroup()||me->InBattleGround()||!me->GetMap()||me->GetMap()->IsDungeon()||me->GetVictim()||me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_NO_FREE_MOVE))return false;
+ uint32 now=WorldTimer::getMSTime();if(m_helpAt&&uint32(now-m_helpAt)<5000)return false;m_helpAt=now;
+ std::list<Player*> nearby;MaNGOS::AnyUnitInObjectRangeCheck check(me,30);MaNGOS::PlayerListSearcher<MaNGOS::AnyUnitInObjectRangeCheck> search(nearby,check);Cell::VisitWorldObjects(me,search,30);
+ Player* patient=nullptr;
+ for(Player* p:nearby){if(p==me)continue;WorldBotAmbient::Patient a;
+  a.alive=p->IsAlive();a.inWorld=p->IsInWorld();a.sameMap=p->GetMap()==me->GetMap();a.friendly=me->IsFriendlyTo(p);a.combat=p->IsInCombat();a.duel=p->m_duel!=nullptr;a.ffa=p->IsFFAPvP();a.resting=p->GetStandState()!=UNIT_STAND_STATE_STAND;a.casting=p->IsNonMeleeSpellCasted();a.health=p->GetHealthPercent();
+  if(!WorldBotAmbient::MayHelp(a)||p->InBattleGround()||!me->IsWithinLOSInMap(p)||!p->IsVisibleForOrDetect(me,me,false))continue;
+  if(!patient||p->GetHealthPercent()<patient->GetHealthPercent())patient=p;
+ }
+ if(patient)for(auto spell:m_spellListDirectHeal){if(spell->IsAreaOfEffectSpell()||!CanTryToCastSpell(patient,spell))continue;
+  me->StopMoving();if(me->CastSpell(patient,spell,false)==SPELL_CAST_OK){m_activity="city_friendly_native_heal";return true;}
+ }
+ return false;
+}
+bool WorldBotAI::TrySpiritRecovery(){
+ if(!me||me->IsAlive()||!me->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST)||me->InBattleGround()||me->m_duel||me->GetGroup()||me->IsBeingTeleported())return false;
+ uint32 now=WorldTimer::getMSTime();if(!m_deadAt)m_deadAt=now;
+ if(uint32(now-m_deadAt)<120000||(!m_routeStall.tracking&&m_activity!="corpse_no_legal_reclaim_approach")||(m_spiritAt&&uint32(now-m_spiritAt)<30000))return false;
+ for(Creature* npc:Nearby(me,60))if(npc->HasFlag(UNIT_NPC_FLAGS,UNIT_NPC_FLAG_SPIRITHEALER)){
+  if(me->GetNPCIfCanInteractWith(npc->GetObjectGuid(),UNIT_NPC_FLAG_SPIRITHEALER)){
+   m_spiritAt=now;WorldPackets::Npc::SpiritHealerActivate request;request.guid=npc->GetObjectGuid();me->GetSession()->HandleSpiritHealerActivateOpcode(request);
+   m_activity=me->IsAlive()?"native_spirit_healer_recovery":"native_spirit_healer_refused";return true;
+  }
+  PathInfo path(me);path.ExcludeSteepSlopes();if(path.calculate(npc->GetPositionX(),npc->GetPositionY(),npc->GetPositionZ())&&path.getPathType()==PATHFIND_NORMAL){m_activity="spirit_healer_native_route";Navigate(npc->GetPositionX(),npc->GetPositionY(),npc->GetPositionZ());return true;}
+ }
+ m_activity="corpse_and_spirit_routes_unavailable";return false;
 }
 bool WorldBotAI::Bootstrap(){
  if(!m_profile.initialize)return true;
@@ -263,6 +445,7 @@ void WorldBotAI::CompleteWorldLogin(){
  }
  if(!me->SaveToDB(true,false,true)){m_activity="preset_commit_failed";botEntry->requestRemoval=true;return;}
  if(m_profile.presetInitialize&&m_profile.specId&&m_profile.presetInitializedCallback)m_profile.presetInitializedCallback();
+ m_profile.presetInitialize=false;
  // A verified fixed level60 practice preset already includes its native class spells.
  // Keep practice actors at the arena rather than routing them to an unnecessary trainer.
  if(m_profile.specId&&m_profile.gearId&&me->GetLevel()==60)m_needsTrainer=false;
@@ -340,6 +523,10 @@ bool WorldBotAI::ExternalPvpScope() const {
  Unit* target=me->GetVictim();return target&&target->GetAffectingPlayer()&&target->GetAffectingPlayer()!=me&&me->IsValidAttackTarget(target);
 }
 bool WorldBotAI::AllowLegacySpell(SpellEntry const* spell) const {
+ if(spell&&me&&me->GetLevel()==60&&m_profile.gearId){
+  if(spell->Id==18788)return false; // PvP practice retains its pet; never legacy Demonic Sacrifice.
+  if(me->GetClass()==CLASS_MAGE&&m_spells.mage.pPresenceOfMind&&m_spells.mage.pPyroblast&&me->HasAura(m_spells.mage.pPresenceOfMind->Id)&&!spell->IsPositiveSpell()&&spell->Id!=m_spells.mage.pPyroblast->Id)return false;
+ }
  return !m_externalScope||BattleBotPolicyRuntime::CanLegacyExternal(*this,m_pvpPolicy,spell,m_externalDuel);
 }
 std::vector<std::string> WorldBotAI::EquipmentReport() const {
@@ -359,7 +546,7 @@ bool WorldBotAI::PresetVerified() const {
   if(proto->InventoryType==INVTYPE_NON_EQUIP||proto->InventoryType==INVTYPE_BAG||proto->InventoryType==INVTYPE_AMMO||proto->InventoryType==INVTYPE_QUIVER)continue;
   auto found=actual.find({item.itemId,item.enchantId});if(found==actual.end())return false;actual.erase(found);++expected;
  }
- return expected>=15;
+ return expected>=15&&TalentPointsReport()==51&&me->GetFreeTalentPoints()==0;
 }
 void WorldBotAI::MovementInform(uint32 type,uint32 data){WorldBotModes::MovementInform(*this,type,data);}
 void WorldBotAI::OnPacketReceived(WorldPacket const* packet){
@@ -413,6 +600,17 @@ bool WorldBotAI::ServiceNearby(){
  for(Creature* npc:Nearby(me,30)){
   if(npc->GetEntry()==m_serviceEntry){auto const* info=npc->GetCreatureInfo();m_serviceObservation.at=WorldTimer::getMSTime();m_serviceObservation.entry=npc->GetEntry();m_serviceObservation.flags=npc->GetUInt32Value(UNIT_NPC_FLAGS);m_serviceObservation.trainerType=info->trainer_type;m_serviceObservation.trainerClass=info->trainer_class;m_serviceObservation.faction=npc->GetFactionTemplateId();m_serviceObservation.distance=me->GetDistance(npc);m_serviceObservation.alive=npc->IsAlive();m_serviceObservation.friendly=npc->IsFriendlyTo(me);m_serviceObservation.los=me->IsWithinLOSInMap(npc);m_serviceObservation.trainerCompatible=false;m_serviceObservation.affordable=0;}
   if(!npc->IsAlive() || !npc->IsFriendlyTo(me))continue;
+  if(NeedsPracticeSupplies()&&npc->IsVendor()&&me->GetNPCIfCanInteractWith(npc->GetObjectGuid(),UNIT_NPC_FLAG_VENDOR)){
+   for(uint32 item:{8952u,8766u}){if(item==8766&&me->GetMaxPower(POWER_MANA)==0)continue;
+    uint32 before=me->GetItemCount(item,false);if(before>=20)continue;auto proto=sObjectMgr.GetItemPrototype(item);if(!proto||!proto->BuyCount)continue;
+    bool sold=false;for(VendorItemData const* list:{npc->GetVendorItems(),npc->GetVendorTemplateItems()})if(list)for(auto row:list->m_items)if(row->item==item)sold=true;
+    if(!sold)continue;
+    uint32 now=WorldTimer::getMSTime();if(m_rationUseAt&&uint32(now-m_rationUseAt)<2500)return true;m_rationUseAt=now;
+    WorldPackets::Item::BuyItem buy;buy.vendorGuid=npc->GetObjectGuid();buy.item=item;buy.count=uint8((20-before+proto->BuyCount-1)/proto->BuyCount);me->GetSession()->HandleBuyItemOpcode(buy);
+    if(me->GetItemCount(item,false)>before){m_activity=me->SaveToDB(true,false,true)?"native_rations_bought_saved":"native_rations_save_pending";}else m_activity="native_ration_purchase_refused";
+    return true;
+   }
+  }
   bool vendor=npc->IsVendor();bool trainer=npc->IsTrainer()&&npc->IsTrainerOf(me,false)&&npc->GetCreatureInfo()->trainer_type==TRAINER_TYPE_CLASS&&npc->GetCreatureInfo()->trainer_class==me->GetClass();
   bool junk=false;for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END;++slot)if(Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))if(item->GetProto()->Quality==ITEM_QUALITY_POOR&&item->GetProto()->SellPrice)junk=true;
   for(uint8 bag=INVENTORY_SLOT_BAG_START;bag<INVENTORY_SLOT_BAG_END;++bag)if(Bag* b=dynamic_cast<Bag*>(me->GetItemByPos(INVENTORY_SLOT_BAG_0,bag)))for(uint8 slot=0;slot<b->GetBagSize();++slot)if(Item* item=b->GetItemByPos(slot))if(item->GetProto()->Quality==ITEM_QUALITY_POOR&&item->GetProto()->SellPrice)junk=true;
@@ -473,7 +671,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  if(m_routeHearthPending&&TryRouteHearth())return;
  m_tick+=diff;m_save+=diff;m_service+=diff;m_roam+=diff;m_fastElapsed+=diff;
  if(MaintainWorldPvp(diff))return;
- if(me->IsAlive()&&IsInDuel()&&WorldBotModes::Update(*this,diff))return;
+ if(me->IsAlive()&&IsInDuel()&&me->m_duel->startTime&&WorldBotModes::Update(*this,diff))return;
  if(me->IsAlive()&&IsInDuel()&&me->m_duel->opponent&&!me->GetVictim())AttackStart(me->m_duel->opponent);
  if(me->IsInCombat()&&!me->GetVictim()&&!IsInDuel())if(Unit* attacker=me->GetAttackerForHelper())if(attacker->GetAffectingPlayer()&&me->IsValidAttackTarget(attacker))AttackStart(attacker);
  bool scope=ExternalPvpScope();if(!scope&&m_externalScope)BattleBotPolicyRuntime::ForgetExternal(*this,m_pvpPolicy);
@@ -483,8 +681,10 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  m_tick=0;
  if(me->IsBeingTeleported())return;
  if(TryRouteHearth())return;
+ if(me->m_duel&&!me->m_duel->startTime){if(me->m_duel->startTimer)PrepareDuel();WorldBotModes::Update(*this,diff);return;}
  if(WorldBotModes::Update(*this,diff))return;
  if(m_externalScope&&BattleBotPolicyRuntime::TickExternal(*this,m_pvpPolicy,m_externalDuel,false))return;
+ if(PracticeCombatAction())return;
  // AttackStart may be approaching before the first real swing/spell enters
  // combat. Keep this selected encounter instead of letting NPC grinding steal it.
  if(!m_voluntaryPvpTarget.IsEmpty()&&!m_voluntaryPvpReturning&&me->GetVictim()&&me->GetVictim()->GetAffectingPlayer()&&me->GetVictim()->GetAffectingPlayer()->GetObjectGuid()==m_voluntaryPvpTarget){
@@ -501,6 +701,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  m_leaderGuid=me->GetObjectGuid();
 
  if(me->IsDead()){
+  if(TrySpiritRecovery())return;
   m_activity="corpse_recovery";
   if(!me->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST)){NullClientPacket request(CMSG_REPOP_REQUEST);me->GetSession()->HandleRepopRequestOpcode(request);return;}
   if(Corpse* corpse=me->GetCorpse()){
@@ -517,9 +718,11 @@ void WorldBotAI::UpdateWorld(uint32 diff){
      m_activity="corpse_approach_native_reclaim_radius";Navigate(end.x,end.y,end.z);return;
     }
    }
-   m_activity="corpse_no_legal_reclaim_approach";
+   m_routeStall.Failed(WorldTimer::getMSTime(),me->GetMapId(),{{corpse->GetPositionX(),corpse->GetPositionY(),corpse->GetPositionZ()}},{{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}});m_activity="corpse_no_legal_reclaim_approach";
   }return;
  }
+ m_deadAt=0;
+ if(TryAmbientHeal())return;
  RefreshGrowth();if(m_save>=60000){me->SaveToDB();m_save=0;}
  if(me->IsNonMeleeSpellCasted())return;
  if(me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)){BreakCrowdControlEffects();return;}
@@ -528,7 +731,15 @@ void WorldBotAI::UpdateWorld(uint32 diff){
   if(!victim || !victim->IsAlive()){if(Unit* attacker=me->GetAttackerForHelper())AttackStart(attacker);else me->AttackStop();}
   if(me->GetVictim()){m_activity="combat";UpdateInCombatAI();}return;
  }
- if(DrinkAndEat()){m_activity="recovering";return;}
+ if(me->GetLevel()==60&&m_profile.gearId){
+  if(RecoverWithRations())return;
+  if(NeedsPracticeSupplies()){
+   if(ServiceNearby())return;
+   if(m_hasService&&m_serviceMap==me->GetMapId()){m_activity="practice_ration_vendor_travel";Navigate(m_serviceX,m_serviceY,m_serviceZ);return;}
+   m_activity="practice_ration_vendor_route_needed";return;
+  }
+ }
+ else if(DrinkAndEat()){m_activity="recovering";return;}
  unsigned free=0;
  for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END;++slot)if(!me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))++free;
  for(uint8 slot=INVENTORY_SLOT_BAG_START;slot<INVENTORY_SLOT_BAG_END;++slot)if(Bag* bag=dynamic_cast<Bag*>(me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot)))free+=bag->GetFreeSlots();
@@ -544,7 +755,9 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  }
  if(LootNearby())return;
  if(me->GetVictim()&&!me->GetVictim()->IsAlive())me->AttackStop();
- UpdateOutOfCombatAI();
+ if(me->GetLevel()==60&&m_profile.gearId){
+  if(NativePracticeBuff()){m_activity="native_practice_buff";return;}
+ }else UpdateOutOfCombatAI();
  if(me->IsNonMeleeSpellCasted()||m_isBuffing){m_activity="self_buffing";return;}
 
  if(!m_profile.gearId)for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END;++slot)if(Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot)){
@@ -576,8 +789,8 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  Creature* best=nullptr;float closest=100000;
  for(Creature* candidate:Nearby(me,120)){
   auto info=candidate->GetCreatureInfo();
-  if(!candidate->IsAlive() || candidate->IsInCombat() || candidate->IsFriendlyTo(me) || !me->IsValidAttackTarget(candidate) || candidate->IsTotalImmune() || !candidate->IsVisibleForOrDetect(me,me,false) || info->rank!=0 || info->civilian || candidate->GetUInt32Value(UNIT_NPC_FLAGS)!=0 || (info->static_flags1&CREATURE_STATIC_FLAG_NO_XP) || candidate->GetCreatureType()==CREATURE_TYPE_CRITTER)continue;
-  int delta=int(candidate->GetLevel())-int(me->GetLevel());if(delta>0||delta<-3)continue;
+  if(!candidate->IsAlive() || !candidate->GetLootRecipientGuid().IsEmpty() || candidate->IsInCombat() || candidate->IsFriendlyTo(me) || !me->IsValidAttackTarget(candidate) || candidate->IsTotalImmune() || !candidate->IsVisibleForOrDetect(me,me,false) || info->rank!=0 || info->civilian || candidate->GetUInt32Value(UNIT_NPC_FLAGS)!=0 || (info->static_flags1&CREATURE_STATIC_FLAG_NO_XP) || candidate->GetCreatureType()==CREATURE_TYPE_CRITTER)continue;
+  int delta=int(candidate->GetLevel())-int(me->GetLevel());if(delta>1||candidate->GetLevel()<=MaNGOS::XP::GetGrayLevel(me->GetLevel()))continue;
   if(candidate->GetDistance(m_profile.x,m_profile.y,m_profile.z)>m_profile.radius || !me->IsWithinLOSInMap(candidate))continue;
   float distance=me->GetDistance(candidate);if(distance<closest){best=candidate;closest=distance;}
  }

@@ -102,10 +102,15 @@ bool Update(WorldBotAI& ai,uint32 /*diff*/){
  if(uint32(WorldTimer::getMSTime()-it->second.created)>45000 || ai.me->InBattleGround() || (ai.me->GetMap()&&ai.me->GetMap()->IsDungeon())){
   auto data=std::make_unique<WorldPackets::Duel::DuelCancelled>();data->playerGuid=ai.me->GetObjectGuid();ai.me->GetSession()->QueuePacket(std::move(data));pending.erase(it);return true;
  }
- if(Recovered(ai.me)&&Recovered(ai.me->m_duel->opponent)){
+ if(ai.me->m_duel->startTimer)return true;
+ bool ready=ai.PrepareDuel();
+ Player* opponent=ai.me->m_duel->opponent;
+ bool opponentReady=opponent&&opponent->IsAlive()&&opponent->IsInWorld()&&opponent->GetMap()==ai.me->GetMap()&&!opponent->IsBeingTeleported()&&!opponent->IsTaxiFlying()&&!opponent->IsInCombat();
+ if(opponentReady&&opponent->IsBot())opponentReady=Recovered(opponent);
+ if(ready&&Recovered(ai.me)&&opponentReady){
   auto data=std::make_unique<WorldPackets::Duel::DuelAccepted>();data->playerGuid=ai.me->GetObjectGuid();ai.me->GetSession()->QueuePacket(std::move(data));it->second.answered=true;return true;
  }
- // This inherited PartyBot recovery uses triggered food/drink auras, not item consumption.
- ai.m_isBuffing=false;ai.DrinkAndEat();return true;
+ // Native owned consumables recover the bot; a human challenger chooses their own resources.
+ return true;
 }
 }

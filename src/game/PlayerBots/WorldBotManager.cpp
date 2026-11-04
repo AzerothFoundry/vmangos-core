@@ -9,6 +9,11 @@
 #include "World.h"
 #include "Group.h"
 #include "Map.h"
+#include "MotionMaster.h"
+#include "Spell.h"
+#include "PathFinder.h"
+#include "Formulas.h"
+#include "WorldBotAmbientPolicy.h"
 #include "WorldBotPopulation.h"
 #include <random>
 #include "Config/Config.h"
@@ -28,7 +33,7 @@
 #include <sys/stat.h>
 using json=nlohmann::json;
 namespace WorldBotManager {namespace {
-struct Profile {WorldBotProfile ai;unsigned race=0,cls=0,low=1,high=9,level=1;unsigned destinationLevel=0;bool withdrawn=false;std::string routeWarning;std::string identity,purpose="grinding",city;};
+struct Profile {uint32 serviceChecked=0,campChecked=0;WorldBotProfile ai;unsigned race=0,cls=0,low=1,high=9,level=1;unsigned destinationLevel=0;bool withdrawn=false;std::string routeWarning;std::string identity,purpose="grinding",city;};
 struct State {uint32 elapsed=5000,revision=0;bool enabled=false;unsigned cap=320,perSlot=1,cap60=50,sessionMin60=10800,sessionMax60=18000,cooldown60=1800;std::string error;std::vector<Profile> profiles;std::set<uint32> managed;json seeded=json::object();bool seedLoaded=false,ledgerDirty=false;std::string inventorySignature;std::set<std::string> legalSlots;std::map<std::string,unsigned> targets,cityTargets;std::map<uint32,std::string> lastFailure;std::map<uint32,uint32> loadingAt,retryAt,sessionAt,cooldownAt,sessionLength;};
 State& state(){static State s;return s;}
 std::string ConfigPath(){return sConfig.GetStringDefault("WorldBot.ConfigFile","/workspace/vmangos/_install/etc/world-bots.json");}
@@ -60,28 +65,57 @@ void Destination(Profile& profile,Player* player){
   if(best){ai->SetDestination(best->mapId,best->x,best->y,best->z,60);profile.city=best->name;profile.routeWarning="level60_city_walk_requires_legal_route";}else profile.routeWarning="level60_no_same_continent_friendly_city";
  }
  if(ai->NeedsService()){
-  Support const* best=nullptr;float score=0;
+  uint32 now=WorldTimer::getMSTime();
+  if(profile.serviceChecked&&uint32(now-profile.serviceChecked)<30000)return;
+  profile.serviceChecked=now;
+  std::vector<std::pair<float,Support const*>> candidates;
   for(auto const& npc:supports){if(npc.map!=player->GetMapId())continue;
-   if(ai->NeedsTrainer()?(!(npc.flags&16)||npc.cls!=player->GetClass()):!(npc.flags&(4|16384)))continue;
+   if(ai->NeedsPracticeSupplies()){
+    if(!(npc.flags&UNIT_NPC_FLAG_VENDOR))continue;
+    bool food=false,water=false;bool needFood=player->GetItemCount(8952,false)<3,needWater=player->GetMaxPower(POWER_MANA)>0&&player->GetItemCount(8766,false)<3;
+    auto info=sObjectMgr.GetCreatureTemplate(npc.entry);if(!info)continue;
+    for(VendorItemData const* list:{sObjectMgr.GetNpcVendorItemList(npc.entry),sObjectMgr.GetNpcVendorTemplateItemList(info->vendor_id)})if(list)for(auto row:list->m_items){if(row->item==8952)food=true;if(row->item==8766)water=true;}
+    if(!(needFood&&food)&&!(needWater&&water))continue;
+   }else if(ai->NeedsTrainer()?(!(npc.flags&16)||npc.cls!=player->GetClass()):!(npc.flags&(4|16384)))continue;
    auto faction=sObjectMgr.GetFactionTemplateEntry(npc.faction);if(!faction||WorldObject::GetFactionReactionTo(faction,player)<REP_FRIENDLY)continue;
-   float distance=player->GetDistance(npc.x,npc.y,npc.z);if(!best||distance<score){best=&npc;score=distance;}
+   candidates.push_back({player->GetDistance(npc.x,npc.y,npc.z),&npc});
+  }
+  std::sort(candidates.begin(),candidates.end(),[](auto const& a,auto const& b){return a.first<b.first;});
+  Support const* best=nullptr;
+  for(unsigned i=0;i<std::min<size_t>(6,candidates.size());++i){auto npc=candidates[i].second;PathInfo route(player);route.ExcludeSteepSlopes();if(!route.calculate(npc->x,npc->y,npc->z)||route.getPath().size()<2)continue;
+   bool legal=route.getPathType()==PATHFIND_NORMAL;
+   if(route.getPathType()==PATHFIND_INCOMPLETE){auto end=route.getPath().back();float dx=end.x-npc->x,dy=end.y-npc->y,dz=end.z-npc->z;legal=WorldBotAmbient::StageProgress(player->GetDistance(end.x,end.y,end.z),std::sqrt(dx*dx+dy*dy+dz*dz));}
+   if(legal){best=npc;break;}
   }
   if(best){ai->SetServiceDestination(best->map,best->x,best->y,best->z,best->entry);profile.routeWarning="";}
-  else profile.routeWarning="no_friendly_same_continent_service_destination";
+  else{ai->ClearServiceDestination();profile.routeWarning=ai->NeedsPracticeSupplies()?"no_legal_friendly_ration_vendor_route":"no_legal_friendly_service_route";}
   return;
  }
  ai->ClearServiceDestination();
- if(profile.purpose!="grinding"||player->GetLevel()>=60||profile.destinationLevel==player->GetLevel())return;
+ if(profile.purpose!="grinding"||player->GetLevel()>=60)return;
+ auto const& stall=ai->RouteStall();bool stalled=stall.tracking&&uint32(WorldTimer::getMSTime()-stall.since)>=60000;
+ if(profile.destinationLevel==player->GetLevel()&&!stalled)return;
+ uint32 campNow=WorldTimer::getMSTime();if(profile.campChecked&&uint32(campNow-profile.campChecked)<60000)return;profile.campChecked=campNow;
 
  std::vector<unsigned> desired;
  if(routes.is_object()&&routes.count("routes"))for(auto const& route:routes["routes"])if(route.value("race",0u)==profile.race&&route.value("class_id",0u)==profile.cls)for(auto const& stage:route["stages"])if(stage.value("min_level",1u)<=player->GetLevel()&&stage.value("max_level",0u)>=player->GetLevel()){
   if(stage.value("map",0u)!=player->GetMapId()){profile.routeWarning="cross_continent_transport_not_implemented";return;}
   for(auto const& zone:stage["candidates"])desired.push_back(zone.get<unsigned>());
  }
- Camp const* best=nullptr;float score=0;
- for(auto const& c:camps){if(c.map!=player->GetMapId()||player->GetLevel()<c.minimum||player->GetLevel()>c.maximum)continue;
+ std::vector<std::pair<float,Camp const*>> campChoices;
+ for(auto const& c:camps){auto representative=sObjectMgr.GetCreatureTemplate(c.entry);if(!representative||representative->level_max<=MaNGOS::XP::GetGrayLevel(player->GetLevel())||representative->level_min>player->GetLevel()+1)continue;
+  if(stalled&&std::fabs(c.x-stall.goal[0])<1&&std::fabs(c.y-stall.goal[1])<1&&std::fabs(c.z-stall.goal[2])<1)continue;
+  if(c.map!=player->GetMapId()||player->GetLevel()<c.minimum||player->GetLevel()>c.maximum)continue;
   auto found=std::find(desired.begin(),desired.end(),c.zone);float cost=player->GetDistance(c.x,c.y,c.z)+(found==desired.end()?10000000.0f:float(found-desired.begin())*1000000.0f);
-  if(!best||cost<score){best=&c;score=cost;}
+  campChoices.push_back({cost,&c});
+ }
+ std::sort(campChoices.begin(),campChoices.end(),[](auto const& a,auto const& b){return a.first<b.first;});
+ Camp const* best=nullptr;
+ for(unsigned i=0;i<std::min<size_t>(8,campChoices.size());++i){auto c=campChoices[i].second;
+  PathInfo path(player);path.ExcludeSteepSlopes();if(!path.calculate(c->x,c->y,c->z)||path.getPath().size()<2)continue;
+  bool legal=path.getPathType()==PATHFIND_NORMAL;
+  if(path.getPathType()==PATHFIND_INCOMPLETE){auto end=path.getPath().back();float dx=end.x-c->x,dy=end.y-c->y,dz=end.z-c->z;legal=WorldBotAmbient::StageProgress(player->GetDistance(end.x,end.y,end.z),std::sqrt(dx*dx+dy*dy+dz*dz));}
+  if(legal){best=c;break;}
  }
  if(!best){profile.routeWarning="no_eligible_same_continent_camp";return;}
  ai->SetDestination(best->map,best->x,best->y,best->z,best->radius);profile.destinationLevel=player->GetLevel();profile.routeWarning=std::find(desired.begin(),desired.end(),best->zone)==desired.end()?"fallback_outside_selected_corridor":"";
@@ -98,6 +132,7 @@ bool Load(){auto& s=state();
   do{auto f=legal->Fetch();for(unsigned level:{1u,10u,20u,30u,40u,50u})s.legalSlots.insert(Slot(f[0].GetUInt32(),f[1].GetUInt32(),level));}while(legal->NextRow());
  }
  s.cityTargets["city_ambient"]=pop.value("city_ambient_per_capital",4u);s.cityTargets["city_production"]=pop.value("city_production_per_capital",4u);s.cityTargets["orgrimmar"]=pop.value("orgrimmar_duel",8u);s.cityTargets["ironforge"]=pop.value("ironforge_duel",8u);
+ s.cityTargets["city_healer"]=pop.value("city_healer_per_capital",2u);
  s.targets.clear();auto targets=pop.value("slot_targets",json::object());if(!targets.is_object())throw std::runtime_error("Invalid slot targets");
  for(auto it=targets.begin();it!=targets.end();++it){if(!s.legalSlots.count(it.key())||!it.value().is_number_unsigned()||it.value().get<unsigned>()>5)throw std::runtime_error("Illegal slot override");s.targets[it.key()]=it.value().get<unsigned>();}
  if(!s.seedLoaded){std::ifstream f(SeedPath());if(f)f>>s.seeded;if(!s.seeded.is_object())throw std::runtime_error("Invalid initialization ledger");s.seedLoaded=true;}
@@ -106,10 +141,14 @@ bool Load(){auto& s=state();
  for(auto const& row:inventory.at("profiles")){
   Profile p;p.ai.id=row.at("id").get<std::string>();p.ai.characterGuid=row.at("char_guid").get<uint32>();p.ai.accountId=row.at("account_id").get<uint32>();p.ai.createdAt=row.at("created_at").get<uint64>();if(!p.ai.characterGuid)continue;
   if(!names.insert(p.ai.id).second||!ids.insert(p.ai.characterGuid).second)throw std::runtime_error("Duplicate world bot profile or character");
-  p.purpose=row.value("purpose",std::string("grinding"));p.city=row.value("city",std::string());if(p.purpose!="grinding"&&p.purpose!="city_ambient"&&p.purpose!="city_production"&&p.purpose!="city_duel")throw std::runtime_error("Unknown world bot purpose");
+  p.purpose=row.value("purpose",std::string("grinding"));p.city=row.value("city",std::string());p.ai.purpose=p.purpose;if(p.purpose!="grinding"&&p.purpose!="city_ambient"&&p.purpose!="city_production"&&p.purpose!="city_duel"&&p.purpose!="city_healer")throw std::runtime_error("Unknown world bot purpose");
   p.race=row.at("race").get<unsigned>();p.cls=row.at("class_id").get<unsigned>();p.low=row.at("band_min").get<unsigned>();p.high=row.at("band_max").get<unsigned>();
   if((p.purpose=="grinding"&&(p.low<1||p.low>59||p.high<p.low||p.high>59))||(p.purpose!="grinding"&&(p.low!=60||p.high!=60)))throw std::runtime_error("Invalid world bot level band");
   p.ai.specId=row.value("spec_id",0u);p.ai.gearId=row.value("gear_id",0u);p.ai.ammoItem=row.contains("ammo_item")&&!row["ammo_item"].is_null()?row["ammo_item"].get<uint32>():0;
+  if(p.purpose=="city_healer"){
+   auto const& specs=sObjectMgr.GetPlayerPremadeSpecTemplates();auto spec=specs.find(p.ai.specId);
+   if(spec==specs.end()||spec->second.requiredClass!=p.cls||spec->second.role!=ROLE_HEALER||!p.ai.gearId)throw std::runtime_error("City healer needs an explicit native healer spec and gear");
+  }
   if(p.purpose=="city_duel"&&(!p.ai.specId||!p.ai.gearId))throw std::runtime_error("Duel profile needs explicit spec_id and gear_id");
   p.ai.seedLevel=uint8(row.value("seed_level",p.low));p.ai.allowLevel60=p.purpose!="grinding";if(p.ai.seedLevel!=p.low)throw std::runtime_error("Seed level must equal band start");
   p.ai.map=row.at("map").get<uint32>();p.ai.x=row.at("x").get<float>();p.ai.y=row.at("y").get<float>();p.ai.z=row.at("z").get<float>();p.ai.radius=row.value("radius",120.0f);
@@ -122,6 +161,9 @@ bool Load(){auto& s=state();
   std::string username=identity->Fetch()[0].GetCppString();
   if(username.size()!=14||username.compare(0,2,"WB")||username.find_first_not_of("0123456789ABCDEF",2)!=std::string::npos||identity->Fetch()[1].GetUInt32()!=0)throw std::runtime_error("Not a dedicated ordinary WB account");
   if(fields[2].GetUInt32()!=p.race||fields[3].GetUInt32()!=p.cls||fields[4].GetCppString()=="Root"||sAccountMgr.GetSecurity(account)!=SEC_PLAYER)throw std::runtime_error("Profile identity mismatch or protected account");
+  if(p.ai.specId||p.ai.gearId){auto const& specs=sObjectMgr.GetPlayerPremadeSpecTemplates();auto const& gears=sObjectMgr.GetPlayerPremadeGearTemplates();auto spec=specs.find(p.ai.specId);auto gear=gears.find(p.ai.gearId);
+   if(spec==specs.end()||gear==gears.end()||spec->second.requiredClass!=p.cls||gear->second.requiredClass!=p.cls||spec->second.level!=60||gear->second.level!=60||spec->second.role!=gear->second.role)throw std::runtime_error("Preset unavailable or mismatched; retain last good population");
+  }
   p.identity=p.ai.id+":"+std::to_string(p.ai.characterGuid)+":"+std::to_string(account)+":"+fields[5].GetCppString();
   profiles.push_back(p);
  }
@@ -134,7 +176,7 @@ bool Load(){auto& s=state();
 void Update(uint32 diff){auto& s=state();
  // World.cpp calls after map-worker barriers. Never dereference actors in map callbacks.
  for(auto const& profile:s.profiles)if(Player* player=ObjectAccessor::FindPlayerNotInWorld(ObjectGuid(HIGHGUID_PLAYER,profile.ai.characterGuid)))
-  if(player->IsBot()&&player->AI())if(auto ai=dynamic_cast<WorldBotAI*>(player->AI())){ai->UpdateWorld(diff);if(ai->botEntry&&ai->botEntry->requestRemoval){std::string reason=ai->GetActivity();if(s.lastFailure[profile.ai.characterGuid]!=reason)sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBot] character %u requested removal: %s",profile.ai.characterGuid,reason.c_str());s.lastFailure[profile.ai.characterGuid]=reason;}else if(ai->m_initialized)s.lastFailure.erase(profile.ai.characterGuid);}
+  if(player->IsBot()&&player->AI())if(auto ai=dynamic_cast<WorldBotAI*>(player->AI())){ai->UpdateWorld(diff);if(ai->botEntry&&ai->botEntry->requestRemoval){std::string reason=ai->GetActivity();if(s.managed.count(profile.ai.characterGuid)&&s.lastFailure[profile.ai.characterGuid]!=reason)sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBot] character %u requested removal: %s",profile.ai.characterGuid,reason.c_str());if(s.managed.count(profile.ai.characterGuid))s.lastFailure[profile.ai.characterGuid]=reason;}else if(ai->m_initialized)s.lastFailure.erase(profile.ai.characterGuid);}
  s.elapsed+=diff;if(s.elapsed<5000)return;s.elapsed=0;
  try{Load();LoadRoutes();if(s.ledgerDirty){Write(SeedPath(),s.seeded);s.ledgerDirty=false;}s.error.clear();}catch(std::exception const& e){s.error=e.what();s.enabled=false;}
  static std::mt19937 random(std::random_device{}());
@@ -159,7 +201,14 @@ void Update(uint32 diff){auto& s=state();
     if(p.purpose=="city_duel")++cityClasses[p.city+":"+std::to_string(p.cls)];
     rows.push_back(row);continue; // No navigation, safety/retirement or normal actor reads until back in world.
    }
+   if(p.ai.specId&&p.ai.gearId&&(ai->PresetMigrationPending()||ai->GetProfile().specId!=p.ai.specId||ai->GetProfile().gearId!=p.ai.gearId)){
+    WorldBotProfile desired=p.ai;std::string key="preset:"+p.identity+":"+std::to_string(desired.specId)+":"+std::to_string(desired.gearId);
+    desired.presetInitializedCallback=[key](){auto& v=state();v.seeded[key]=true;v.ledgerDirty=true;try{Write(SeedPath(),v.seeded);v.ledgerDirty=false;}catch(std::exception const& e){v.error=e.what();v.enabled=false;}};
+    row["preset_migration"]=ai->ApplyIdlePreset(desired)?"verified_and_saved":"waiting_safe_idle_or_failed";
+   }
    Destination(p,player);p.level=player->GetLevel();row["level"]=p.level;row["route_warning"]=p.routeWarning;row["activity"]=ai->GetActivity();
+   row["xp"]=player->GetUInt32Value(PLAYER_XP);row["xp_next"]=player->GetUInt32Value(PLAYER_NEXT_LEVEL_XP);row["movement_type"]=player->GetMotionMaster()->GetCurrentMovementGeneratorType();row["cast_id"]=player->GetCurrentSpell(CURRENT_GENERIC_SPELL)?player->GetCurrentSpell(CURRENT_GENERIC_SPELL)->m_spellInfo->Id:0;
+   row["alive"]=player->IsAlive();row["ghost"]=player->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST);row["moving"]=player->IsMoving();row["combat"]=player->IsInCombat();row["free_talent_points"]=player->GetFreeTalentPoints();row["spent_talent_points"]=ai->TalentPointsReport();row["ration_food"]=player->GetItemCount(8952,false);row["ration_water"]=player->GetItemCount(8766,false);row["duel_phase"]=!player->m_duel?"none":player->m_duel->startTime?"active":player->m_duel->startTimer?"countdown":"preparing";row["duel_opponent"]=player->m_duel&&player->m_duel->opponent?player->m_duel->opponent->GetGUIDLow():0;
    row["needs_trainer"]=ai->NeedsTrainer();row["needs_vendor"]=ai->NeedsVendor();row["service_goal"]={{"active",ai->HasServiceGoal()},{"entry",ai->ServiceEntry()},{"map",ai->ServiceMap()},{"position",ai->ServiceGoal()}};
    auto const& recovery=ai->RouteStall();row["route_recovery"]={{"tracking",recovery.tracking},{"since_ms",recovery.since},{"last_failure_ms",recovery.lastFailure},{"last_attempt_ms",recovery.lastAttempt},{"pending",ai->RouteHearthPending()},{"native_cast_ms",ai->RouteHearthCastTime()},{"reason",ai->RouteRecoveryReason()}};
    auto const& nav=ai->NavDiagnostic();row["nav"]={{"at_ms",nav.at},{"map",nav.map},{"type",nav.type},{"points",nav.points},{"start",nav.start},{"goal",nav.goal},{"end",nav.end}};
