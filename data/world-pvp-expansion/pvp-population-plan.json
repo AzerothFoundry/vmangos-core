@@ -1,0 +1,851 @@
+{
+  "gate_pool": 80,
+  "level60_online_cap": 50,
+  "rotation_hours": [
+    3,
+    5
+  ],
+  "factions": [
+    {
+      "team": 469,
+      "gate_pool": [
+        {
+          "race_id": 1,
+          "class_id": 1,
+          "spec_id": 62001,
+          "gear_id": 62101,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 3,
+          "class_id": 1,
+          "spec_id": 62001,
+          "gear_id": 62101,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 4,
+          "class_id": 1,
+          "spec_id": 62001,
+          "gear_id": 62101,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 7,
+          "class_id": 1,
+          "spec_id": 62001,
+          "gear_id": 62101,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 1,
+          "spec_id": 62002,
+          "gear_id": 62103,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 3,
+          "class_id": 1,
+          "spec_id": 62002,
+          "gear_id": 62103,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 4,
+          "class_id": 1,
+          "spec_id": 62002,
+          "gear_id": 62103,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 7,
+          "class_id": 1,
+          "spec_id": 62002,
+          "gear_id": 62103,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 2,
+          "spec_id": 62003,
+          "gear_id": 62105,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 3,
+          "class_id": 2,
+          "spec_id": 62003,
+          "gear_id": 62105,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 2,
+          "spec_id": 62004,
+          "gear_id": 62107,
+          "role": 4,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 3,
+          "class_id": 2,
+          "spec_id": 62004,
+          "gear_id": 62107,
+          "role": 4,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 3,
+          "class_id": 3,
+          "spec_id": 62005,
+          "gear_id": 62109,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 4,
+          "class_id": 3,
+          "spec_id": 62005,
+          "gear_id": 62109,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 3,
+          "class_id": 3,
+          "spec_id": 62006,
+          "gear_id": 62111,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 4,
+          "class_id": 3,
+          "spec_id": 62006,
+          "gear_id": 62111,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 4,
+          "spec_id": 62007,
+          "gear_id": 62113,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 3,
+          "class_id": 4,
+          "spec_id": 62007,
+          "gear_id": 62113,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 4,
+          "class_id": 4,
+          "spec_id": 62007,
+          "gear_id": 62113,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 7,
+          "class_id": 4,
+          "spec_id": 62007,
+          "gear_id": 62113,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 4,
+          "spec_id": 62008,
+          "gear_id": 62115,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 3,
+          "class_id": 4,
+          "spec_id": 62008,
+          "gear_id": 62115,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 4,
+          "class_id": 4,
+          "spec_id": 62008,
+          "gear_id": 62115,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 7,
+          "class_id": 4,
+          "spec_id": 62008,
+          "gear_id": 62115,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 5,
+          "spec_id": 62009,
+          "gear_id": 62117,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 3,
+          "class_id": 5,
+          "spec_id": 62009,
+          "gear_id": 62117,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 4,
+          "class_id": 5,
+          "spec_id": 62009,
+          "gear_id": 62117,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 5,
+          "spec_id": 62010,
+          "gear_id": 62119,
+          "role": 4,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 3,
+          "class_id": 5,
+          "spec_id": 62010,
+          "gear_id": 62119,
+          "role": 4,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 4,
+          "class_id": 5,
+          "spec_id": 62010,
+          "gear_id": 62119,
+          "role": 4,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 8,
+          "spec_id": 62013,
+          "gear_id": 62125,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 7,
+          "class_id": 8,
+          "spec_id": 62013,
+          "gear_id": 62125,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 8,
+          "spec_id": 62014,
+          "gear_id": 62127,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 7,
+          "class_id": 8,
+          "spec_id": 62014,
+          "gear_id": 62127,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 9,
+          "spec_id": 62015,
+          "gear_id": 62129,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 7,
+          "class_id": 9,
+          "spec_id": 62015,
+          "gear_id": 62129,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 1,
+          "class_id": 9,
+          "spec_id": 62016,
+          "gear_id": 62131,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 7,
+          "class_id": 9,
+          "spec_id": 62016,
+          "gear_id": 62131,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 4,
+          "class_id": 11,
+          "spec_id": 62017,
+          "gear_id": 62133,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 4,
+          "class_id": 11,
+          "spec_id": 62018,
+          "gear_id": 62135,
+          "role": 4,
+          "team": 469,
+          "purpose": "city_duel"
+        }
+      ],
+      "ambient": [
+        {
+          "race_id": 1,
+          "class_id": 1,
+          "spec_id": 62001,
+          "gear_id": 62101,
+          "role": 1,
+          "team": 469,
+          "purpose": "city_roam"
+        },
+        {
+          "race_id": 1,
+          "class_id": 8,
+          "spec_id": 62013,
+          "gear_id": 62125,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_roam"
+        },
+        {
+          "race_id": 1,
+          "class_id": 5,
+          "spec_id": 62009,
+          "gear_id": 62117,
+          "role": 2,
+          "team": 469,
+          "purpose": "city_roam"
+        }
+      ],
+      "healers": [
+        {
+          "race_id": 1,
+          "class_id": 5,
+          "spec_id": 62010,
+          "gear_id": 62119,
+          "role": 4,
+          "team": 469,
+          "purpose": "city_healer"
+        },
+        {
+          "race_id": 4,
+          "class_id": 11,
+          "spec_id": 62018,
+          "gear_id": 62135,
+          "role": 4,
+          "team": 469,
+          "purpose": "city_healer"
+        }
+      ],
+      "max_concurrent": {
+        "gate": 20,
+        "ambient": 3,
+        "healers": 2
+      },
+      "coordinate_status": "Use existing validated city anchors and per-candidate native nav; no coordinates invented here."
+    },
+    {
+      "team": 67,
+      "gate_pool": [
+        {
+          "race_id": 2,
+          "class_id": 1,
+          "spec_id": 62001,
+          "gear_id": 62102,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 5,
+          "class_id": 1,
+          "spec_id": 62001,
+          "gear_id": 62102,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 6,
+          "class_id": 1,
+          "spec_id": 62001,
+          "gear_id": 62102,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 1,
+          "spec_id": 62001,
+          "gear_id": 62102,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 2,
+          "class_id": 1,
+          "spec_id": 62002,
+          "gear_id": 62104,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 5,
+          "class_id": 1,
+          "spec_id": 62002,
+          "gear_id": 62104,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 6,
+          "class_id": 1,
+          "spec_id": 62002,
+          "gear_id": 62104,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 1,
+          "spec_id": 62002,
+          "gear_id": 62104,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 2,
+          "class_id": 3,
+          "spec_id": 62005,
+          "gear_id": 62110,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 6,
+          "class_id": 3,
+          "spec_id": 62005,
+          "gear_id": 62110,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 3,
+          "spec_id": 62005,
+          "gear_id": 62110,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 2,
+          "class_id": 3,
+          "spec_id": 62006,
+          "gear_id": 62112,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 6,
+          "class_id": 3,
+          "spec_id": 62006,
+          "gear_id": 62112,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 3,
+          "spec_id": 62006,
+          "gear_id": 62112,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 2,
+          "class_id": 4,
+          "spec_id": 62007,
+          "gear_id": 62114,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 5,
+          "class_id": 4,
+          "spec_id": 62007,
+          "gear_id": 62114,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 4,
+          "spec_id": 62007,
+          "gear_id": 62114,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 2,
+          "class_id": 4,
+          "spec_id": 62008,
+          "gear_id": 62116,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 5,
+          "class_id": 4,
+          "spec_id": 62008,
+          "gear_id": 62116,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 4,
+          "spec_id": 62008,
+          "gear_id": 62116,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 5,
+          "class_id": 5,
+          "spec_id": 62009,
+          "gear_id": 62118,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 5,
+          "spec_id": 62009,
+          "gear_id": 62118,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 5,
+          "class_id": 5,
+          "spec_id": 62010,
+          "gear_id": 62120,
+          "role": 4,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 5,
+          "spec_id": 62010,
+          "gear_id": 62120,
+          "role": 4,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 2,
+          "class_id": 7,
+          "spec_id": 62011,
+          "gear_id": 62122,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 6,
+          "class_id": 7,
+          "spec_id": 62011,
+          "gear_id": 62122,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 7,
+          "spec_id": 62011,
+          "gear_id": 62122,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 2,
+          "class_id": 7,
+          "spec_id": 62012,
+          "gear_id": 62124,
+          "role": 4,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 6,
+          "class_id": 7,
+          "spec_id": 62012,
+          "gear_id": 62124,
+          "role": 4,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 7,
+          "spec_id": 62012,
+          "gear_id": 62124,
+          "role": 4,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 5,
+          "class_id": 8,
+          "spec_id": 62013,
+          "gear_id": 62126,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 8,
+          "spec_id": 62013,
+          "gear_id": 62126,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 5,
+          "class_id": 8,
+          "spec_id": 62014,
+          "gear_id": 62128,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 8,
+          "class_id": 8,
+          "spec_id": 62014,
+          "gear_id": 62128,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 2,
+          "class_id": 9,
+          "spec_id": 62015,
+          "gear_id": 62130,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 5,
+          "class_id": 9,
+          "spec_id": 62015,
+          "gear_id": 62130,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 2,
+          "class_id": 9,
+          "spec_id": 62016,
+          "gear_id": 62132,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 5,
+          "class_id": 9,
+          "spec_id": 62016,
+          "gear_id": 62132,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 6,
+          "class_id": 11,
+          "spec_id": 62017,
+          "gear_id": 62134,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_duel"
+        },
+        {
+          "race_id": 6,
+          "class_id": 11,
+          "spec_id": 62018,
+          "gear_id": 62136,
+          "role": 4,
+          "team": 67,
+          "purpose": "city_duel"
+        }
+      ],
+      "ambient": [
+        {
+          "race_id": 2,
+          "class_id": 1,
+          "spec_id": 62001,
+          "gear_id": 62102,
+          "role": 1,
+          "team": 67,
+          "purpose": "city_roam"
+        },
+        {
+          "race_id": 5,
+          "class_id": 8,
+          "spec_id": 62013,
+          "gear_id": 62126,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_roam"
+        },
+        {
+          "race_id": 2,
+          "class_id": 7,
+          "spec_id": 62011,
+          "gear_id": 62122,
+          "role": 2,
+          "team": 67,
+          "purpose": "city_roam"
+        }
+      ],
+      "healers": [
+        {
+          "race_id": 5,
+          "class_id": 5,
+          "spec_id": 62010,
+          "gear_id": 62120,
+          "role": 4,
+          "team": 67,
+          "purpose": "city_healer"
+        },
+        {
+          "race_id": 6,
+          "class_id": 11,
+          "spec_id": 62018,
+          "gear_id": 62136,
+          "role": 4,
+          "team": 67,
+          "purpose": "city_healer"
+        }
+      ],
+      "max_concurrent": {
+        "gate": 20,
+        "ambient": 3,
+        "healers": 2
+      },
+      "coordinate_status": "Use existing validated city anchors and per-candidate native nav; no coordinates invented here."
+    }
+  ],
+  "no_characters_provisioned": true
+}

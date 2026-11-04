@@ -1,0 +1,524 @@
+{
+  "status": "STATIC_GEAR_AUDIT_PASS",
+  "gears": [
+    {
+      "gear_id": 62101,
+      "spec_id": 62001,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20041,
+          509,
+          5
+        ],
+        [
+          20073,
+          509,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62102,
+      "spec_id": 62001,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20204,
+          510,
+          5
+        ],
+        [
+          20068,
+          510,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62103,
+      "spec_id": 62002,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20041,
+          509,
+          5
+        ],
+        [
+          20073,
+          509,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62104,
+      "spec_id": 62002,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20204,
+          510,
+          5
+        ],
+        [
+          20068,
+          510,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62105,
+      "spec_id": 62003,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20042,
+          509,
+          5
+        ],
+        [
+          20073,
+          509,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62107,
+      "spec_id": 62004,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20042,
+          509,
+          5
+        ],
+        [
+          20073,
+          509,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62109,
+      "spec_id": 62005,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20043,
+          509,
+          5
+        ],
+        [
+          20073,
+          509,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62110,
+      "spec_id": 62005,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20150,
+          510,
+          5
+        ],
+        [
+          20068,
+          510,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62111,
+      "spec_id": 62006,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20043,
+          509,
+          5
+        ],
+        [
+          20073,
+          509,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62112,
+      "spec_id": 62006,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20150,
+          510,
+          5
+        ],
+        [
+          20068,
+          510,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62113,
+      "spec_id": 62007,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20045,
+          509,
+          5
+        ],
+        [
+          20073,
+          509,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62114,
+      "spec_id": 62007,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20190,
+          510,
+          5
+        ],
+        [
+          20068,
+          510,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62115,
+      "spec_id": 62008,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20045,
+          509,
+          5
+        ],
+        [
+          20073,
+          509,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62116,
+      "spec_id": 62008,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20190,
+          510,
+          5
+        ],
+        [
+          20068,
+          510,
+          7
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62117,
+      "spec_id": 62009,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20047,
+          509,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62118,
+      "spec_id": 62009,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20163,
+          510,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62119,
+      "spec_id": 62010,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20047,
+          509,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62120,
+      "spec_id": 62010,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20163,
+          510,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62122,
+      "spec_id": 62011,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20195,
+          510,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62124,
+      "spec_id": 62012,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20195,
+          510,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62125,
+      "spec_id": 62013,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20047,
+          509,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62126,
+      "spec_id": 62013,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20163,
+          510,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62127,
+      "spec_id": 62014,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20047,
+          509,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62128,
+      "spec_id": 62014,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20163,
+          510,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62129,
+      "spec_id": 62015,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20047,
+          509,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62130,
+      "spec_id": 62015,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20163,
+          510,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62131,
+      "spec_id": 62016,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20047,
+          509,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62132,
+      "spec_id": 62016,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20163,
+          510,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62133,
+      "spec_id": 62017,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20046,
+          509,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62134,
+      "spec_id": 62017,
+      "slots": 16,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20171,
+          510,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62135,
+      "spec_id": 62018,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20046,
+          509,
+          5
+        ]
+      ],
+      "native_equipped": false
+    },
+    {
+      "gear_id": 62136,
+      "spec_id": 62018,
+      "slots": 17,
+      "level_class_slot_weapon_checks": true,
+      "reputation_requirements": [
+        [
+          20171,
+          510,
+          5
+        ]
+      ],
+      "native_equipped": false
+    }
+  ],
+  "native_verified": false
+}
