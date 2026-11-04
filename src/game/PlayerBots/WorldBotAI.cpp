@@ -612,6 +612,9 @@ bool WorldBotAI::ServiceNearby(){
     return true;
    }
   }
+  // Fixed practice kits use this pass only for actual nearby ration purchases;
+  // never divert a supply journey to unrelated training or shop upgrades.
+  if(m_profile.gearId)continue;
   bool vendor=npc->IsVendor();bool trainer=npc->IsTrainer()&&npc->IsTrainerOf(me,false)&&npc->GetCreatureInfo()->trainer_type==TRAINER_TYPE_CLASS&&npc->GetCreatureInfo()->trainer_class==me->GetClass();
   bool junk=false;for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END;++slot)if(Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))if(item->GetProto()->Quality==ITEM_QUALITY_POOR&&item->GetProto()->SellPrice)junk=true;
   for(uint8 bag=INVENTORY_SLOT_BAG_START;bag<INVENTORY_SLOT_BAG_END;++bag)if(Bag* b=dynamic_cast<Bag*>(me->GetItemByPos(INVENTORY_SLOT_BAG_0,bag)))for(uint8 slot=0;slot<b->GetBagSize();++slot)if(Item* item=b->GetItemByPos(slot))if(item->GetProto()->Quality==ITEM_QUALITY_POOR&&item->GetProto()->SellPrice)junk=true;
@@ -619,14 +622,17 @@ bool WorldBotAI::ServiceNearby(){
   if(trainer)for(TrainerSpellData const* data:{npc->GetTrainerSpells(),npc->GetTrainerTemplateSpells()})if(data)for(auto const& row:data->spellList)if(me->GetTrainerSpellState(&row.second)==TRAINER_SPELL_GREEN && row.second.spellCost<=me->GetMoney()){train=true;++affordable;}
   if(npc->GetEntry()==m_serviceEntry){m_serviceObservation.trainerCompatible=trainer;m_serviceObservation.affordable=affordable;}
   uint32 purchase=0;
-  if(vendor)for(VendorItemData const* data:{npc->GetVendorItems(),npc->GetVendorTemplateItems()})if(data)for(auto const* sale:data->m_items){
+  if(vendor&&!m_profile.gearId)for(VendorItemData const* data:{npc->GetVendorItems(),npc->GetVendorTemplateItems()})if(data)for(auto const* sale:data->m_items){
    ItemPrototype const* item=sObjectMgr.GetItemPrototype(sale->item);if(!item || item->BuyPrice>200000 || item->BuyPrice>me->GetMoney() || me->CanUseItem(item)!=EQUIP_ERR_OK || (item->Class!=ITEM_CLASS_ARMOR&&item->Class!=ITEM_CLASS_WEAPON))continue;
    uint8 slot=me->FindEquipSlot(item,NULL_SLOT,true);if(slot==NULL_SLOT)continue;Item* current=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);
    if(!current || item->ItemLevel>current->GetProto()->ItemLevel){purchase=item->ItemId;break;}
   }
   if(trainer&&!train)m_needsTrainer=false;
   if(!train&&!(vendor&&junk)&&!purchase)continue;
-  if(!me->IsWithinDistInMap(npc,INTERACTION_DISTANCE)){m_activity="service_travel";Navigate(npc->GetPositionX(),npc->GetPositionY(),npc->GetPositionZ());return true;}
+  if(!me->IsWithinDistInMap(npc,INTERACTION_DISTANCE)){
+   if(m_hasService&&npc->GetEntry()!=m_serviceEntry)continue;
+   m_activity="service_travel";Navigate(m_hasService?m_serviceX:npc->GetPositionX(),m_hasService?m_serviceY:npc->GetPositionY(),m_hasService?m_serviceZ:npc->GetPositionZ());return true;
+  }
   if(trainer && npc->IsTrainerOf(me,false)){
    for(TrainerSpellData const* data:{npc->GetTrainerSpells(),npc->GetTrainerTemplateSpells()})if(data)for(auto const& row:data->spellList)if(me->GetTrainerSpellState(&row.second)==TRAINER_SPELL_GREEN){
     WorldPackets::Npc::TrainerBuySpell buy;buy.guid=npc->GetObjectGuid();buy.spellId=row.first;me->GetSession()->HandleTrainerBuySpellOpcode(buy);

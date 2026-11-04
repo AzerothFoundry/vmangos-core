@@ -86,7 +86,9 @@ void Destination(Profile& profile,Player* player){
   Support const* best=nullptr;float approachX=0,approachY=0,approachZ=0;
   for(unsigned i=0;i<std::min<size_t>(6,candidates.size());++i){auto npc=candidates[i].second;PathInfo route(player);route.ExcludeSteepSlopes();bool calculated=route.calculate(npc->x,npc->y,npc->z);
    bool legal=calculated&&route.getPath().size()>=2&&route.getPathType()==PATHFIND_NORMAL;
-   if(route.getPath().size()>=2&&route.getPathType()==PATHFIND_INCOMPLETE){auto end=route.getPath().back();float dx=end.x-npc->x,dy=end.y-npc->y,dz=end.z-npc->z;legal=WorldBotAmbient::StageProgress(player->GetDistance(end.x,end.y,end.z),std::sqrt(dx*dx+dy*dy+dz*dz));}
+   if(route.getPath().size()>=2&&route.getPathType()==PATHFIND_INCOMPLETE){auto end=route.getPath().back();float dx=end.x-npc->x,dy=end.y-npc->y,dz=end.z-npc->z;legal=WorldBotAmbient::StageProgress(player->GetDistance(end.x,end.y,end.z),std::sqrt(dx*dx+dy*dy+dz*dz));
+    if(legal){PathInfo stage(player);stage.ExcludeSteepSlopes();legal=stage.calculate(end.x,end.y,end.z)&&stage.getPathType()==PATHFIND_NORMAL&&stage.getPath().size()>=2;}
+   }
    if(legal){best=npc;approachX=npc->x;approachY=npc->y;approachZ=npc->z;break;}
    // A vendor is used within interaction range; an unreachable NPC center is
    // not evidence that every legal nearby standing point is unreachable.
