@@ -1105,12 +1105,11 @@ bool BattleBotAI::UpdateArathiAdvanceMovement()
 }
 bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
 {
-    if((!IsTacticalBattleGround() && (!me->GetBattleGround() || me->GetBattleGround()->GetTypeID()!=BATTLEGROUND_AV)) || !target || target==me || !target->IsAlive() || target->GetMap()!=me->GetMap())return false;
+    if(!IsTacticalBattleGround() || !target || target==me || !target->IsAlive() || target->GetMap()!=me->GetMap())return false;
     BattleGround* bg=me->GetBattleGround();
     if(bg->GetStatus()!=STATUS_IN_PROGRESS)return false;
     if(bg->GetTypeID()==BATTLEGROUND_WS && HasWsgFlag(me) && !me->IsRooted())return false;
     Player* enemy=target->GetAffectingPlayer();
-    if(bg->GetTypeID()==BATTLEGROUND_AV && !enemy)return false;
     if(enemy && (enemy->GetBattleGround()!=bg || enemy->GetBGTeam()==me->GetBGTeam()))return false;
     bool enemyCarrier=bg->GetTypeID()==BATTLEGROUND_WS && (me->GetBGTeam()==HORDE ? target->HasAura(AURA_WARSONG_FLAG) : target->HasAura(AURA_SILVERWING_FLAG));
     if(!me->IsValidAttackTarget(target) || !target->IsVisibleForOrDetect(me,me,false) || target->IsTotalImmune() || target->GetTransport()!=me->GetTransport() || (!enemyCarrier && target->HasBreakableByDamageCrowdControlAura()))return false;
@@ -1130,8 +1129,6 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
             if(bg->GetTypeID()==BATTLEGROUND_WS && HasWsgFlag(friendly))carrierThreat=true;
         }
     }
-    if(bg->GetTypeID()==BATTLEGROUND_AV && target->IsPlayer())
-        for(CurrentSpellTypes type:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})if(Spell* spell=target->GetCurrentSpell(type))if(spell->m_spellInfo->Id==21651)capper=true;
     if(bg->GetTypeID()==BATTLEGROUND_AB && target->IsPlayer())
         for(CurrentSpellTypes lane:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})
             if(IsArathiOpening(me,target,target->GetCurrentSpell(lane)))capper=true;
@@ -1148,7 +1145,7 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
 }
 Unit* BattleBotAI::SelectTacticalTarget(Unit* except) const
 {
-    if(!IsTacticalBattleGround() && (!me->GetBattleGround() || me->GetBattleGround()->GetTypeID()!=BATTLEGROUND_AV))return nullptr;
+    if(!IsTacticalBattleGround())return nullptr;
     std::map<uint64,Unit*> candidates;
     std::list<Player*> players;me->GetAlivePlayerListInRange(me,players,80.0f);
     for(Player* player:players)
@@ -1170,14 +1167,9 @@ Unit* BattleBotAI::SelectTacticalTarget(Unit* except) const
 }
 bool BattleBotAI::UpdateTacticalTarget()
 {
-    bool av=me->GetBattleGround() && me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AV && me->GetBattleGround()->GetStatus()==STATUS_IN_PROGRESS;
-    if((!IsTacticalBattleGround()&&!av) || (me->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS && HasWsgFlag(me)))return false;
+    if(!IsTacticalBattleGround() || (me->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS && HasWsgFlag(me)))return false;
     Unit* current=me->GetVictim();
-    if(av && current && !current->GetAffectingPlayer()){
-        Unit* best=SelectTacticalTarget();BattleBotTactics::Rank rank;
-        // Do not abandon an AV NPC boss for unrelated PvP; an active capper is urgent.
-        if(!best || !TacticalRank(best,rank) || rank.tier!=0)return false;
-    }BattleBotTactics::Rank currentRank;
+BattleBotTactics::Rank currentRank;
     bool currentValid=current && TacticalRank(current,currentRank);
     if(current && !currentValid)
     {
@@ -1242,9 +1234,6 @@ Unit* BattleBotAI::SelectAttackTarget(Unit* pExcept) const
         if(pExcept && pExcept==me->GetVictim() && TacticalRank(pExcept,current))excluded=nullptr;
         return SelectTacticalTarget(excluded);
     }
-
-    if(me->GetBattleGround() && me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AV)
-        if(Unit* playerTarget=SelectTacticalTarget(pExcept))return playerTarget;
 
     // Ignore attackers while carrying flag, just keep running.
     if (ShouldIgnoreCombat())
