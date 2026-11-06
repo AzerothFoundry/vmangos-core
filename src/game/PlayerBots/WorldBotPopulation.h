@@ -7,7 +7,8 @@
 #include <algorithm>
 namespace WorldBotPopulation {
 enum class CityRole {Gate,Ambient,Healer,Other};
-inline unsigned CityQuota(CityRole role,unsigned configured){return role==CityRole::Gate?std::min(configured,20u):role==CityRole::Ambient?std::min(configured,3u):role==CityRole::Healer?std::min(configured,2u):configured;}
+inline unsigned CityQuota(CityRole,unsigned configured){return configured;}
+inline bool CapacityLimits(unsigned overall,unsigned level60){return overall>=1&&overall<=2500&&level60<=2000&&level60<=overall;}
 inline unsigned AdmissionPriority(bool missingCityRole,bool missingCityClass,bool full){return missingCityRole?0u:missingCityClass?1u:full?2u:3u;}
 inline unsigned Priority(bool missingCityClass,bool full){return missingCityClass?0:full?1:2;}
 inline unsigned Deficit(unsigned online,unsigned target){return online<target?target-online:0;}

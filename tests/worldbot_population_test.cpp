@@ -5,9 +5,11 @@
 #include <limits>
 using namespace WorldBotPopulation;
 int main(){
+ assert(CapacityLimits(2500,2000));assert(!CapacityLimits(2500,2001));assert(!CapacityLimits(2501,2000));assert(!CapacityLimits(100,101));assert(!CapacityLimits(0,0));assert(CapacityLimits(100,100));
+
  using CR=WorldBotPopulation::CityRole;
- assert(CityQuota(CR::Gate,80)==20);assert(CityQuota(CR::Gate,8)==8);assert(CityQuota(CR::Ambient,6)==3);assert(CityQuota(CR::Healer,4)==2);assert(CityQuota(CR::Healer,0)==0);
- assert(2*(CityQuota(CR::Gate,80)+CityQuota(CR::Ambient,6)+CityQuota(CR::Healer,4))==50);
+ assert(CityQuota(CR::Gate,80)==80);assert(CityQuota(CR::Gate,8)==8);assert(CityQuota(CR::Ambient,6)==6);assert(CityQuota(CR::Healer,4)==4);assert(CityQuota(CR::Healer,0)==0);
+ assert(2*(CityQuota(CR::Gate,80)+CityQuota(CR::Ambient,6)+CityQuota(CR::Healer,4))==180);
  assert(AdmissionPriority(true,false,true)<AdmissionPriority(false,true,true));assert(AdmissionPriority(false,true,true)<AdmissionPriority(false,false,true));
 
  assert(!WorldBotDuelPolicy::ReturnToCenter(59,false));assert(WorldBotDuelPolicy::ReturnToCenter(61,false));assert(WorldBotDuelPolicy::ReturnToCenter(30,true));assert(!WorldBotDuelPolicy::ReturnToCenter(10,true));assert(!WorldBotDuelPolicy::ReturnToCenter(NAN,true));

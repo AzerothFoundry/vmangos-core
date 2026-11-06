@@ -140,8 +140,8 @@ bool Load(){auto& s=state();
  json config=Read(ConfigPath());if(config.value("schema_version",0)!=1)throw std::runtime_error("Unsupported world bot config schema");
  s.enabled=config.value("enabled",false);s.revision=config.value("revision",0u);auto pop=config.value("population",json::object());s.cap=pop.value("max_online",320u);s.perSlot=pop.value("grinding_per_slot",1u);
  s.cap60=pop.value("level60_max_online",50u);s.sessionMin60=pop.value("level60_session_min_seconds",10800u);s.sessionMax60=pop.value("level60_session_max_seconds",18000u);s.cooldown60=pop.value("level60_cooldown_seconds",1800u);
- if(s.cap60>50||s.sessionMin60<60||s.sessionMax60<s.sessionMin60||s.sessionMax60>86400||s.cooldown60<60||s.cooldown60>86400)throw std::runtime_error("Invalid level60 rotation limits");
- if(s.cap<1||s.cap>1000||s.perSlot>5)throw std::runtime_error("World bot population limits invalid");
+ if(s.cap60>2000||s.sessionMin60<60||s.sessionMax60<s.sessionMin60||s.sessionMax60>86400||s.cooldown60<60||s.cooldown60>86400)throw std::runtime_error("Invalid level60 rotation limits");
+ if(!WorldBotPopulation::CapacityLimits(s.cap,s.cap60)||s.perSlot>5)throw std::runtime_error("World bot population limits invalid");
  if(s.legalSlots.empty()){
   std::unique_ptr<QueryResult> legal(WorldDatabase.Query("SELECT race,class FROM playercreateinfo"));
   if(!legal)throw std::runtime_error("Missing native character combinations");
