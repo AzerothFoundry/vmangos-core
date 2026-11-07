@@ -1,0 +1,15 @@
+{
+  "at": "2026-11-07T11:59:15.096536+00:00",
+  "runtime_source": "c6ab2c9",
+  "binary_sha256": "995f3f1e0b15bd9615297d0a8f75979232020a896fc5c8afb058929c5d106db1",
+  "service": {
+    "MainPID": "523923",
+    "NRestarts": "0",
+    "ActiveState": "active"
+  },
+  "production_policy_test": "PASS dungeon tank eligibility, party rescue ranking, no ADD/CC/tank stealing, commitment and emergency override",
+  "full_release_build": "passed",
+  "native_AOE_combat_verified": false,
+  "schema_changes": false,
+  "threshold": 3
+}
