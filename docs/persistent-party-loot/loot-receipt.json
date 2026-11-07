@@ -1,0 +1,16 @@
+{
+  "at": "2026-11-07T12:25:02.954082+00:00",
+  "runtime_source": "6d13f22",
+  "binary_sha256": "912f218596e8c37a2f339aca40903ab5fbf2b9a022f1a40980ea6e6c637e7066",
+  "service": {
+    "MainPID": "583848",
+    "NRestarts": "0",
+    "ActiveState": "active"
+  },
+  "production_policy_test": "PASS safe corpse eligibility, full-bag money independence, persistent item capacity and loot rights",
+  "full_release_build": "passed",
+  "native_dungeon_loot_e2e_verified": false,
+  "roll_policy_changed": false,
+  "persistent_recruitment_implemented": false,
+  "schema_changes": false
+}

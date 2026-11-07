@@ -1,0 +1,394 @@
+{
+  "schema_version": 1,
+  "status": "design_only_not_runtime_configuration",
+  "enabled": false,
+  "game_version": "1.12.1",
+  "runtime_adapter_implemented": false,
+  "modes": {
+    "leveling_dungeon": {
+      "selection": "non_raid_map_and_actor_below_60",
+      "need": "positive_confirmed_main_role_set_upgrade",
+      "minimum_gain": "positive_except_float_epsilon"
+    },
+    "level60_dungeon": {
+      "selection": "non_raid_map_and_actor_at_60",
+      "need": "positive_confirmed_main_role_set_upgrade",
+      "allow_sidegrade_need": false
+    },
+    "raid": {
+      "selection": "map_is_raid",
+      "honor_master_loot_and_reservations": true,
+      "allow_unspecified_resistance_need": false
+    }
+  },
+  "roll": {
+    "main_spec_over_offspec": true,
+    "random_rolls": "native_unchanged",
+    "inspect_human_private_inventory": false,
+    "unknown_role_upgrade": "greed_if_usable_value_else_pass",
+    "offspec_default": "greed",
+    "sell_value_is_need_reason": false,
+    "reserve_pending_wins": true
+  },
+  "armor": {
+    "native_armor_by_actual_level_and_skill": true,
+    "no_later_expansion_armor_bonus": true,
+    "cross_armor_default": "yield_to_present_role_compatible_native_armor_users",
+    "paladin_healer_cloth": {
+      "any_priest_present": "greed",
+      "no_priest": "need_only_if_healing_gain_positive_and_set_upgrade_confirmed"
+    },
+    "jewelry_cloak_offhand": "role_and_item_function_not_armor_class"
+  },
+  "upgrade_evidence": {
+    "require_equip_legality": true,
+    "require_main_role_match": true,
+    "compare_best_owned_role_set": true,
+    "compare_ring_trinket_pairs": true,
+    "compare_weapon_offhand_sets": true,
+    "unknown_special_effect": "manual_override_or_conservative_greed",
+    "unvalidated_weighted_score": "not_sufficient_for_need"
+  },
+  "professions": {
+    "main_profession_count": 2,
+    "preserve_existing": true,
+    "secondary_skills": [
+      "first_aid",
+      "cooking",
+      "fishing"
+    ],
+    "recipe_need": "known_profession_and_branch_unlearned_immediately_learnable_native_roll_allowed",
+    "unskilled_future_recipe_default": "greed",
+    "known_tradeable_recipe": "greed",
+    "other_profession_tradeable_recipe": "greed",
+    "ordinary_material_default": "greed_or_native_round_robin"
+  },
+  "inventory": {
+    "money_independent_of_capacity": true,
+    "item_capacity_check": "native_CanStoreNewItem",
+    "full_inventory": "leave_item_and_continue_money",
+    "temporary_bot_item_policy": "do_not_consume_items_until_persistent_recruitment_available",
+    "send_all_bot_loot_to_human": false,
+    "bound_item_auction": false,
+    "need_won_item_protected_until_used_or_validated_obsolete": true
+  },
+  "profile_notes": "Feature priority expresses intended role relevance, not calibrated numeric weights or a proof of optimal DPS/HPS.",
+  "profiles": {
+    "warrior_tank": {
+      "class": "warrior",
+      "role": "tank",
+      "native_armor_at_60": "plate",
+      "priority_features": [
+        "survival_floor",
+        "weapon_and_threat",
+        "effective_hit",
+        "strength_attack_power",
+        "crit"
+      ],
+      "constraints": [
+        "shield_required_when_assigned"
+      ]
+    },
+    "warrior_arms": {
+      "class": "warrior",
+      "role": "melee_dps",
+      "native_armor_at_60": "plate",
+      "priority_features": [
+        "main_weapon_damage_speed",
+        "weapon_skill",
+        "effective_hit",
+        "strength_attack_power",
+        "crit"
+      ],
+      "constraints": [
+        "two_hand_build"
+      ]
+    },
+    "warrior_fury": {
+      "class": "warrior",
+      "role": "melee_dps",
+      "native_armor_at_60": "plate",
+      "priority_features": [
+        "weapon_pair",
+        "weapon_skill",
+        "effective_hit",
+        "crit",
+        "strength_attack_power"
+      ],
+      "constraints": [
+        "dual_wield_build"
+      ]
+    },
+    "paladin_holy": {
+      "class": "paladin",
+      "role": "healer",
+      "native_armor_at_60": "plate",
+      "priority_features": [
+        "healing",
+        "intellect",
+        "spell_crit",
+        "mp5",
+        "spirit"
+      ],
+      "constraints": [
+        "strict_cloth_healing_priest_presence"
+      ]
+    },
+    "paladin_protection": {
+      "class": "paladin",
+      "role": "tank",
+      "native_armor_at_60": "plate",
+      "priority_features": [
+        "survival_floor",
+        "spell_threat",
+        "effective_hit",
+        "mana_sustain"
+      ],
+      "constraints": [
+        "shield_required_when_assigned"
+      ]
+    },
+    "paladin_retribution": {
+      "class": "paladin",
+      "role": "melee_dps",
+      "native_armor_at_60": "plate",
+      "priority_features": [
+        "two_hand_damage_speed",
+        "effective_hit",
+        "strength",
+        "crit",
+        "spell_damage"
+      ],
+      "constraints": []
+    },
+    "shaman_restoration": {
+      "class": "shaman",
+      "role": "healer",
+      "native_armor_at_60": "mail",
+      "priority_features": [
+        "sustain_floor",
+        "healing",
+        "mp5",
+        "intellect",
+        "spell_crit"
+      ],
+      "constraints": []
+    },
+    "shaman_elemental": {
+      "class": "shaman",
+      "role": "ranged_dps",
+      "native_armor_at_60": "mail",
+      "priority_features": [
+        "relevant_spell_damage",
+        "effective_spell_hit",
+        "spell_crit",
+        "mana_sustain"
+      ],
+      "constraints": [
+        "nature_school"
+      ]
+    },
+    "shaman_enhancement": {
+      "class": "shaman",
+      "role": "melee_dps",
+      "native_armor_at_60": "mail",
+      "priority_features": [
+        "weapon_damage_speed",
+        "weapon_skill",
+        "effective_hit",
+        "strength_attack_power",
+        "crit"
+      ],
+      "constraints": [
+        "no_tbc_dual_wield_assumption"
+      ]
+    },
+    "druid_restoration": {
+      "class": "druid",
+      "role": "healer",
+      "native_armor_at_60": "leather",
+      "priority_features": [
+        "healing",
+        "mp5",
+        "intellect_spirit",
+        "build_dependent_spell_crit"
+      ],
+      "constraints": []
+    },
+    "druid_balance": {
+      "class": "druid",
+      "role": "ranged_dps",
+      "native_armor_at_60": "leather",
+      "priority_features": [
+        "relevant_spell_damage",
+        "effective_spell_hit",
+        "spell_crit",
+        "mana_sustain"
+      ],
+      "constraints": [
+        "nature_arcane_mix"
+      ]
+    },
+    "druid_bear": {
+      "class": "druid",
+      "role": "tank",
+      "native_armor_at_60": "leather",
+      "priority_features": [
+        "armor_survival_floor",
+        "stamina",
+        "agility_dodge",
+        "effective_hit",
+        "strength_attack_power"
+      ],
+      "constraints": [
+        "no_shield_parry",
+        "no_weapon_white_dps",
+        "special_effect_overrides"
+      ]
+    },
+    "druid_cat": {
+      "class": "druid",
+      "role": "melee_dps",
+      "native_armor_at_60": "leather",
+      "priority_features": [
+        "effective_hit",
+        "agility_strength",
+        "attack_power",
+        "crit"
+      ],
+      "constraints": [
+        "no_weapon_white_dps",
+        "special_effect_overrides"
+      ]
+    },
+    "hunter_dps": {
+      "class": "hunter",
+      "role": "ranged_dps",
+      "native_armor_at_60": "mail",
+      "priority_features": [
+        "ranged_weapon",
+        "effective_ranged_hit",
+        "agility",
+        "ranged_attack_power",
+        "crit"
+      ],
+      "constraints": [
+        "melee_weapon_stat_stick_ownership"
+      ]
+    },
+    "rogue_dps": {
+      "class": "rogue",
+      "role": "melee_dps",
+      "native_armor_at_60": "leather",
+      "priority_features": [
+        "build_weapon_pair",
+        "effective_hit",
+        "agility_attack_power",
+        "crit"
+      ],
+      "constraints": [
+        "dagger_or_sword_build",
+        "fast_offhand_when_appropriate"
+      ]
+    },
+    "mage_dps": {
+      "class": "mage",
+      "role": "ranged_dps",
+      "native_armor_at_60": "cloth",
+      "priority_features": [
+        "relevant_spell_damage",
+        "effective_spell_hit",
+        "build_dependent_spell_crit",
+        "mana_sustain"
+      ],
+      "constraints": [
+        "main_school_profile"
+      ]
+    },
+    "warlock_affliction": {
+      "class": "warlock",
+      "role": "ranged_dps",
+      "native_armor_at_60": "cloth",
+      "priority_features": [
+        "relevant_spell_damage",
+        "effective_spell_hit",
+        "mana_health_sustain",
+        "direct_spell_crit"
+      ],
+      "constraints": [
+        "no_default_dot_crit",
+        "shadow_fire_mix"
+      ]
+    },
+    "warlock_destruction": {
+      "class": "warlock",
+      "role": "ranged_dps",
+      "native_armor_at_60": "cloth",
+      "priority_features": [
+        "relevant_spell_damage",
+        "effective_spell_hit",
+        "direct_spell_crit",
+        "mana_health_sustain"
+      ],
+      "constraints": [
+        "shadow_fire_mix"
+      ]
+    },
+    "warlock_demonology": {
+      "class": "warlock",
+      "role": "ranged_dps",
+      "native_armor_at_60": "cloth",
+      "priority_features": [
+        "relevant_spell_damage",
+        "effective_spell_hit",
+        "pet_build_effects",
+        "direct_spell_crit"
+      ],
+      "constraints": [
+        "pet_or_sacrifice_build"
+      ]
+    },
+    "priest_healer": {
+      "class": "priest",
+      "role": "healer",
+      "native_armor_at_60": "cloth",
+      "priority_features": [
+        "healing",
+        "mp5",
+        "spirit_intellect",
+        "spell_crit"
+      ],
+      "constraints": [
+        "role_declaration_over_talent_label"
+      ]
+    },
+    "priest_shadow": {
+      "class": "priest",
+      "role": "ranged_dps",
+      "native_armor_at_60": "cloth",
+      "priority_features": [
+        "shadow_spell_damage",
+        "effective_spell_hit",
+        "mana_sustain",
+        "direct_spell_crit"
+      ],
+      "constraints": [
+        "actual_shadow_focus",
+        "no_default_dot_crit"
+      ]
+    }
+  },
+  "validation_required": [
+    "native_loot_view_permissions",
+    "low_level_role_upgrade",
+    "strict_paladin_priest_presence",
+    "non_native_armor_etiquette",
+    "duplicate_and_unique_items",
+    "weapon_set_effects",
+    "native_roll_onward_result",
+    "profession_recipe_learning",
+    "full_bag_money",
+    "persistent_logout_reload_inventory",
+    "preset_does_not_overwrite_earned_items"
+  ]
+}
