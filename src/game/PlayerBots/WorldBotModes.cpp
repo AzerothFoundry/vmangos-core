@@ -84,7 +84,7 @@ bool Update(WorldBotAI& ai,uint32 /*diff*/){
    }
  auto it=pending.find(ai.me->GetGUID());
  if(it==pending.end()){
-  if(ai.PKTaskEnabled())return false;
+  if(ai.GetProfile().purpose=="city_duel")return false;
   if(ai.NeedsService())return false;
   auto arena=arenas.find(ai.me->GetGUIDLow());if(arena==arenas.end()||Detect(ai.me)!=Mode::City||!Recovered(ai.me))return false;
   auto& a=arena->second;uint32 now=WorldTimer::getMSTime();if((a.playerReservedUntil&&int32(now-a.playerReservedUntil)<0)||int32(now-a.next)<0)return false;a.next=now+30000;
