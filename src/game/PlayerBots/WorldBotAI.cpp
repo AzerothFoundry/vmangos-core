@@ -367,6 +367,14 @@ bool WorldBotAI::PracticeCombatAction(){
 }
 bool WorldBotAI::PrepareDuel(){
  if(!me||!me->m_duel||me->m_duel->startTime)return true;
+ Player* challenger=me->m_duel->opponent;
+ if(challenger&&challenger->IsInWorld()&&challenger->GetMap()==me->GetMap()&&challenger->IsVisibleForOrDetect(me,me,false)){
+  if(me->GetSelectionGuid()!=challenger->GetObjectGuid()){
+   me->SetSelectionGuid(challenger->GetObjectGuid());
+   if(PKTaskEnabled())PKTaskEvent("challenger_selected",challenger->GetGUIDLow());
+  }
+  if(!me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))me->SetFacingToObject(challenger);
+ }
  // A real player can challenge a bot during a mounted supply trip.
  // Preparation owns movement from that moment, not only after gate arrival.
  me->StopMoving();
