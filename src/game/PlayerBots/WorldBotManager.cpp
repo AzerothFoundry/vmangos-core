@@ -67,7 +67,10 @@ void Destination(Profile& profile,Player* player){
   if(best){ai->SetDestination(best->mapId,best->x,best->y,best->z,60);profile.city=best->name;profile.routeWarning="level60_city_walk_requires_legal_route";}else profile.routeWarning="level60_no_same_continent_friendly_city";
  }
  if(profile.purpose=="city_duel"){
-  if(player->GetMapId()==profile.ai.map&&!player->IsWithinDist3d(profile.ai.x,profile.ai.y,profile.ai.z,profile.ai.radius)){
+  if(player->GetMapId()!=profile.ai.map){
+   player->TeleportTo(profile.ai.map,profile.ai.x,profile.ai.y,profile.ai.z,0.0f);
+   profile.routeWarning="city_duel_recover_map";
+  }else if(!player->IsWithinDist3d(profile.ai.x,profile.ai.y,profile.ai.z,profile.ai.radius)){
    ai->SetDestination(profile.ai.map,profile.ai.x,profile.ai.y,profile.ai.z,profile.ai.radius);profile.routeWarning="city_duel_return_to_gate";
   }
   return;
