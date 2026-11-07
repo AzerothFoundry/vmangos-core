@@ -394,14 +394,34 @@ namespace DungeonTank {
 struct Turn {uint32 touched=0,until=0;uint64 rescue=0;std::map<uint64,uint32> served;};
 std::map<uint64,Turn> turns;
 std::recursive_mutex turnsMutex;
-bool Active(PartyBotAI const& ai){
+bool Scene(PartyBotAI const& ai){
  Player* p=ai.me;
- return p&&ai.m_initialized&&ai.GetRole()==ROLE_TANK&&p->IsInWorld()&&p->IsAlive()&&p->GetGroup()&&p->GetMap()->IsDungeon()&&!p->GetMap()->IsRaid()&&!p->InBattleGround()&&!p->m_duel&&!p->IsBeingTeleported()&&!RaidCoordination::Enabled(p);
+ return p&&ai.m_initialized&&p->IsInWorld()&&p->IsAlive()&&p->GetGroup()&&p->GetMap()->IsDungeon()&&!p->GetMap()->IsRaid()&&!p->InBattleGround()&&!p->m_duel&&!p->IsBeingTeleported()&&!RaidCoordination::Enabled(p);
 }
+bool Active(PartyBotAI const& ai){return ai.GetRole()==ROLE_TANK&&Scene(ai);}
 bool Tank(Player* p){
  if(!p)return false;
  if(auto* ai=dynamic_cast<PartyBotAI*>(p->AI()))return ai->GetRole()==ROLE_TANK;
  return p->GetGroup()&&(p->GetObjectGuid()==p->GetGroup()->GetMainTankGuid()||PartyPreset::PreferredRole(p)==ROLE_TANK);
+}
+Unit* AssistTarget(PartyBotAI const& ai){
+ if(!Scene(ai)||(ai.GetRole()!=ROLE_MELEE_DPS&&ai.GetRole()!=ROLE_RANGE_DPS))return nullptr;
+ Player* p=ai.me;Player* best=nullptr;Unit* enemy=nullptr;
+ for(GroupReference* ref=p->GetGroup()->GetFirstMember();ref;ref=ref->next())if(Player* tank=ref->getSource()){
+  if(!tank->IsInWorld()||!tank->IsAlive()||tank->IsBeingTeleported()||tank->GetMap()!=p->GetMap()||!Tank(tank))continue;
+  Unit* current=tank->GetVictim();if(!current)continue;
+  Unit* victim=current->GetVictim();Player* victimOwner=victim?victim->GetCharmerOrOwnerPlayerOrPlayerItself():nullptr;
+  bool groupVictim=victimOwner&&victimOwner->IsInWorld()&&!victimOwner->IsBeingTeleported()&&victimOwner->GetGroup()==p->GetGroup();
+  if(current->GetTypeId()!=TYPEID_UNIT||current->GetCharmerOrOwnerPlayerOrPlayerItself()||!DungeonTankPolicy::Assistable(current->IsAlive(),current->IsInCombat(),groupVictim,ai.IsValidHostileTarget(current),p->IsWithinDistInMap(current,50.0f),p->IsWithinLOSInMap(current)))continue;
+  bool main=tank->GetObjectGuid()==p->GetGroup()->GetMainTankGuid();
+  bool oldMain=best&&best->GetObjectGuid()==p->GetGroup()->GetMainTankGuid();
+  if(!best||(main&&!oldMain)||(main==oldMain&&tank->GetObjectGuid()<best->GetObjectGuid())){best=tank;enemy=current;}
+ }
+ return enemy;
+}
+bool Assist(PartyBotAI& ai){
+ Unit* enemy=AssistTarget(ai);if(!enemy||ai.me->GetVictim()==enemy)return false;
+ return ai.AttackStart(enemy);
 }
 Unit* Select(PartyBotAI const& ai){
  if(!Active(ai))return nullptr;
@@ -462,6 +482,7 @@ bool Protect(PartyBotAI& ai){
 
 Unit* PartyBotAI::SelectAttackTarget(Player* pLeader) const
 {
+    if(Unit* tankTarget=DungeonTank::AssistTarget(*this))return tankTarget;
     if (IsInDuel())
     {
         if (me->m_duel->opponent && IsValidHostileTarget(me->m_duel->opponent))
@@ -1261,6 +1282,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         me->ClearTarget();
 
     if (DungeonTank::Protect(*this))return;
+    if (DungeonTank::Assist(*this))return;
 
     if (!me->IsInCombat())
     {

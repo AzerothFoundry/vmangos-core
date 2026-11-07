@@ -3,6 +3,11 @@
 #include <limits>
 #include <iostream>
 int main(){using namespace DungeonTankPolicy;
+ assert(Assistable(true,true,true,true,true,true));
+ assert(!Assistable(true,false,true,true,true,true)); // Never let DPS pull a selected idle mob.
+ assert(!Assistable(true,true,false,true,true,true)); // No unrelated fight.
+ assert(!Assistable(true,true,true,false,true,true)); // CC/immune target is not a valid assist.
+ assert(!Assistable(true,true,true,true,true,false));
  Candidate healer;healer.guid=1;healer.alive=healer.engaged=healer.groupVictim=healer.legal=healer.reachable=true;healer.healerVictim=true;healer.distance=20;
  assert(Eligible(healer));
  Candidate c=healer;c.engaged=false;assert(!Eligible(c)); // No ADD.

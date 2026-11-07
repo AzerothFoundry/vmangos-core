@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cmath>
 namespace DungeonTankPolicy {
+inline bool Assistable(bool alive,bool engaged,bool groupVictim,bool legal,bool near,bool los){return alive&&engaged&&groupVictim&&legal&&near&&los;}
 struct Candidate {
  std::uint64_t guid=0;
  bool alive=false,engaged=false,groupVictim=false,heldByTank=false,controlled=false,legal=false,reachable=false,healerVictim=false;
