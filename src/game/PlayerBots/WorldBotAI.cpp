@@ -708,11 +708,12 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  if(me->IsNonMeleeSpellCasted())return;
  if(me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)){BreakCrowdControlEffects();return;}
  Unit* victim=me->GetVictim();
- if(me->IsInCombat()){
+ bool cityDuel=m_profile.purpose=="city_duel";
+ if(me->IsInCombat(){
   if(!victim || !victim->IsAlive()){if(Unit* attacker=me->GetAttackerForHelper())AttackStart(attacker);else me->AttackStop();}
   if(me->GetVictim()){m_activity="combat";UpdateInCombatAI();}return;
  }
- if(me->GetLevel()==60&&m_profile.gearId&&m_profile.purpose!="city_duel"){
+ if(!cityDuel && me->GetLevel()==60&&m_profile.gearId&&m_profile.purpose!="city_duel"){
   if(RecoverWithRations())return;
   if(NeedsPracticeSupplies()){
    if(ServiceNearby())return;
@@ -748,8 +749,8 @@ void WorldBotAI::UpdateWorld(uint32 diff){
   if(!old||proto->ItemLevel>old->GetProto()->ItemLevel){WorldPackets::Item::AutoEquipItem equip;equip.srcbag=INVENTORY_SLOT_BAG_0;equip.srcslot=slot;me->GetSession()->HandleAutoEquipItemOpcode(equip);m_activity="equip_upgrade_preserving_old_item";return;}
  }
 
- if(m_service>=30000 || m_needsTrainer){m_service=0;if(ServiceNearby())return;}
- if(NeedsService()){
+ if(!cityDuel && (m_service>=30000 || m_needsTrainer)){m_service=0;if(ServiceNearby())return;}
+ if(!cityDuel && NeedsService()){
   if(!m_hasService){m_activity="needs_service_destination";return;}
   if(me->GetMapId()!=m_serviceMap){m_activity="blocked_cross_map_service";return;}
   m_activity="service_travel";Navigate(m_serviceX,m_serviceY,m_serviceZ);return;
