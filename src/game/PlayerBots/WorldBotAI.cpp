@@ -709,7 +709,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  if(me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)){BreakCrowdControlEffects();return;}
  Unit* victim=me->GetVictim();
  bool cityDuel=m_profile.purpose=="city_duel";
- if(me->IsInCombat(){
+ if(me->IsInCombat()){
   if(!victim || !victim->IsAlive()){if(Unit* attacker=me->GetAttackerForHelper())AttackStart(attacker);else me->AttackStop();}
   if(me->GetVictim()){m_activity="combat";UpdateInCombatAI();}return;
  }
