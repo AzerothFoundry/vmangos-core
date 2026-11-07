@@ -159,7 +159,7 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
  // Validate persistent gate actors before native login: no live cross-map
  // teleport, and never reuse a center Z for a different random XY.
  if(m_profile.purpose=="city_duel"){
-  std::unique_ptr<QueryResult> pos(CharacterDatabase.PQuery("SELECT map,position_x,position_y,position_z,(SELECT COUNT(*) FROM group_member WHERE memberGuid=%u) FROM characters WHERE guid=%u",m_profile.characterGuid,m_profile.characterGuid));
+  std::unique_ptr<QueryResult> pos(CharacterDatabase.PQuery("SELECT map,position_x,position_y,position_z,(SELECT COUNT(*) FROM group_member WHERE member_guid=%u) FROM characters WHERE guid=%u",m_profile.characterGuid,m_profile.characterGuid));
   if(!pos)return false;
   Field* fields=pos->Fetch();
   // A persistent companion belonging to a group must keep its saved location.
