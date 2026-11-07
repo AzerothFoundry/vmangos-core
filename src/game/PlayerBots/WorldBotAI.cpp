@@ -737,7 +737,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  }
  if(LootNearby())return;
  if(me->GetVictim()&&!me->GetVictim()->IsAlive())me->AttackStop();
- if(me->GetLevel()==60&&m_profile.gearId){
+ if(!cityDuel && me->GetLevel()==60&&m_profile.gearId){
   if(NativePracticeBuff()){m_activity="native_practice_buff";return;}
  }else UpdateOutOfCombatAI();
  if(me->IsNonMeleeSpellCasted()||m_isBuffing){m_activity="self_buffing";return;}
@@ -758,6 +758,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
 
  if(me->GetLevel()>=60){
   if(me->GetMapId()!=m_profile.map){m_activity="city_route_cross_map_blocked";return;}
+  if(cityDuel){me->StopMoving();m_activity="city_duel_waiting";return;}
   if(!me->IsStopped()){m_activity="city_roaming";return;}
   if(m_roam<12000){m_activity="city_roam_pause";return;}m_roam=0;
   float cityRoamRadius=m_profile.purpose=="city_duel"?std::min(m_profile.radius,40.0f):std::min(m_profile.radius,40.0f);
