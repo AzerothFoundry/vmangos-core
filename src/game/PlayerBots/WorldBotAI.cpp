@@ -737,7 +737,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  }
  if(LootNearby())return;
  if(me->GetVictim()&&!me->GetVictim()->IsAlive())me->AttackStop();
- if(!cityDuel && me->GetLevel()==60&&m_profile.gearId){
+ if(me->GetLevel()==60&&m_profile.gearId){
   if(NativePracticeBuff()){m_activity="native_practice_buff";return;}
  }else UpdateOutOfCombatAI();
  if(me->IsNonMeleeSpellCasted()||m_isBuffing){m_activity="self_buffing";return;}
