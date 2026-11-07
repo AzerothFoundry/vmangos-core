@@ -382,46 +382,16 @@ bool WorldBotAI::TrySpiritRecovery(){
 }
 bool WorldBotAI::Bootstrap(){
  if(!m_profile.initialize)return true;
- // Fail closed: a non-pristine character must never receive a second seed grant.
- unsigned existingBags=0;for(uint8 slot=INVENTORY_SLOT_BAG_START;slot<INVENTORY_SLOT_BAG_END;++slot){Item* bag=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);if(bag&&bag->GetEntry()==4500)++existingBags;}
- bool alreadySeeded=WorldBotPopulation::SeedSnapshot(me->GetLevel(),m_profile.seedLevel,me->GetMoney(),me->GetUInt32Value(PLAYER_XP),existingBags);
- // Recover the old seed/preset gap by observing an exact existing seed snapshot.
- // No money, level or inventory normalization is performed on this path.
+ bool alreadySeeded=WorldBotPopulation::SeedSnapshot(me->GetLevel(),m_profile.seedLevel,me->GetMoney(),me->GetUInt32Value(PLAYER_XP));
+ // Existing inventory is preserved. WorldBot bootstrap no longer creates or requires four 16-slot bags.
  if(alreadySeeded){m_profile.initialize=false;if(m_profile.initializedCallback)m_profile.initializedCallback();return true;}
- if(me->GetLevel()!=1 || me->GetUInt32Value(PLAYER_XP)!=0 || me->GetMoney()!=sWorld.getConfig(CONFIG_UINT32_START_PLAYER_MONEY) || m_profile.seedLevel<1 || m_profile.seedLevel>(m_profile.allowLevel60?60:59)){m_activity="bootstrap_refused_nonpristine";return false;}
- std::array<unsigned,4> existing{};for(uint8 slot=INVENTORY_SLOT_BAG_START;slot<INVENTORY_SLOT_BAG_END;++slot)if(Item* bag=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))existing[slot-INVENTORY_SLOT_BAG_START]=bag->GetEntry();
- bool hunterQuiver=WorldBotPopulation::StarterQuiver(me->GetClass()==CLASS_HUNTER,me->GetLevel(),me->GetUInt32Value(PLAYER_XP),me->GetMoney(),sWorld.getConfig(CONFIG_UINT32_START_PLAYER_MONEY),existing);
- if(!hunterQuiver&&std::any_of(existing.begin(),existing.end(),[](unsigned entry){return entry!=0;})){m_activity="bootstrap_refused_existing_bags";return false;}
- Bag* quiver=hunterQuiver?dynamic_cast<Bag*>(me->GetItemByPos(INVENTORY_SLOT_BAG_0,INVENTORY_SLOT_BAG_START)):nullptr;
- uint8 quiverStore=NULL_SLOT;
- if(hunterQuiver){
-  if(!quiver||quiver->GetEntry()!=2101)return false;
-  for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END;++slot)if(!me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot)){quiverStore=slot;break;}
-  if(quiverStore==NULL_SLOT){m_activity="bootstrap_quiver_needs_free_backpack_slot";return false;}
- }
- ItemPrototype const* proto=sObjectMgr.GetItemPrototype(4500);if(!proto||proto->ContainerSlots!=16)return false;
- std::vector<std::unique_ptr<Item>> seedBags;for(unsigned i=0;i<4;++i){std::unique_ptr<Item> bag(Item::CreateItem(4500,1,me->GetObjectGuid()));if(!bag)return false;seedBags.push_back(std::move(bag));}
- if(hunterQuiver){
-  // Keep the original item GUID and all ammo. Never destroy or overwrite a bag.
-  for(uint8 slot=INVENTORY_SLOT_BAG_START+1;slot<INVENTORY_SLOT_BAG_END;++slot){uint16 checked=0;if(me->CanEquipItem(slot,checked,seedBags[slot-INVENTORY_SLOT_BAG_START].get(),false)!=EQUIP_ERR_OK)return false;}
-  for(uint8 slot=INVENTORY_SLOT_BAG_START+1;slot<INVENTORY_SLOT_BAG_END;++slot)me->EquipItem(uint16(INVENTORY_SLOT_BAG_0)<<8|slot,seedBags[slot-INVENTORY_SLOT_BAG_START].release(),true);
-  for(uint8 child=0;child<quiver->GetBagSize();++child)if(Item* ammo=quiver->GetItemByPos(child)){
-   uint32 originalCount=ammo->GetCount();bool moved=false;
-   for(uint8 bag=INVENTORY_SLOT_BAG_START+1;bag<INVENTORY_SLOT_BAG_END&&!moved;++bag)if(Bag* ordinary=dynamic_cast<Bag*>(me->GetItemByPos(INVENTORY_SLOT_BAG_0,bag)))
-    for(uint8 slot=0;slot<ordinary->GetBagSize();++slot)if(!ordinary->GetItemByPos(slot)){me->SwapItem(ammo->GetPos(),uint16(bag)<<8|slot);moved=ordinary->GetItemByPos(slot)==ammo;break;}
-   if(!moved||ammo->GetCount()!=originalCount){m_activity="bootstrap_quiver_ammo_move_pending";return false;}
-  }
-  me->SwapItem(quiver->GetPos(),uint16(INVENTORY_SLOT_BAG_0)<<8|quiverStore);
-  if(me->GetItemByPos(INVENTORY_SLOT_BAG_0,quiverStore)!=quiver||me->GetItemByPos(INVENTORY_SLOT_BAG_0,INVENTORY_SLOT_BAG_START)){m_activity="bootstrap_quiver_store_pending";return false;}
-  uint16 checked=0;if(me->CanEquipItem(INVENTORY_SLOT_BAG_START,checked,seedBags[0].get(),false)!=EQUIP_ERR_OK)return false;
-  me->EquipItem(uint16(INVENTORY_SLOT_BAG_0)<<8|INVENTORY_SLOT_BAG_START,seedBags[0].release(),true);
- }else for(uint8 slot=INVENTORY_SLOT_BAG_START;slot<INVENTORY_SLOT_BAG_END;++slot)me->EquipItem(uint16(INVENTORY_SLOT_BAG_0)<<8|slot,seedBags[slot-INVENTORY_SLOT_BAG_START].release(),true);
+ if(me->GetLevel()!=1||me->GetUInt32Value(PLAYER_XP)!=0||me->GetMoney()!=sWorld.getConfig(CONFIG_UINT32_START_PLAYER_MONEY)||m_profile.seedLevel<1||m_profile.seedLevel>(m_profile.allowLevel60?60:59)){m_activity="bootstrap_refused_nonpristine";return false;}
  me->GiveLevel(m_profile.seedLevel);me->InitTalentForLevel();me->SetUInt32Value(PLAYER_XP,0);me->SetMoney(20000000);
  me->UpdateSkillsToMaxSkillsForLevel();if(!me->SaveToDB(true,false,true)){m_activity="seed_commit_failed";return false;}m_profile.initialize=false;
- // Seed checkpoint is independent of later gear verification. Never pay twice.
  if(m_profile.initializedCallback)m_profile.initializedCallback();
  return true;
 }
+
 void WorldBotAI::OnPlayerLogin(){m_worldLoginPending.store(true);}
 void WorldBotAI::CompleteWorldLogin(){
  if(!me || m_profile.id.empty())return;

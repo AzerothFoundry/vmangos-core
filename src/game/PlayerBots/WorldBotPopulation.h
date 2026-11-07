@@ -13,7 +13,7 @@ inline unsigned AdmissionPriority(bool missingCityRole,bool missingCityClass,boo
 inline unsigned Priority(bool missingCityClass,bool full){return missingCityClass?0:full?1:2;}
 inline unsigned Deficit(unsigned online,unsigned target){return online<target?target-online:0;}
 template<class Rng> unsigned SessionSeconds(unsigned low,unsigned high,Rng& rng){return std::uniform_int_distribution<unsigned>(low,high)(rng);}
-inline bool SeedSnapshot(unsigned level,unsigned seed,unsigned money,unsigned xp,unsigned bags){return seed>=1&&seed<=60&&level==seed&&money==20000000&&xp==0&&bags==4;}
+inline bool SeedSnapshot(unsigned level,unsigned seed,unsigned money,unsigned xp){return seed>=1&&seed<=60&&level==seed&&money==20000000&&xp==0;}
 inline bool CampPoint(float distance,float radius){return std::isfinite(distance)&&std::isfinite(radius)&&distance>=0&&radius>0&&distance<=radius;}
 inline bool StarterQuiver(bool hunter,unsigned level,unsigned xp,unsigned money,unsigned nativeMoney,std::array<unsigned,4> const& bags){return hunter&&level==1&&xp==0&&money==nativeMoney&&bags[0]==2101&&bags[1]==0&&bags[2]==0&&bags[3]==0;}
 enum class Presence {Initializing,Transferring,Ready};
