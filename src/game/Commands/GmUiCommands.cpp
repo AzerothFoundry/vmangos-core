@@ -1,3 +1,4 @@
+#include "PlayerBots/BotLoot33.h"
 #include "RaidCoordination.h"
 #include "PvPCombatPolicy.h"
 #include "BattleBotPolicyRuntime.h"
@@ -115,6 +116,17 @@ bool ChatHandler::HandleGmUiCommand(char* args)
     std::vector<std::string> words; std::istringstream input(args ? args : ""); std::string word;
     while (input >> word) words.push_back(word);
     if (words.empty()) return error("Action required");
+    if(words.size()==4&&words[0]=="loot33"&&words[1]=="inspect"){
+        if(GetAccessLevel()<SEC_ADMINISTRATOR)return error("Administrator access required");
+        std::string name=words[2];if(!normalizePlayerName(name))return error("Invalid bot name");
+        Player* actor=ObjectAccessor::FindPlayerByName(name.c_str());if(!actor||!actor->IsInWorld()||!actor->IsBot())return error("Online bot required");
+        unsigned long id=0;try{size_t used=0;id=std::stoul(words[3],&used);if(used!=words[3].size()||id>1000000)throw std::runtime_error("id");}catch(...){return error("Invalid item id");}
+        auto item=sObjectMgr.GetItemPrototype(uint32(id));if(!item)return error("Unknown item");
+        auto result=BotLoot33::Decide(actor,item);
+        char const* vote=result.vote==BotLoot33Policy::Vote::Need?"need":result.vote==BotLoot33Policy::Vote::Greed?"greed":"pass";
+        std::ostringstream out;out<<"GMUI|BOTLOOT33|bot="<<SafeField(actor->GetName())<<"|class="<<uint32(actor->GetClass())<<"|item="<<id<<"|ilvl="<<item->ItemLevel<<"|inventory="<<item->InventoryType<<"|subclass="<<item->SubClass<<"|enabled="<<BotLoot33::Enabled()<<"|persistent="<<BotLoot33::Retained(actor)<<"|vote="<<vote<<"|reason="<<result.reason;
+        SendSysMessage(out.str().c_str());SendSysMessage("GMUI|DONE|bot_loot33_inspect");return true;
+    }
     // Global policy management is fixed-path, administrator-only and never selects or saves a character.
     if(words.size()>=2 && words[0]=="pvp" && words[1]=="policy")
     {

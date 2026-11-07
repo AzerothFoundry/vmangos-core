@@ -1,3 +1,5 @@
+#include "BotLoot33.h"
+#include "LootMgr.h"
 #include "World.h"
 #include "CombatBotBaseAI.h"
 #include "PartyBotAI.h"
@@ -3477,16 +3479,27 @@ void CombatBotBaseAI::OnPacketReceived(WorldPacket const* packet)
         }
         case SMSG_LOOT_START_ROLL:
         {
-            if (!me)
+            if (!me || !me->IsBot() || !me->IsInWorld() || me->IsBeingTeleported() || !me->GetGroup() || packet->size()<24)
                 return;
 
-            uint64 guid = *((uint64*)(*packet).contents());
-            uint32 slot = *(((uint32*)(*packet).contents()) + 2);
-
+            WorldPacket read(*packet);read.rpos(0);uint64 guid=0;uint32 slot=0,itemId=0,suffix=0;int32 randomProperty=0;
+            read>>guid>>slot>>itemId>>suffix>>randomProperty;
             auto data = std::make_unique<WorldPackets::Loot::LootRoll>();
             data->lootedTarget = ObjectGuid(guid);
             data->itemSlot = slot;
             data->rollType = ROLL_PASS;
+            if(BotLoot33::Enabled()){
+                auto item=sObjectMgr.GetItemPrototype(itemId);
+                BotLoot33Policy::Decision result{BotLoot33Policy::Vote::Pass,"stale_or_unmatched_loot"};
+                if(Creature* corpse=me->GetMap()->GetCreature(ObjectGuid(guid)))
+                    if(corpse->GetGroupLootRecipient()==me->GetGroup()&&slot<corpse->loot.items.size()){
+                        auto const& drop=corpse->loot.items[slot];
+                        if(drop.itemid==itemId&&drop.randomPropertyId==randomProperty&&drop.count)
+                            result=BotLoot33::Decide(me,item,drop.count,randomProperty);
+                    }
+                data->rollType=result.vote==BotLoot33Policy::Vote::Need?ROLL_NEED:result.vote==BotLoot33Policy::Vote::Greed?ROLL_GREED:ROLL_PASS;
+                sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"[BotLoot33] bot=%u item=%u slot=%u vote=%u reason=%s",me->GetGUIDLow(),itemId,slot,uint32(data->rollType),result.reason);
+            }
             me->GetSession()->QueuePacket(std::move(data));
             return;
         }
