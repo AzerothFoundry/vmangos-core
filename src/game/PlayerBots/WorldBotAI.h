@@ -45,6 +45,7 @@ public:
  bool PKTaskReady();
  std::string PKTaskReport() const;
  uint32 PKFoodItem() const;
+ uint32 PKWaterItem() const;
  bool PrepareDuel();
  bool NativePracticeBuff();bool PracticeCombatAction();
  void StopRationAuras();bool HasRationAura() const;

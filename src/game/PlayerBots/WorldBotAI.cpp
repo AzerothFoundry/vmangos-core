@@ -285,26 +285,28 @@ uint32 WorldBotAI::TalentPointsReport() const {
  uint32 points=0;for(auto const& row:ranks)points+=row.second;return points;
 }
 bool WorldBotAI::NeedsPracticeSupplies() const {
- return me&&me->GetLevel()==60&&m_profile.gearId&&(me->GetItemCount(PKFoodItem(),false)<3||(me->GetMaxPower(POWER_MANA)>0&&me->GetItemCount(8766,false)<3));
+ if(PKTaskEnabled())return m_pkTask.supplyPending;
+ return me&&me->GetLevel()==60&&m_profile.gearId&&(me->GetItemCount(PKFoodItem(),false)<3||(me->GetMaxPower(POWER_MANA)>0&&me->GetItemCount(PKWaterItem(),false)<3));
 }
 bool WorldBotAI::HasRationAura() const {
- for(uint32 item:{PKFoodItem(),8766u})if(auto proto=sObjectMgr.GetItemPrototype(item))for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId&&me->HasAura(row.SpellId))return true;
+ for(uint32 item:{PKFoodItem(),PKWaterItem()})if(auto proto=sObjectMgr.GetItemPrototype(item))for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId&&me->HasAura(row.SpellId))return true;
  return false;
 }
 void WorldBotAI::StopRationAuras(){
- for(uint32 item:{PKFoodItem(),8766u})if(auto proto=sObjectMgr.GetItemPrototype(item))for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId)me->RemoveAurasDueToSpell(row.SpellId);
+ for(uint32 item:{PKFoodItem(),PKWaterItem()})if(auto proto=sObjectMgr.GetItemPrototype(item))for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId)me->RemoveAurasDueToSpell(row.SpellId);
  me->SetStandState(UNIT_STAND_STATE_STAND);
 }
 bool WorldBotAI::RecoverWithRations(){
  if(!me||!me->IsAlive()||me->IsInCombat()||me->IsBeingTeleported()||me->GetVictim()||(me->m_duel&&me->m_duel->startTime)||me->HasUnitState(UNIT_STATE_NO_FREE_MOVE))return false;
- bool food=me->GetHealthPercent()<99,water=me->GetMaxPower(POWER_MANA)>0&&me->GetPowerPercent(POWER_MANA)<95;
+ bool food=PKTaskEnabled()?me->GetHealth()<me->GetMaxHealth():me->GetHealthPercent()<99;
+ bool water=me->GetMaxPower(POWER_MANA)>0&&(PKTaskEnabled()?me->GetPower(POWER_MANA)<me->GetMaxPower(POWER_MANA):me->GetPowerPercent(POWER_MANA)<95);
  if(!food&&!water)return false;
  if(me->IsNonMeleeSpellCasted())return true;
  bool anyAura=HasRationAura();
  if(anyAura){me->StopMoving();me->SetStandState(UNIT_STAND_STATE_SIT);}
  uint32 now=WorldTimer::getMSTime();if(m_rationUseAt&&uint32(now-m_rationUseAt)<2500)return anyAura;
  bool recovering=anyAura;
- for(auto wanted:std::vector<std::pair<uint32,bool>>{{8766,water},{PKFoodItem(),food}}){if(!wanted.second)continue;
+ for(auto wanted:std::vector<std::pair<uint32,bool>>{{PKWaterItem(),water},{PKFoodItem(),food}}){if(!wanted.second)continue;
   Item* item=nullptr;
   for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END&&!item;++slot){auto found=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);if(found&&found->GetEntry()==wanted.first)item=found;}
   for(uint8 bag=INVENTORY_SLOT_BAG_START;bag<INVENTORY_SLOT_BAG_END&&!item;++bag)if(auto container=dynamic_cast<Bag*>(me->GetItemByPos(INVENTORY_SLOT_BAG_0,bag)))for(uint8 slot=0;slot<container->GetBagSize();++slot){auto found=container->GetItemByPos(slot);if(found&&found->GetEntry()==wanted.first){item=found;break;}}
@@ -315,7 +317,7 @@ bool WorldBotAI::RecoverWithRations(){
   if(!use||me->CanUseItem(item)!=EQUIP_ERR_OK||!me->IsSpellReady(use)||me->HasGCD(use))continue;
   me->StopMoving();me->SetStandState(UNIT_STAND_STATE_SIT);SpellCastTargets targets;targets.setUnitTarget(me);m_rationUseAt=now;me->CastItemUseSpell(item,targets);m_activity="native_ration_use_attempt";return true;
  }
- m_activity=me->GetItemCount(PKFoodItem(),false)==0||(water&&me->GetItemCount(8766,false)==0)?"needs_native_practice_rations":"native_ration_recovering";return recovering;
+ m_activity=me->GetItemCount(PKFoodItem(),false)==0||(water&&me->GetItemCount(PKWaterItem(),false)==0)?"needs_native_practice_rations":"native_ration_recovering";return recovering;
 }
 bool WorldBotAI::NativePracticeBuff(){
  uint32 now=WorldTimer::getMSTime();if(m_practiceBuffAt&&uint32(now-m_practiceBuffAt)<2000)return true;
@@ -627,12 +629,13 @@ bool WorldBotAI::ServiceNearby(){
   if(npc->GetEntry()==m_serviceEntry){auto const* info=npc->GetCreatureInfo();m_serviceObservation.at=WorldTimer::getMSTime();m_serviceObservation.entry=npc->GetEntry();m_serviceObservation.flags=npc->GetUInt32Value(UNIT_NPC_FLAGS);m_serviceObservation.trainerType=info->trainer_type;m_serviceObservation.trainerClass=info->trainer_class;m_serviceObservation.faction=npc->GetFactionTemplateId();m_serviceObservation.distance=me->GetDistance(npc);m_serviceObservation.alive=npc->IsAlive();m_serviceObservation.friendly=npc->IsFriendlyTo(me);m_serviceObservation.los=me->IsWithinLOSInMap(npc);m_serviceObservation.trainerCompatible=false;m_serviceObservation.affordable=0;}
   if(!npc->IsAlive() || !npc->IsFriendlyTo(me))continue;
   if(NeedsPracticeSupplies()&&npc->IsVendor()&&me->GetNPCIfCanInteractWith(npc->GetObjectGuid(),UNIT_NPC_FLAG_VENDOR)){
-   for(uint32 item:{PKFoodItem(),8766u}){if(item==8766&&me->GetMaxPower(POWER_MANA)==0)continue;
-    uint32 before=me->GetItemCount(item,false);if(before>=20)continue;auto proto=sObjectMgr.GetItemPrototype(item);if(!proto||!proto->BuyCount)continue;
+   for(uint32 item:{PKFoodItem(),PKWaterItem()}){if(item==PKWaterItem()&&me->GetMaxPower(POWER_MANA)==0)continue;
+    uint32 before=me->GetItemCount(item,false);auto proto=sObjectMgr.GetItemPrototype(item);if(!proto||!proto->BuyCount)continue;
+    uint32 wanted=PKTaskEnabled()?proto->GetMaxStackSize():20;if(!wanted||before>=wanted)continue;
     bool sold=false;for(VendorItemData const* list:{npc->GetVendorItems(),npc->GetVendorTemplateItems()})if(list)for(auto row:list->m_items)if(row->item==item)sold=true;
     if(!sold)continue;
     uint32 now=WorldTimer::getMSTime();if(m_rationUseAt&&uint32(now-m_rationUseAt)<2500)return true;m_rationUseAt=now;
-    WorldPackets::Item::BuyItem buy;buy.vendorGuid=npc->GetObjectGuid();buy.item=item;buy.count=uint8((20-before+proto->BuyCount-1)/proto->BuyCount);me->GetSession()->HandleBuyItemOpcode(buy);
+    WorldPackets::Item::BuyItem buy;buy.vendorGuid=npc->GetObjectGuid();buy.item=item;buy.count=uint8((wanted-before+proto->BuyCount-1)/proto->BuyCount);me->GetSession()->HandleBuyItemOpcode(buy);
     if(me->GetItemCount(item,false)>before){m_activity=me->SaveToDB(true,false,true)?"native_rations_bought_saved":"native_rations_save_pending";}else m_activity="native_ration_purchase_refused";
     return true;
    }

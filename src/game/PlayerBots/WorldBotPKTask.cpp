@@ -1,4 +1,7 @@
 #include "WorldBotAI.h"
+#include "WorldBotSupplyPolicy.h"
+#include "Bag.h"
+#include "Item.h"
 #include "BotMountPolicy.h"
 #include "BattleBotTactics.h"
 #include "GridMap.h"
@@ -71,8 +74,25 @@ bool Full(Player* p){return p&&p->GetHealth()==p->GetMaxHealth()&&(p->GetMaxPowe
 bool DuelArea(Player* p){auto a=AreaEntry::GetById(p->GetAreaId());return a&&(a->Flags&AREA_FLAG_DUEL);}
 }
 bool WorldBotAI::PKTaskEnabled() const {auto c=SettingsNow();return m_profile.purpose=="city_duel"&&c.enabled&&(c.profiles.empty()||std::find(c.profiles.begin(),c.profiles.end(),m_profile.id)!=c.profiles.end());}
-uint32 WorldBotAI::PKFoodItem() const {return me&&PKTaskEnabled()?(me->GetTeam()==ALLIANCE?SettingsNow().alliance.food:SettingsNow().horde.food):8952;}
-bool WorldBotAI::PKTaskCanChallenge() const {return PKTaskEnabled()&&m_pkTask.loaded&&m_pkTask.valid&&m_pkTask.arrived&&m_pkTask.remaining>0&&!m_pkTask.rest&&m_pkTask.prepared&&m_pkTask.phase!="supply_travel";}
+namespace {
+SpellEntry const* ConjureSpell(Player* player,bool water){
+ if(!player||player->GetClass()!=CLASS_MAGE)return nullptr;
+ std::vector<uint32> ids=water?std::vector<uint32>{10140,10139,10138,6127,5506,5505,5504}:std::vector<uint32>{28612,10145,10144,6129,990,597,587};
+ for(uint32 id:ids)if(player->HasSpell(id))if(auto spell=sSpellMgr.GetSpellEntry(id))return spell;
+ return nullptr;
+}
+uint32 CreatedItem(SpellEntry const* spell){if(spell)for(unsigned i=0;i<3;++i)if(spell->Effect[i]==SPELL_EFFECT_CREATE_ITEM&&spell->EffectItemType[i])return spell->EffectItemType[i];return 0;}
+}
+uint32 WorldBotAI::PKFoodItem() const {
+ if(me&&PKTaskEnabled()&&me->GetClass()==CLASS_MAGE){auto id=CreatedItem(ConjureSpell(me,false));if(id)return id;}
+ return me&&PKTaskEnabled()?(me->GetTeam()==ALLIANCE?SettingsNow().alliance.food:SettingsNow().horde.food):8952;
+}
+uint32 WorldBotAI::PKWaterItem() const {
+ if(me&&PKTaskEnabled()&&me->GetClass()==CLASS_MAGE){auto id=CreatedItem(ConjureSpell(me,true));if(id)return id;}
+ return 8766;
+}
+
+bool WorldBotAI::PKTaskCanChallenge() const {return PKTaskEnabled()&&m_pkTask.loaded&&m_pkTask.valid&&m_pkTask.arrived&&m_pkTask.remaining>0&&!m_pkTask.rest&&m_pkTask.prepared&&!m_pkTask.supplyPending;}
 bool WorldBotAI::PKTaskReady(){
  m_pkTask.blockSpell=0;if(!me||!Full(me)||me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))return false;
  auto cfg=SettingsNow();for(uint32 root:cfg.cooldowns[me->GetClass()])for(auto const& known:me->GetSpellMap()){
@@ -85,7 +105,7 @@ bool WorldBotAI::PKTaskReady(){
 std::string WorldBotAI::PKTaskReport() const {
  if(!PKTaskEnabled())return "{\"enabled\":false}";
  uint32 actualMount=0;if(me)for(auto* aura:me->GetAurasByType(SPELL_AURA_MOUNTED)){actualMount=aura->GetId();break;}
- return PKJson{{"enabled",true},{"type","city_pk"},{"destination",me&&me->GetTeam()==ALLIANCE?"stormwind":"orgrimmar"},{"phase",m_pkTask.phase},{"sequence",m_pkTask.sequence},{"remaining_seconds",m_pkTask.remaining/1000},{"arrived",m_pkTask.arrived},{"entry_used",m_pkTask.entryUsed},{"transfer_pending",m_pkTask.transferPending},{"transfer_attempts",m_pkTask.transferAttempts},{"failed_tasks",m_pkTask.failures},{"failed",m_pkTask.failed},{"target",m_pkTask.target},{"blocking_spell",m_pkTask.blockSpell},{"completed_tasks",m_pkTask.completed},{"duels",m_pkTask.duels},{"invitations",m_pkTask.attempts},{"route_failures",m_pkTask.routeFailures},{"mount_spell",m_pkTask.mountSpell},{"current_mount_spell",actualMount},{"run_speed",me?me->GetSpeed(MOVE_RUN):0},{"mounted",me&&me->IsMounted()},{"mount_reason",m_pkTask.mountReason},{"mount_attempts",m_pkTask.mountAttempts},{"mount_casts",m_pkTask.mountCasts},{"error",m_pkTask.error}}.dump();
+ return PKJson{{"enabled",true},{"type","city_pk"},{"destination",me&&me->GetTeam()==ALLIANCE?"stormwind":"orgrimmar"},{"phase",m_pkTask.phase},{"sequence",m_pkTask.sequence},{"remaining_seconds",m_pkTask.remaining/1000},{"arrived",m_pkTask.arrived},{"entry_used",m_pkTask.entryUsed},{"transfer_pending",m_pkTask.transferPending},{"transfer_attempts",m_pkTask.transferAttempts},{"failed_tasks",m_pkTask.failures},{"failed",m_pkTask.failed},{"target",m_pkTask.target},{"blocking_spell",m_pkTask.blockSpell},{"supply_pending",m_pkTask.supplyPending},{"food_item",PKFoodItem()},{"water_item",PKWaterItem()},{"food_count",me?me->GetItemCount(PKFoodItem(),false):0},{"water_count",me?me->GetItemCount(PKWaterItem(),false):0},{"completed_tasks",m_pkTask.completed},{"duels",m_pkTask.duels},{"invitations",m_pkTask.attempts},{"route_failures",m_pkTask.routeFailures},{"mount_spell",m_pkTask.mountSpell},{"current_mount_spell",actualMount},{"run_speed",me?me->GetSpeed(MOVE_RUN):0},{"mounted",me&&me->IsMounted()},{"mount_reason",m_pkTask.mountReason},{"mount_attempts",m_pkTask.mountAttempts},{"mount_casts",m_pkTask.mountCasts},{"error",m_pkTask.error}}.dump();
 }
 void WorldBotAI::PKTaskEvent(char const* event,uint32 target){
  std::lock_guard<std::mutex> lock(eventMutex);std::string path="/workspace/vmangos/run/world-bot-pk-events.jsonl";struct stat st{};if(!stat(path.c_str(),&st)&&st.st_size>8*1024*1024)std::rename(path.c_str(),(path+".1").c_str());
@@ -97,7 +117,7 @@ void WorldBotAI::SavePKTask(){
  try{
   if(mkdir(StateDir().c_str(),0700)&&errno!=EEXIST)throw std::runtime_error("PK task directory");
   auto path=StateFile(m_profile),tmp=path+".tmp";
-  PKJson j={{"schema_version",1},{"guid",m_profile.characterGuid},{"account",m_profile.accountId},{"created_at",m_profile.createdAt},{"sequence",m_pkTask.sequence},{"remaining_ms",m_pkTask.remaining},{"duration_ms",m_pkTask.duration},{"rest_ms",m_pkTask.rest},{"arrived",m_pkTask.arrived},{"entry_used",m_pkTask.entryUsed},{"transfer_pending",m_pkTask.transferPending},{"transfer_attempts",m_pkTask.transferAttempts},{"failed_tasks",m_pkTask.failures},{"failed",m_pkTask.failed},{"completed",m_pkTask.completed},{"duels",m_pkTask.duels},{"invitations",m_pkTask.attempts}};
+  PKJson j={{"schema_version",1},{"guid",m_profile.characterGuid},{"account",m_profile.accountId},{"created_at",m_profile.createdAt},{"sequence",m_pkTask.sequence},{"remaining_ms",m_pkTask.remaining},{"duration_ms",m_pkTask.duration},{"rest_ms",m_pkTask.rest},{"arrived",m_pkTask.arrived},{"entry_used",m_pkTask.entryUsed},{"transfer_pending",m_pkTask.transferPending},{"transfer_attempts",m_pkTask.transferAttempts},{"failed_tasks",m_pkTask.failures},{"failed",m_pkTask.failed},{"supply_pending",m_pkTask.supplyPending},{"completed",m_pkTask.completed},{"duels",m_pkTask.duels},{"invitations",m_pkTask.attempts}};
   {std::ofstream file(tmp,std::ios::trunc);file<<j.dump(2)<<'\n';if(!file)throw std::runtime_error("PK task write");}
   if(std::rename(tmp.c_str(),path.c_str()))throw std::runtime_error("PK task publish");
   m_pkTask.saveElapsed=0;
@@ -111,7 +131,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
   t.loaded=true;t.duration=t.remaining=cfg.seconds*1000;
   try{std::ifstream file(StateFile(m_profile));if(file){PKJson j;file>>j;
    if(j.at("schema_version")!=1||j.at("guid")!=m_profile.characterGuid||j.at("account")!=m_profile.accountId||j.at("created_at")!=m_profile.createdAt)throw std::runtime_error("PK state identity");
-   t.duration=j.at("duration_ms");t.remaining=j.at("remaining_ms");t.sequence=j.at("sequence");t.rest=j.at("rest_ms");t.arrived=j.at("arrived");t.entryUsed=j.at("entry_used");t.completed=j.at("completed");t.duels=j.at("duels");t.attempts=j.at("invitations");t.transferPending=j.value("transfer_pending",false);t.transferAttempts=j.value("transfer_attempts",0u);t.failed=j.value("failed",false);t.failures=j.value("failed_tasks",0u);
+   t.duration=j.at("duration_ms");t.remaining=j.at("remaining_ms");t.sequence=j.at("sequence");t.rest=j.at("rest_ms");t.arrived=j.at("arrived");t.entryUsed=j.at("entry_used");t.completed=j.at("completed");t.duels=j.at("duels");t.attempts=j.at("invitations");t.transferPending=j.value("transfer_pending",false);t.transferAttempts=j.value("transfer_attempts",0u);t.supplyPending=j.value("supply_pending",false);t.failed=j.value("failed",false);t.failures=j.value("failed_tasks",0u);
    if(t.duration<60000||t.duration>86400000||t.remaining>t.duration||t.rest>120000||t.transferAttempts>3)throw std::runtime_error("PK state limits");
    PKTaskEvent("resumed");
   }else{PKTaskEvent("selected");SavePKTask();}}
@@ -136,7 +156,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
  if(t.elapsed<750)return true;
  uint32 step=t.elapsed;t.elapsed=0;
  if(me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))return true;
- if(!t.remaining){
+ if(!t.remaining&&(!t.supplyPending||t.failed)){
   Release(me->GetGUIDLow());t.target=0;
   if(!t.rest){if(t.failed)++t.failures;else ++t.completed;t.rest=urand(30000,90000);PKTaskEvent(t.failed?"failed":"completed");SavePKTask();}
   t.rest=step>=t.rest?0:t.rest-step;t.phase="between_tasks";me->StopMoving();m_activity="pk_task_between_tasks";
@@ -218,8 +238,42 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
   return true; // No Map/AI reads after a successful far TeleportTo.
  }
  if(me->GetMapId()!=site.map){fail("wrong_map_after_entry");return true;}
- // Supplies are an explicit task subphase, never a hidden veto on matchmaking.
- if(!Full(me)&&((me->GetHealth()<me->GetMaxHealth()&&me->GetItemCount(site.food,false)==0)||(me->GetMaxPower(POWER_MANA)>0&&me->GetPower(POWER_MANA)<me->GetMaxPower(POWER_MANA)&&me->GetItemCount(8766,false)==0))){
+ // Once empty stock starts a supply errand, health/mana regeneration
+ // cannot cancel it. Finish both required stacks before leaving the vendor.
+ bool mana=me->GetMaxPower(POWER_MANA)>0;
+ uint32 food=PKFoodItem(),water=PKWaterItem();
+ auto foodProto=sObjectMgr.GetItemPrototype(food),waterProto=sObjectMgr.GetItemPrototype(water);
+ uint32 foodStack=foodProto?foodProto->GetMaxStackSize():0,waterStack=waterProto?waterProto->GetMaxStackSize():0;
+ uint32 foodCount=me->GetItemCount(food,false),waterCount=me->GetItemCount(water,false);
+ bool supply=WorldBotSupplyPolicy::Active(t.supplyPending,mana,foodCount,waterCount,foodStack,waterStack);
+ if(supply&&!t.supplyPending){t.supplyPending=true;t.prepared=false;Release(me->GetGUIDLow());t.target=0;PKTaskEvent("supply_started");SavePKTask();}
+ if(t.supplyPending&&!supply){t.supplyPending=false;ClearServiceDestination();PKTaskEvent("supply_complete");SavePKTask();if(!t.remaining)return true;}
+ if(t.supplyPending){
+  if(!foodStack||(mana&&!waterStack)){t.phase="supply_item_invalid";m_activity="pk_task_supply_item_invalid";return true;}
+  if(me->GetClass()==CLASS_MAGE){
+   if(me->IsMounted())me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
+   me->StopMoving();t.phase="conjuring_supplies";m_activity="pk_task_conjuring_supplies";
+   uint32 now=WorldTimer::getMSTime();
+   if(t.supplyItem){
+    uint32 actual=me->GetItemCount(t.supplyItem,false);
+    if(actual>t.supplyBefore){PKTaskEvent("conjure_items_verified",t.supplyItem);t.supplyItem=0;t.supplyAttempts=0;me->SaveToDB();}
+    else if(uint32(now-t.supplyCastAt)<5000)return true;
+    else{PKTaskEvent("conjure_no_items",t.supplyItem);t.supplyItem=0;}
+   }
+   if(t.supplyCastAt&&uint32(now-t.supplyCastAt)<3000)return true;
+   auto spell=ConjureSpell(me,foodCount<foodStack?false:true);
+   if(!spell){t.phase="conjure_spell_missing";m_activity="pk_task_conjure_spell_missing";return true;}
+   uint32 cost=Spell::CalculatePowerCost(spell,me,nullptr,nullptr,false);
+   if(me->GetPower(POWER_MANA)<cost){me->SetStandState(UNIT_STAND_STATE_SIT);RecoverWithRations();t.phase="conjure_mana_recovery";return true;}
+   ItemPosCountVec capacity;uint32 noSpace=0;
+   auto canStore=me->CanStoreNewItem(NULL_BAG,NULL_SLOT,capacity,CreatedItem(spell),1,&noSpace);
+   if(canStore!=EQUIP_ERR_OK){t.phase="conjure_inventory_full";return true;}
+   if(!me->IsSpellReady(spell)||me->HasGCD(spell))return true;
+   StopRationAuras();t.supplyCastAt=now;t.supplyBefore=me->GetItemCount(CreatedItem(spell),false);
+   auto result=me->CastSpell(me,spell,false);
+   if(result==SPELL_CAST_OK){t.supplyItem=CreatedItem(spell);PKTaskEvent("conjure_cast",spell->Id);}else PKTaskEvent("conjure_refused",spell->Id);
+   return true;
+  }
   t.phase="supply_travel";SetServiceDestination(site.map,site.innX,site.innY,site.innZ,site.vendor);
   if(me->IsWithinDist3d(site.innX,site.innY,site.innZ,12.0f)&&me->IsMounted())me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
   if(ServiceNearby()){t.phase="buying_supplies";return true;}
