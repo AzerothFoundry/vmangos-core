@@ -15,6 +15,7 @@
 */
 
 #include "BattleBotAI.h"
+#include "AvRouteRecoveryPolicy.h"
 #include "BotMountPolicy.h"
 #include "PvPCombatPolicy.h"
 #include "BattleBotWaypoints.h"
@@ -1416,9 +1417,25 @@ void BattleBotAI::OnPlayerLogin()
         me->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_SPAWNING);
 }
 
+std::string BattleBotAI::AvRouteStatus() const
+{
+ auto* follow=dynamic_cast<FollowMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent());
+ std::ostringstream out;out<<"role="<<uint32(m_role)<<"|victim="<<(me->GetVictim()?me->GetVictim()->GetGUIDLow():0)<<"|follow="<<(follow&&follow->GetTarget()?follow->GetTarget()->GetGUIDLow():0)<<"|alive="<<me->IsAlive()<<"|deadObserved="<<m_wasDead<<"|motion="<<uint32(me->GetMotionMaster()->GetCurrentMovementGeneratorType())<<"|path="<<(m_currentPath?m_currentPath->size():0)<<"|point="<<m_currentPoint<<"|ticket="<<m_waypointTicket.pending<<"|owned="<<OwnsLegacyWaypointMovement()<<"|splineFinal="<<me->movespline->Finalized()<<"|staleAt="<<m_avRouteStaleAt<<"|buffing="<<m_isBuffing<<"|casting="<<me->IsNonMeleeSpellCasted()<<"|food="<<me->HasAura(BB_SPELL_FOOD)<<"|drink="<<me->HasAura(BB_SPELL_DRINK)<<"|stand="<<uint32(me->GetStandState())<<"|mana="<<me->GetPowerPercent(POWER_MANA)<<"|controlled="<<me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)<<"|jump="<<m_doingGraveyardJump;
+ return out.str();
+}
+
 void BattleBotAI::UpdateWaypointMovement()
 {
-    // We already have a path.
+    // A route pointer alone does not prove its native movement still exists.
+    // AV resurrection/cancelled splines may leave the authored route orphaned.
+    if(m_currentPath && me->GetBattleGround() && me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AV){
+        auto motion=me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+        bool stopped= !me->IsMoving() && me->IsStopped() && me->movespline->Finalized();
+        bool ours=motion==IDLE_MOTION_TYPE || (OwnsLegacyWaypointMovement()&&motion==POINT_MOTION_TYPE);
+        bool protectedAction=me->IsInCombat()||me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE)||me->HasAura(BB_SPELL_FOOD)||me->HasAura(BB_SPELL_DRINK)||me->GetBattleGround()->GetStatus()!=STATUS_IN_PROGRESS;
+        uint32 now=WorldTimer::getMSTime();
+        if(AvRouteRecoveryPolicy::Observe(stopped,ours,protectedAction,now,m_avRouteStaleAt))ClearPath();
+    }
     if (m_currentPath)
         return;
 
@@ -1465,6 +1482,16 @@ void BattleBotAI::OnJustDied()
 
 void BattleBotAI::OnJustRevived()
 {
+    m_avRouteStaleAt=0;
+    if(me->GetBattleGround()&&me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AV){
+        bool own=OwnsLegacyWaypointMovement();
+        ClearPath();
+        // Only clear our own old route; retain foreign movement/control.
+        if(me->GetMotionMaster()->GetCurrentMovementGeneratorType()==IDLE_MOTION_TYPE || own)StopMoving();
+        SummonPetIfNeeded();
+        if((own||me->GetMotionMaster()->GetCurrentMovementGeneratorType()==IDLE_MOTION_TYPE)&&me->GetBattleGround()->GetStatus()==STATUS_IN_PROGRESS&&!me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL|UNIT_STATE_CAN_NOT_MOVE)&&!me->HasAura(BB_SPELL_FOOD)&&!me->HasAura(BB_SPELL_DRINK)&&!me->IsNonMeleeSpellCasted()&&!me->IsInCombat())UpdateWaypointMovement();
+        return;
+    }
     SummonPetIfNeeded();
     if(me->GetBattleGround()&&me->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS){m_wsgRevived=true;m_wsgOpeningDone=true;BattleBotObjectivePolicy::Forget(m_wsgChoice);m_wsgGoalValid=false;RefreshWarsongTask();return;}
     if (!me->SelectRandomUnfriendlyTarget(nullptr, 30.0f))
@@ -1538,6 +1565,10 @@ bool BattleBotAI::CheckForUnreachableTarget()
 
 void BattleBotAI::UpdateAI(uint32 const diff)
 {
+    // Protected phases can return before the legacy waypoint lane. They must
+    // break stale-route observation rather than counting as stationary travel.
+    if(me && (!me->IsInWorld()||me->IsBeingTeleported()||!me->IsAlive()||me->IsInCombat()||me->IsNonMeleeSpellCasted()||m_isBuffing||me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE|UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)||me->HasAura(BB_SPELL_FOOD)||me->HasAura(BB_SPELL_DRINK)||!me->GetBattleGround()||me->GetBattleGround()->GetStatus()!=STATUS_IN_PROGRESS||me->IsMoving()||!me->movespline->Finalized()||(me->GetMotionMaster()->GetCurrentMovementGeneratorType()!=IDLE_MOTION_TYPE&&!OwnsLegacyWaypointMovement())))m_avRouteStaleAt=0;
+
     // A native AB capture owns the whole action lane, including the 200ms policy prefix.
     // Incoming damage/control is still processed by the native Spell system.
     if(m_initialized&&botEntry&&!botEntry->requestRemoval&&me&&me->IsInWorld()&&!me->IsBeingTeleported()&&me->IsAlive()&&me->GetBattleGround()&&me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AB&&me->GetBattleGround()->GetStatus()==STATUS_IN_PROGRESS)

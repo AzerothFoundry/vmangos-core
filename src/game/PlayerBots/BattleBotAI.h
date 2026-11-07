@@ -69,6 +69,7 @@ public:
     bool UpdateBattleGroundPreparation();
     void RefreshArathiOpeningPlan();
     std::string OpeningStatus() const;
+    std::string AvRouteStatus() const;
     std::string PreparationStatus() const;
     std::string MountStatus() const;
     static std::vector<std::string> ArathiFlagStatus(Player* actor);
@@ -187,6 +188,7 @@ public:
     void ClearPath();
     void StopMoving();
     bool m_doingGraveyardJump = false;
+    uint32 m_avRouteStaleAt = 0;
     uint64 m_unreachableRetryAt=0;
     bool m_movingInReverse = false;
     uint32 m_currentPoint = 0;

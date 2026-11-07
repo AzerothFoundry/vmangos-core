@@ -2147,6 +2147,7 @@ bool BattleBotAI::StartNewPathToObjective()
 
 void BattleBotAI::ClearPath()
 {
+    m_avRouteStaleAt=0;
     BattleBotWaypointPolicy::Invalidate(m_waypointTicket);
     m_currentPath = nullptr;
     m_currentPoint = 0;
