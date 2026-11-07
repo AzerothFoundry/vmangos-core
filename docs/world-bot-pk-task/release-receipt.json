@@ -1,0 +1,37 @@
+{
+  "at_utc": "2026-11-07T07:27:21.371669+00:00",
+  "runtime_source_commit": "b975065",
+  "source_head": "a468c8507cff38793870fcd2c2a93f59b8e80c65",
+  "binary_sha256": "d93052fc3f2d09459925883a0ab1dafc342ec3ab41604b13b99cc15f18407e0b",
+  "service": {
+    "MainPID": "4130934",
+    "NRestarts": "0",
+    "ActiveState": "active"
+  },
+  "duration_seconds": 3600,
+  "enabled": true,
+  "task_actors": 60,
+  "destinations": {
+    "stormwind": 20,
+    "orgrimmar": 40
+  },
+  "phases": {
+    "waiting_challenger": 2,
+    "traveling": 8,
+    "dueling": 24,
+    "supply_travel": 10,
+    "approaching": 3,
+    "duel_preparing": 6,
+    "standing_position": 1,
+    "recovering": 3,
+    "observing": 1,
+    "waiting_cooldowns": 2
+  },
+  "native_active_duel_participants": 22,
+  "task_errors": [],
+  "resume_same_sequence_checked": 31,
+  "resume_not_reset": 31,
+  "canary_duration_seconds": 90,
+  "full_3600_second_session_observed": false,
+  "schema_changes": "No DDL in this change; task state stored in JSON"
+}
