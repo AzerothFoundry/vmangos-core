@@ -79,7 +79,7 @@ bool WorldBotAI::PKTaskReady(){
 }
 std::string WorldBotAI::PKTaskReport() const {
  if(!PKTaskEnabled())return "{\"enabled\":false}";
- return PKJson{{"enabled",true},{"type","city_pk"},{"phase",m_pkTask.phase},{"sequence",m_pkTask.sequence},{"remaining_seconds",m_pkTask.remaining/1000},{"arrived",m_pkTask.arrived},{"entry_used",m_pkTask.entryUsed},{"transfer_pending",m_pkTask.transferPending},{"transfer_attempts",m_pkTask.transferAttempts},{"failed_tasks",m_pkTask.failures},{"failed",m_pkTask.failed},{"target",m_pkTask.target},{"blocking_spell",m_pkTask.blockSpell},{"completed_tasks",m_pkTask.completed},{"duels",m_pkTask.duels},{"invitations",m_pkTask.attempts},{"route_failures",m_pkTask.routeFailures},{"error",m_pkTask.error}}.dump();
+ return PKJson{{"enabled",true},{"type","city_pk"},{"destination",me&&me->GetTeam()==ALLIANCE?"stormwind":"orgrimmar"},{"phase",m_pkTask.phase},{"sequence",m_pkTask.sequence},{"remaining_seconds",m_pkTask.remaining/1000},{"arrived",m_pkTask.arrived},{"entry_used",m_pkTask.entryUsed},{"transfer_pending",m_pkTask.transferPending},{"transfer_attempts",m_pkTask.transferAttempts},{"failed_tasks",m_pkTask.failures},{"failed",m_pkTask.failed},{"target",m_pkTask.target},{"blocking_spell",m_pkTask.blockSpell},{"completed_tasks",m_pkTask.completed},{"duels",m_pkTask.duels},{"invitations",m_pkTask.attempts},{"route_failures",m_pkTask.routeFailures},{"error",m_pkTask.error}}.dump();
 }
 void WorldBotAI::PKTaskEvent(char const* event,uint32 target){
  std::lock_guard<std::mutex> lock(eventMutex);std::string path="/workspace/vmangos/run/world-bot-pk-events.jsonl";struct stat st{};if(!stat(path.c_str(),&st)&&st.st_size>8*1024*1024)std::rename(path.c_str(),(path+".1").c_str());
@@ -142,6 +142,13 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
  auto move=[&](float x,float y,float z){
   t.phase="traveling";uint32 now=WorldTimer::getMSTime();
   if(t.routeRetryAt&&int32(now-t.routeRetryAt)<0){m_activity="pk_task_route_backoff";return false;}
+  bool fresh=!t.lastMoveAt||uint32(now-t.lastMoveAt)>2000;t.lastMoveAt=now;
+  if(fresh||!t.progressAt||!me->IsWithinDist3d(t.progressX,t.progressY,t.progressZ,2.0f)){
+   t.progressAt=now;t.progressX=me->GetPositionX();t.progressY=me->GetPositionY();t.progressZ=me->GetPositionZ();
+  }else if(uint32(now-t.progressAt)>=20000){
+   ++t.routeFailures;t.progressAt=now;t.routeRetryAt=now+5000;me->StopMoving();m_navGoalValid=false;
+   m_activity="pk_task_no_actual_progress";PKTaskEvent("route_no_progress");if(t.routeFailures>=5)fail("route_failed");return false;
+  }
   bool ok=Navigate(x,y,z);m_activity=ok?"pk_task_walking":"pk_task_route_blocked";
   if(!ok){++t.routeFailures;t.routeRetryAt=now+5000;if(t.routeFailures>=5)fail("route_failed");}else t.routeRetryAt=0;
   return ok;
