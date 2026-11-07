@@ -22,6 +22,7 @@
 #include "GridNotifiersImpl.h"
 #include "CellImpl.h"
 #include "DungeonTankPolicy.h"
+#include "WarriorTankPolicy.h"
 #include <mutex>
 #include "BotMountPolicy.h"
 #include "PartyBotRecoveryPolicy.h"
@@ -501,7 +502,7 @@ bool Update(PartyBotAI& ai,Player* leader){
 }
 
 namespace DungeonTank {
-struct Turn {uint32 touched=0,until=0;uint64 rescue=0;std::map<uint64,uint32> served;};
+struct Turn {uint32 touched=0,until=0,rotated=0,demo=0;uint64 rescue=0;std::map<uint64,uint32> served;};
 std::map<uint64,Turn> turns;
 std::recursive_mutex turnsMutex;
 bool Scene(PartyBotAI const& ai){
@@ -632,6 +633,38 @@ Unit* Select(PartyBotAI const& ai){
  }
  if(committed&&best&&DungeonTankPolicy::KeepCommitment(currentRank,bestRank,int32(now-turn.until)<0))return committed;
  return best;
+}
+// Shared party reservation: successful native cast is the only event that commits it.
+bool MassTaunt(PartyBotAI& ai){
+ if(!Active(ai)||ai.me->IsNonMeleeSpellCasted()||ai.me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))return false;
+ std::lock_guard<std::recursive_mutex> guard(turnsMutex);
+ static std::map<uint64,uint32> last;
+ uint64 key=ai.me->GetGroup()->GetLeaderGuid().GetRawValue();uint32 now=WorldTimer::getMSTime();
+ if(last[key]&&uint32(now-last[key])<8000)return false;
+ std::vector<Player*> candidates;
+ for(GroupReference* ref=ai.me->GetGroup()->GetFirstMember();ref;ref=ref->next())if(Player* tank=ref->getSource())candidates.push_back(tank);
+ auto main=ai.me->GetGroup()->GetMainTankGuid();
+ std::sort(candidates.begin(),candidates.end(),[&](Player* a,Player* b){bool am=a->GetObjectGuid()==main,bm=b->GetObjectGuid()==main;return am!=bm?am:a->GetObjectGuid()<b->GetObjectGuid();});
+ for(Player* tank:candidates){
+  auto* actor=dynamic_cast<PartyBotAI*>(tank->AI());
+  if(!actor||!Active(*actor)||tank->GetMap()!=ai.me->GetMap()||tank->IsNonMeleeSpellCasted()||tank->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))continue;
+  uint32 id=tank->GetClass()==CLASS_WARRIOR?1161:tank->GetClass()==CLASS_DRUID?5209:0;
+  auto* spell=id&&tank->HasSpell(id)?sSpellMgr.GetSpellEntry(id):nullptr;
+  if(!spell||!actor->CanTryToCastSpell(tank,spell))continue;
+  std::list<Unit*> enemies;tank->GetEnemyListInRadiusAround(tank,10,enemies);unsigned leaks=0;bool unsafe=false;
+  for(Unit* e:enemies){
+   if(!e||!e->IsAlive()||e->GetTypeId()!=TYPEID_UNIT||!actor->IsValidHostileTarget(e))continue;
+   Unit* v=e->GetVictim();Player* owner=v?v->GetCharmerOrOwnerPlayerOrPlayerItself():nullptr;
+   bool marked=false;for(auto mark:actor->m_marksToCC)if(e->GetObjectGuid()==tank->GetGroup()->GetTargetWithIcon(mark))marked=true;
+   if(marked||!e->IsInCombat()||e->HasBreakableByDamageCrowdControlAura()||!owner||owner->GetGroup()!=tank->GetGroup()){unsafe=true;break;}
+   if(v==owner&&Tank(owner))continue;
+   ++leaks;
+  }
+  if(unsafe||!WarriorTankPolicy::MassTaunt(leaks,8000))continue;
+  if(tank!=ai.me)return false;
+  if(actor->DoCastSpell(tank,spell)==SPELL_CAST_OK){last[key]=now;return true;}
+ }
+ return false;
 }
 bool Protect(PartyBotAI& ai){
  if(!Active(ai)||ai.me->IsNonMeleeSpellCasted()||ai.me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))return false;
@@ -1185,7 +1218,7 @@ void PartyBotAI::OnPacketReceived(WorldPacket const* packet)
                     }
                 }
             }
-            
+
             return;
         }
     }
@@ -1455,6 +1488,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
     if (me->GetTargetGuid() == me->GetObjectGuid())
         me->ClearTarget();
 
+    if (DungeonTank::MassTaunt(*this))return;
     if (DungeonTank::Protect(*this))return;
     if (DungeonTank::Assist(*this))return;
 
@@ -3146,6 +3180,76 @@ void PartyBotAI::UpdateOutOfCombatAI_Warrior()
 
 void PartyBotAI::UpdateInCombatAI_Warrior()
 {
+    // PvE tanks never fall through into the shared DPS/PvP stance dance.
+    if(m_role==ROLE_TANK && me->GetGroup() && me->GetMap()->IsDungeon() && !me->InBattleGround() && !IsInDuel()){
+        auto cast=[&](Unit* target,SpellEntry const* spell){return spell&&CanTryToCastSpell(target,spell)&&DoCastSpell(target,spell)==SPELL_CAST_OK;};
+        if(me->GetShapeshiftForm()!=FORM_DEFENSIVESTANCE){cast(me,m_spells.warrior.pDefensiveStance);return;}
+        Unit* target=me->GetVictim();if(!target)return;
+        if(me->GetHealthPercent()<20 && cast(me,m_spells.warrior.pLastStand))return;
+        if(me->GetHealthPercent()<40 && IsWearingShield(me) && cast(me,m_spells.warrior.pShieldWall))return;
+        if(target->IsNonMeleeSpellCasted(false,false,true)&&IsWearingShield(me)&&cast(target,m_spells.warrior.pShieldBash))return;
+        // Build threat on the weakest held target, without stealing an assigned tank's mob.
+        {
+        std::lock_guard<std::recursive_mutex> tankGuard(DungeonTank::turnsMutex);
+        auto& tankTurn=DungeonTank::turns[me->GetGUID()];
+        uint32 tankNow=WorldTimer::getMSTime();
+        if((DungeonTank::Active(*this)||RaidCoordination::Enabled(me))&&target->GetVictim()==me&&(!tankTurn.rotated||uint32(tankNow-tankTurn.rotated)>=2000)){
+            std::list<Unit*> enemies;me->GetEnemyListInRadiusAround(me,8,enemies);
+            Unit* weakest=nullptr;float margin=1.3f;
+            for(Unit* e:enemies){
+                if(!e||e->GetTypeId()!=TYPEID_UNIT||e->GetCharmerOrOwnerPlayerOrPlayerItself()||!e->IsAlive()||!e->IsInCombat()||e->GetVictim()!=me||!e->CanHaveThreatList()||!IsValidHostileTarget(e)||e->HasBreakableByDamageCrowdControlAura()||!me->CanReachWithMeleeAutoAttack(e)||!me->IsWithinLOSInMap(e))continue;
+
+                bool cc=false;for(auto mark:m_marksToCC)if(e->GetObjectGuid()==me->GetGroup()->GetTargetWithIcon(mark))cc=true;
+                WarriorTankPolicy::Candidate candidate{e->GetTypeId()==TYPEID_UNIT&&!e->GetCharmerOrOwnerPlayerOrPlayerItself(),e->IsAlive(),e->IsInCombat(),e->GetVictim()==me,e->CanHaveThreatList(),IsValidHostileTarget(e),cc||e->HasBreakableByDamageCrowdControlAura(),me->CanReachWithMeleeAutoAttack(e)&&me->IsWithinLOSInMap(e),!RaidCoordination::Enabled(me)||RaidCoordination::AssignedTank(me,e)==me};
+                if(!WarriorTankPolicy::Eligible(candidate))continue;
+                float competitor=0;for(GroupReference* ref=me->GetGroup()->GetFirstMember();ref;ref=ref->next())if(Player* member=ref->getSource())if(member!=me&&member->IsInWorld()&&member->GetMap()==me->GetMap()){
+                    competitor=std::max(competitor,e->GetThreatManager().getThreat(member));
+                    if(Unit* pet=member->GetPet())competitor=std::max(competitor,e->GetThreatManager().getThreat(pet));
+                }
+                float mine=e->GetThreatManager().getThreat(me),score=WarriorTankPolicy::Margin(mine,competitor);
+                if(WarriorTankPolicy::Rotate(mine,competitor)&&score<margin){weakest=e;margin=score;}
+            }
+            if(weakest&&weakest!=target&&AttackStart(weakest)){tankTurn.rotated=tankNow;target=me->GetVictim();if(!target)return;}
+        }
+        }
+        if(IsWearingShield(me)&&WarriorTankPolicy::ShieldBlock(me->GetHealthPercent(),me->GetAttackers().size(),me->GetPower(POWER_RAGE))&&cast(me,m_spells.warrior.pShieldBlock))return;
+        if(cast(target,m_spells.warrior.pRevenge))return;
+        if(IsWearingShield(me)&&cast(target,m_spells.warrior.pShieldSlam))return;
+        // CanTryToCastSpell rejects any existing aura; Sunder must instead stack/refresh.
+        if(auto* spell=m_spells.warrior.pSunderArmor){
+            auto* aura=target->GetSpellAuraHolder(spell->Id);
+            bool needed=!aura||WarriorTankPolicy::MaintainSunder(aura->GetStackAmount(),aura->GetAuraDuration());
+            bool owner=true;if(RaidCoordination::Enabled(me))owner=RaidCoordination::AssignedTank(me,target)==me;
+            if(owner&&needed&&McBotTactics::AllowSpell(*this,target,spell)&&RaidCoordination::AllowDamage(*this,target,spell)&&me->IsSpellReady(spell)&&!me->HasGCD(spell)&&me->GetPower(POWER_RAGE)>=Spell::CalculatePowerCost(spell,me)&&spell->GetErrorAtShapeshiftedCast(me->GetShapeshiftForm())==SPELL_CAST_OK&&DoCastSpell(target,spell)==SPELL_CAST_OK)return;
+        }
+        if(cast(target,m_spells.warrior.pBloodthirst))return;
+        if(WarriorTankPolicy::DumpRage(me->GetPower(POWER_RAGE))&&!me->GetCurrentSpell(CURRENT_MELEE_SPELL)){
+            bool safe=true;unsigned count=0;std::list<Unit*> enemies;me->GetEnemyListInRadiusAround(target,10,enemies);
+            for(Unit* e:enemies)if(e&&e->IsAlive()&&IsValidHostileTarget(e)){
+                if(!e->IsInCombat()||e->GetVictim()!=me||e->HasBreakableByDamageCrowdControlAura())safe=false;
+                ++count;
+            }
+            if(count>1&&safe){if(cast(target,m_spells.warrior.pCleave))return;}
+            else if(count<=1&&cast(target,m_spells.warrior.pHeroicStrike))return;
+        }
+        // Maintain mitigation after the primary threat builders, without stance switching.
+        if(me->GetPower(POWER_RAGE)>=200){
+            bool safe=true,needed=false;std::list<Unit*> enemies;me->GetEnemyListInRadiusAround(me,10,enemies);
+            for(Unit* e:enemies)if(e&&e->IsAlive()&&IsValidHostileTarget(e)){
+                if(!e->IsInCombat()||e->HasBreakableByDamageCrowdControlAura())safe=false;
+                if(m_spells.warrior.pDemoralizingShout){auto* aura=e->GetSpellAuraHolder(m_spells.warrior.pDemoralizingShout->Id);if(!aura||aura->GetAuraDuration()<5000)needed=true;}
+            }
+            if(safe&&needed){
+                std::lock_guard<std::recursive_mutex> guard(DungeonTank::turnsMutex);
+                auto& last= DungeonTank::turns[me->GetGUID()].demo;uint32 now=WorldTimer::getMSTime();
+                // A stronger non-stacking shout/roar can suppress our exact aura.
+                // Even then a successful native attempt must not consume every GCD.
+                if((!last||uint32(now-last)>=10000)&&cast(me,m_spells.warrior.pDemoralizingShout)){last=now;return;}
+            }
+        }
+        if(!me->CanReachWithMeleeAutoAttack(target))BeginChasing(target);
+        return;
+    }
     if (Unit* pVictim = me->GetVictim())
     {
         if (pVictim->IsNonMeleeSpellCasted(false, false, true))
