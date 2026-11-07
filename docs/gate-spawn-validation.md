@@ -26,3 +26,11 @@
 ## Validation boundary
 
 The final terrain-validation build compiles successfully. Live restart, cohort admission, corrected XYZ, idle movement, and service health must be read back separately. Native terrain/navmesh checks cannot guarantee a mismatched client's collision meshes agree; visual feedback remains relevant.
+
+## Final live readback
+
+- Runtime source: 760841b; fixed the group membership query to use native member_guid (the initial memberGuid typo caused an assertion and was rolled back before correction). The corrected query was executed against the existing database before redeployment.
+- Compiled binary deployed and world service restarted; subsequent startup reached all 40 Orgrimmar city_duel profiles online on map 1, with no runtime error and NRestarts=0.
+- Live logs recorded native ground-projected replacements, e.g. GUID 77: (1240.069,-4400.110,27.248), GUID 108: (1223.973,-4401.091,23.421), GUID 84: (1214.494,-4397.256,23.398).
+- Both reported stuck actors logged in at (1232.41,-4411.27,22.9853); Wbbolfcbafnk was city_duel_waiting and Wbllplommdel was applying native preparation buffs. Visual client placement remains a separate observation.
+- Gate idle waiting and native automated duel countdown were both observed. Snapshot: /workspace/vmangos/delivery/gate-spawn-status-20261107.json.
