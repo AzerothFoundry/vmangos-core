@@ -15,6 +15,7 @@
 */
 
 #include "PartyBotAI.h"
+#include "BotMountPolicy.h"
 #include "PartyBotRecoveryPolicy.h"
 #include "PathFinder.h"
 #include "PointMovementGenerator.h"
@@ -1254,7 +1255,10 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         // Mount if leader is mounted and we don't have a target.
         if (pLeader->IsMounted() && !me->GetVictim())
         {
-            if (!me->IsMounted())
+            uint32 ownMount=BotMountPolicy::Select(me->GetGUIDLow(),me->GetRace(),me->GetClass(),me->GetLevel());
+            if(me->IsMounted())for(auto* aura:me->GetAurasByType(SPELL_AURA_MOUNTED))
+                if(!BotMountPolicy::Allows(aura->GetId(),me->GetRace(),me->GetClass(),me->GetLevel())){me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);break;}
+            if (!me->IsMounted() && ownMount)
             {
                 // Leave shapeshift before mounting.
                 if (me->IsInDisallowedMountForm() &&
@@ -1262,14 +1266,14 @@ void PartyBotAI::UpdateAI(uint32 const diff)
                     me->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT))
                     me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
 
-                auto auraList = pLeader->GetAurasByType(SPELL_AURA_MOUNTED);
-                if (!auraList.empty())
+                // Copy the leader's mounted state, never their class/race spell.
+                if (sSpellMgr.GetSpellEntry(ownMount))
                 {
                     bool oldStateCastTime = me->HasCheatOption(PLAYER_CHEAT_NO_CAST_TIME);
                     bool oldStatePower = me->HasCheatOption(PLAYER_CHEAT_NO_POWER);
                     me->SetCheatOption(PLAYER_CHEAT_NO_CAST_TIME, true);
                     me->SetCheatOption(PLAYER_CHEAT_NO_POWER, true);
-                    CastPartySpell(me, (*auraList.begin())->GetId(), true);
+                    CastPartySpell(me, ownMount, true);
                     me->SetCheatOption(PLAYER_CHEAT_NO_CAST_TIME, oldStateCastTime);
                     me->SetCheatOption(PLAYER_CHEAT_NO_POWER, oldStatePower);
                 }

@@ -1,4 +1,9 @@
 #include "WorldBotAI.h"
+#include "BotMountPolicy.h"
+#include "BattleBotTactics.h"
+#include "GridMap.h"
+#include "Spell.h"
+#include "SpellAuras.h"
 #include "WorldBotModes.h"
 #include "WorldBotPopulation.h"
 #include "Player.h"
@@ -79,7 +84,8 @@ bool WorldBotAI::PKTaskReady(){
 }
 std::string WorldBotAI::PKTaskReport() const {
  if(!PKTaskEnabled())return "{\"enabled\":false}";
- return PKJson{{"enabled",true},{"type","city_pk"},{"destination",me&&me->GetTeam()==ALLIANCE?"stormwind":"orgrimmar"},{"phase",m_pkTask.phase},{"sequence",m_pkTask.sequence},{"remaining_seconds",m_pkTask.remaining/1000},{"arrived",m_pkTask.arrived},{"entry_used",m_pkTask.entryUsed},{"transfer_pending",m_pkTask.transferPending},{"transfer_attempts",m_pkTask.transferAttempts},{"failed_tasks",m_pkTask.failures},{"failed",m_pkTask.failed},{"target",m_pkTask.target},{"blocking_spell",m_pkTask.blockSpell},{"completed_tasks",m_pkTask.completed},{"duels",m_pkTask.duels},{"invitations",m_pkTask.attempts},{"route_failures",m_pkTask.routeFailures},{"error",m_pkTask.error}}.dump();
+ uint32 actualMount=0;if(me)for(auto* aura:me->GetAurasByType(SPELL_AURA_MOUNTED)){actualMount=aura->GetId();break;}
+ return PKJson{{"enabled",true},{"type","city_pk"},{"destination",me&&me->GetTeam()==ALLIANCE?"stormwind":"orgrimmar"},{"phase",m_pkTask.phase},{"sequence",m_pkTask.sequence},{"remaining_seconds",m_pkTask.remaining/1000},{"arrived",m_pkTask.arrived},{"entry_used",m_pkTask.entryUsed},{"transfer_pending",m_pkTask.transferPending},{"transfer_attempts",m_pkTask.transferAttempts},{"failed_tasks",m_pkTask.failures},{"failed",m_pkTask.failed},{"target",m_pkTask.target},{"blocking_spell",m_pkTask.blockSpell},{"completed_tasks",m_pkTask.completed},{"duels",m_pkTask.duels},{"invitations",m_pkTask.attempts},{"route_failures",m_pkTask.routeFailures},{"mount_spell",m_pkTask.mountSpell},{"current_mount_spell",actualMount},{"run_speed",me?me->GetSpeed(MOVE_RUN):0},{"mounted",me&&me->IsMounted()},{"mount_reason",m_pkTask.mountReason},{"mount_attempts",m_pkTask.mountAttempts},{"mount_casts",m_pkTask.mountCasts},{"error",m_pkTask.error}}.dump();
 }
 void WorldBotAI::PKTaskEvent(char const* event,uint32 target){
  std::lock_guard<std::mutex> lock(eventMutex);std::string path="/workspace/vmangos/run/world-bot-pk-events.jsonl";struct stat st{};if(!stat(path.c_str(),&st)&&st.st_size>8*1024*1024)std::rename(path.c_str(),(path+".1").c_str());
@@ -139,7 +145,43 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
  }
  auto fail=[&](char const* reason){Release(me->GetGUIDLow());t.target=0;t.remaining=0;t.failed=true;t.error=reason;t.phase="failed";PKTaskEvent(reason);SavePKTask();};
  bool inArea=me->GetMapId()==site.map&&me->IsWithinDist3d(site.x,site.y,site.z,site.radius);
- auto move=[&](float x,float y,float z){
+ auto mountForTravel=[&](float x,float y,float z){
+  t.mountSpell=BotMountPolicy::Select(me->GetGUIDLow(),me->GetRace(),me->GetClass(),me->GetLevel());
+  auto reject=[&](char const* reason){t.mountReason=reason;return false;};
+  bool outdoors=me->GetTerrain()->IsOutdoors(me->GetPositionX(),me->GetPositionY(),me->GetPositionZ());
+  if(me->IsMounted()){
+   bool correct=true;for(auto* aura:me->GetAurasByType(SPELL_AURA_MOUNTED))if(!BotMountPolicy::Allows(aura->GetId(),me->GetRace(),me->GetClass(),me->GetLevel()))correct=false;
+   if(!correct||!outdoors){me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);t.mountReason=correct?"dismount_indoors":"dismount_wrong_family";}
+   else return reject("mounted");
+  }
+  uint32 now=WorldTimer::getMSTime();if(t.mountRetryAt&&int32(now-t.mountRetryAt)<0)return reject("cast_backoff");
+  if(!outdoors)return reject("indoors");
+  if(me->IsInCombat()||me->m_duel||me->GetVictim())return reject("combat_or_duel");
+  if(me->IsInWater()||me->IsSwimming())return reject("water");
+  if(me->HasAuraType(SPELL_AURA_MOD_STEALTH))return reject("stealth");
+  if(me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL|UNIT_STATE_CAN_NOT_MOVE)||me->IsNonMeleeSpellCasted())return reject("control_or_cast");
+  std::list<Unit*> enemies;me->GetEnemyListInRadiusAround(me,20.0f,enemies);
+  for(auto* enemy:enemies)if(enemy->IsAlive()&&me->IsValidAttackTarget(enemy)&&enemy->IsVisibleForOrDetect(me,me,false)&&me->IsWithinLOSInMap(enemy))return reject("enemy_near");
+  auto* spell=sSpellMgr.GetSpellEntry(t.mountSpell);if(!spell)return reject("no_mount_spell");
+  PathInfo route(me);route.ExcludeSteepSlopes();if(!route.calculate(x,y,z)||route.getPathType()!=PATHFIND_NORMAL)return reject("no_complete_route");
+  float increase=0;for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));
+  float bonus=std::max(me->GetTotalAuraMultiplier(SPELL_AURA_MOD_MOUNTED_SPEED_ALWAYS),(100.0f+me->GetMaxPositiveAuraModifier(SPELL_AURA_MOD_MOUNTED_SPEED_NOT_STACK))/100.0f);
+  float speed=(me->GetSpeed(MOVE_RUN)/std::max(0.01f,me->GetSpeedRate(MOVE_RUN)))*bonus*(100.0f+increase)/100.0f;
+  if(int32 cap=me->GetMaxPositiveAuraModifier(SPELL_AURA_USE_NORMAL_MOVEMENT_SPEED))speed=std::min(speed,float(cap));
+  speed*=(100.0f+me->GetMaxNegativeAuraModifier(SPELL_AURA_MOD_DECREASE_SPEED))/100.0f;
+  auto castTime=BattleBotPolicyRuntime::ActualCastTime(me,spell);
+  if(!BattleBotTactics::MountSavesTime(route.Length(),me->GetSpeed(MOVE_RUN),speed,castTime/1000.0f))return reject("no_time_gain");
+  if(!me->IsSpellReady(spell)||me->HasGCD(spell))return reject("cooldown_or_gcd");
+  uint32 cost=Spell::CalculatePowerCost(spell,me,nullptr,nullptr,false);
+  if(spell->powerType==POWER_HEALTH?me->GetHealth()<=cost:me->GetPower(Powers(spell->powerType))<cost)return reject("resource");
+  me->StopMoving();StopRationAuras();
+  if(me->IsInDisallowedMountForm())me->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
+  ++t.mountAttempts;auto result=me->CastSpell(me,t.mountSpell,false);
+  t.mountReason=result==SPELL_CAST_OK?"cast_ok":"native_reject";t.mountRetryAt=now+(result==SPELL_CAST_OK?5000:30000);
+  if(result==SPELL_CAST_OK){++t.mountCasts;m_activity="pk_task_mount_casting";PKTaskEvent("mount_cast",t.mountSpell);return true;}
+  return false;
+ };
+ auto move=[&](float x,float y,float z,bool allowMount=true){
   t.phase="traveling";uint32 now=WorldTimer::getMSTime();
   if(t.routeRetryAt&&int32(now-t.routeRetryAt)<0){m_activity="pk_task_route_backoff";return false;}
   bool fresh=!t.lastMoveAt||uint32(now-t.lastMoveAt)>2000;t.lastMoveAt=now;
@@ -149,7 +191,8 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
    ++t.routeFailures;t.progressAt=now;t.routeRetryAt=now+5000;me->StopMoving();m_navGoalValid=false;
    m_activity="pk_task_no_actual_progress";PKTaskEvent("route_no_progress");if(t.routeFailures>=5)fail("route_failed");return false;
   }
-  bool ok=Navigate(x,y,z);m_activity=ok?"pk_task_walking":"pk_task_route_blocked";
+  if(allowMount&&mountForTravel(x,y,z))return true;
+  bool ok=Navigate(x,y,z);m_activity=ok?(me->IsMounted()?"pk_task_riding":"pk_task_walking"):"pk_task_route_blocked";
   if(!ok){++t.routeFailures;t.routeRetryAt=now+5000;if(t.routeFailures>=5)fail("route_failed");}else t.routeRetryAt=0;
   return ok;
  };
@@ -178,16 +221,23 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
  // Supplies are an explicit task subphase, never a hidden veto on matchmaking.
  if(!Full(me)&&((me->GetHealth()<me->GetMaxHealth()&&me->GetItemCount(site.food,false)==0)||(me->GetMaxPower(POWER_MANA)>0&&me->GetPower(POWER_MANA)<me->GetMaxPower(POWER_MANA)&&me->GetItemCount(8766,false)==0))){
   t.phase="supply_travel";SetServiceDestination(site.map,site.innX,site.innY,site.innZ,site.vendor);
+  if(me->IsWithinDist3d(site.innX,site.innY,site.innZ,12.0f)&&me->IsMounted())me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
   if(ServiceNearby()){t.phase="buying_supplies";return true;}
   move(site.innX,site.innY,site.innZ);t.phase="supply_travel";return true;
  }
- if(!Full(me)){
+ // Travel does not demand a full mana bar: class mount costs must not
+ // cause an endless mount -> drink -> remount loop. Recover on arrival,
+ // or before departure when the owned supplies can treat critical resources.
+ bool critical=me->GetHealthPercent()<50||(me->GetMaxPower(POWER_MANA)>0&&me->GetPowerPercent(POWER_MANA)<25);
+ if(!Full(me)&&(inArea||critical)){
+  if(me->IsMounted())me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
   t.phase="recovering";me->StopMoving();RecoverWithRations();m_activity="pk_task_recovering";
   if(me->GetPet()&&!me->GetPet()->IsAlive())NativePracticeBuff();
   return true;
  }
  StopRationAuras();
  if(!inArea){move(site.x,site.y,site.z);return true;}
+ if(me->IsMounted())me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
  if(!DuelArea(me)){t.phase="invalid_duel_area";m_activity="pk_task_duel_area_refused";if(++t.routeFailures>=5)fail("duel_area_failed");return true;}
  if(!t.arrived){t.arrived=true;t.entryUsed=true;PKTaskEvent("arrived");SavePKTask();}
  if(!t.standChosen){
@@ -200,7 +250,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
   }
   if(!t.standChosen){t.phase="stand_point_blocked";if(++t.routeFailures>=5)fail("stand_point_failed");return true;}
  }
- if(!t.prepared&&!me->IsWithinDist3d(t.standX,t.standY,t.standZ,2.0f)){move(t.standX,t.standY,t.standZ);t.phase="standing_position";return true;}
+ if(!t.prepared&&!me->IsWithinDist3d(t.standX,t.standY,t.standZ,2.0f)){move(t.standX,t.standY,t.standZ,false);t.phase="standing_position";return true;}
  if(!t.prepared){if(NativePracticeBuff()){t.phase="preparing";m_activity="pk_task_preparing";return true;}t.prepared=true;}
  if(!PKTaskReady()){t.phase="waiting_cooldowns";m_activity="pk_task_waiting_key_cooldown";return true;}
  uint32 now=WorldTimer::getMSTime();Lease lease=LeaseFor(me->GetGUIDLow());
@@ -210,7 +260,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
   bool eligible=other&&other->IsInWorld()&&other->GetMap()==me->GetMap()&&other->IsAlive()&&!other->m_duel&&!other->IsInCombat()&&!Protected(other)&&other->IsVisibleForOrDetect(me,me,false)&&other->IsWithinDist3d(site.x,site.y,site.z,site.radius);
   auto ai=eligible&&other->AI()?dynamic_cast<WorldBotAI*>(other->AI()):nullptr;
   if(!eligible||!ai||!ai->PKTaskCanChallenge()||!ai->PKTaskReady()||!lease.owner||uint32(now-t.approachAt)>25000){Release(me->GetGUIDLow());t.target=0;t.searchAt=now+urand(5000,10000);t.phase="retry_backoff";return true;}
-  if(!me->IsWithinDistInMap(other,8.0f)||!me->IsWithinLOSInMap(other)){move(other->GetPositionX(),other->GetPositionY(),other->GetPositionZ());t.phase="approaching";return true;}
+  if(!me->IsWithinDistInMap(other,8.0f)||!me->IsWithinLOSInMap(other)){move(other->GetPositionX(),other->GetPositionY(),other->GetPositionZ(),false);t.phase="approaching";return true;}
   me->StopMoving();me->SetFacingToObject(other);++t.attempts;
   auto result=me->CastSpell(other,7266,false);PKTaskEvent(result==SPELL_CAST_OK?"invitation_cast":"invitation_refused",t.target);
   t.searchAt=now+urand(15000,25000);t.target=0;Release(me->GetGUIDLow());SavePKTask();return true;

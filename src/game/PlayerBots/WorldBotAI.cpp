@@ -367,6 +367,10 @@ bool WorldBotAI::PracticeCombatAction(){
 }
 bool WorldBotAI::PrepareDuel(){
  if(!me||!me->m_duel||me->m_duel->startTime)return true;
+ // A real player can challenge a bot during a mounted supply trip.
+ // Preparation owns movement from that moment, not only after gate arrival.
+ me->StopMoving();
+ if(me->IsMounted())me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
  if(me->m_duel->startTimer){StopRationAuras();m_activity="duel_countdown_ready";return true;}
  auto arbiter=me->GetGuidValue(PLAYER_DUEL_ARBITER);uint32 now=WorldTimer::getMSTime();
  if(arbiter!=m_duelPrepArbiter){m_duelPrepArbiter=arbiter;m_duelPrepAt=now;m_duelPrepDone=false;m_duelQuiet=0;m_practiceBuffTried.clear();m_practiceBuffAt=0;}

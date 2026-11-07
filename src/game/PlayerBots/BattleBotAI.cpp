@@ -15,6 +15,7 @@
 */
 
 #include "BattleBotAI.h"
+#include "BotMountPolicy.h"
 #include "PvPCombatPolicy.h"
 #include "BattleBotWaypoints.h"
 #include "BattleGround.h"
@@ -93,62 +94,7 @@ enum BattleBotSpells
 
 uint32 BattleBotAI::GetMountSpellId() const
 {
-    if (me->GetLevel() >= 60)
-    {
-        if (me->GetClass() == CLASS_PALADIN)
-            return BB_SPELL_MOUNT_60_PALADIN;
-        if (me->GetClass() == CLASS_WARLOCK)
-            return BB_SPELL_MOUNT_60_WARLOCK;
-
-        switch (me->GetRace())
-        {
-            case RACE_HUMAN:
-                return BB_SPELL_MOUNT_60_HUMAN;
-            case RACE_NIGHTELF:
-                return BB_SPELL_MOUNT_60_NELF;
-            case RACE_DWARF:
-                return BB_SPELL_MOUNT_60_DWARF;
-            case RACE_GNOME:
-                return BB_SPELL_MOUNT_60_GNOME;
-            case RACE_TROLL:
-                return BB_SPELL_MOUNT_60_TROLL;
-            case RACE_ORC:
-                return BB_SPELL_MOUNT_60_ORC;
-            case RACE_TAUREN:
-                return BB_SPELL_MOUNT_60_TAUREN;
-            case RACE_UNDEAD:
-                return BB_SPELL_MOUNT_60_UNDEAD;
-        }
-    }
-    else if (me->GetLevel() >= 40)
-    {
-        if (me->GetClass() == CLASS_PALADIN)
-            return BB_SPELL_MOUNT_40_PALADIN;
-        if (me->GetClass() == CLASS_WARLOCK)
-            return BB_SPELL_MOUNT_40_WARLOCK;
-
-        switch (me->GetRace())
-        {
-            case RACE_HUMAN:
-                return BB_SPELL_MOUNT_40_HUMAN;
-            case RACE_NIGHTELF:
-                return BB_SPELL_MOUNT_40_NELF;
-            case RACE_DWARF:
-                return BB_SPELL_MOUNT_40_DWARF;
-            case RACE_GNOME:
-                return BB_SPELL_MOUNT_40_GNOME;
-            case RACE_TROLL:
-                return BB_SPELL_MOUNT_40_TROLL;
-            case RACE_ORC:
-                return BB_SPELL_MOUNT_40_ORC;
-            case RACE_TAUREN:
-                return BB_SPELL_MOUNT_40_TAUREN;
-            case RACE_UNDEAD:
-                return BB_SPELL_MOUNT_40_UNDEAD;
-        }
-    }
-
-    return 0;
+    return BotMountPolicy::Select(me->GetGUIDLow(),me->GetRace(),me->GetClass(),me->GetLevel());
 }
 
 bool BattleBotAI::AllowLegacyFormExit() const
