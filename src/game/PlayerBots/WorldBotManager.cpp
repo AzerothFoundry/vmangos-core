@@ -66,6 +66,12 @@ void Destination(Profile& profile,Player* player){
   for(uint32 id:{67u,118u,225u,246u,309u,404u}){auto tele=sObjectMgr.GetGameTele(id);bool alliance=id==67||id==246||id==404;if(!tele||tele->mapId!=player->GetMapId()||alliance!=(player->GetTeam()==ALLIANCE))continue;float d=player->GetDistance(tele->x,tele->y,tele->z);if(!best||d<distance){best=tele;distance=d;}}
   if(best){ai->SetDestination(best->mapId,best->x,best->y,best->z,60);profile.city=best->name;profile.routeWarning="level60_city_walk_requires_legal_route";}else profile.routeWarning="level60_no_same_continent_friendly_city";
  }
+ if(profile.purpose=="city_duel"){
+  if(player->GetMapId()==profile.ai.map&&!player->IsWithinDist3d(profile.ai.x,profile.ai.y,profile.ai.z,profile.ai.radius)){
+   ai->SetDestination(profile.ai.map,profile.ai.x,profile.ai.y,profile.ai.z,profile.ai.radius);profile.routeWarning="city_duel_return_to_gate";
+  }
+  return;
+ }
  if(ai->NeedsService()){
   uint32 now=WorldTimer::getMSTime();
   if(profile.serviceChecked&&uint32(now-profile.serviceChecked)<30000)return;

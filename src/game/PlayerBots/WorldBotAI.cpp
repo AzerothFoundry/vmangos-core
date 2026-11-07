@@ -712,7 +712,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
   if(!victim || !victim->IsAlive()){if(Unit* attacker=me->GetAttackerForHelper())AttackStart(attacker);else me->AttackStop();}
   if(me->GetVictim()){m_activity="combat";UpdateInCombatAI();}return;
  }
- if(me->GetLevel()==60&&m_profile.gearId){
+ if(me->GetLevel()==60&&m_profile.gearId&&m_profile.purpose!="city_duel"){
   if(RecoverWithRations())return;
   if(NeedsPracticeSupplies()){
    if(ServiceNearby())return;
