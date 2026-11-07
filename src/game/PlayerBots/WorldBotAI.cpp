@@ -759,7 +759,8 @@ void WorldBotAI::UpdateWorld(uint32 diff){
   if(me->GetMapId()!=m_profile.map){m_activity="city_route_cross_map_blocked";return;}
   if(!me->IsStopped()){m_activity="city_roaming";return;}
   if(m_roam<12000){m_activity="city_roam_pause";return;}m_roam=0;
-  for(unsigned attempt=0;attempt<6;++attempt){float x,y,z;if(!me->GetRandomPoint(m_profile.x,m_profile.y,m_profile.z,std::min(m_profile.radius,40.0f),x,y,z))continue;
+  float cityRoamRadius=m_profile.purpose=="city_duel"?std::min(m_profile.radius,300.0f):std::min(m_profile.radius,40.0f);
+  for(unsigned attempt=0;attempt<6;++attempt){float x,y,z;if(!me->GetRandomPoint(m_profile.x,m_profile.y,m_profile.z,cityRoamRadius,x,y,z))continue;
    PathInfo route(me);route.calculate(x,y,z);if(route.getPathType()!=PATHFIND_NORMAL)continue;
    me->GetMotionMaster()->MovePoint(0,x,y,z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);m_activity="city_roaming";return;
   }
