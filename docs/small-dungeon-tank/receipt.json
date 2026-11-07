@@ -1,0 +1,18 @@
+{
+  "at": "2026-11-07T11:46:55.611770+00:00",
+  "tank_source": "4d2e7f7",
+  "dps_source": "d2e1215",
+  "source_head": "d2e1215ab8db78e2f3372b590a4645466d5d054e",
+  "binary_sha256": "d5968576de2d69a24d0e3feadc69cf9782b31ec7f346f915c63c44d4f1b01eea",
+  "service": {
+    "MainPID": "499052",
+    "NRestarts": "0",
+    "ActiveState": "active"
+  },
+  "production_policy_test": "PASS dungeon tank eligibility, party rescue ranking, no ADD/CC/tank stealing, commitment and emergency override",
+  "full_release_build": "passed",
+  "native_small_dungeon_encounter_verified": false,
+  "schema_changes": false,
+  "client_changes": false,
+  "scope": "non-raid dungeon PartyBots outside active RaidCoordination"
+}
