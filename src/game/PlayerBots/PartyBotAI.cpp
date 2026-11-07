@@ -15,6 +15,8 @@
 */
 
 #include "PartyBotAI.h"
+#include "DungeonTankPolicy.h"
+#include <mutex>
 #include "BotMountPolicy.h"
 #include "PartyBotRecoveryPolicy.h"
 #include "PathFinder.h"
@@ -388,6 +390,76 @@ Unit* PartyBotAI::GetMarkedTarget(RaidTargetIcon mark) const
     return nullptr;
 }
 
+namespace DungeonTank {
+struct Turn {uint32 touched=0,until=0;uint64 rescue=0;std::map<uint64,uint32> served;};
+std::map<uint64,Turn> turns;
+std::recursive_mutex turnsMutex;
+bool Active(PartyBotAI const& ai){
+ Player* p=ai.me;
+ return p&&ai.m_initialized&&ai.GetRole()==ROLE_TANK&&p->IsInWorld()&&p->IsAlive()&&p->GetGroup()&&p->GetMap()->IsDungeon()&&!p->GetMap()->IsRaid()&&!p->InBattleGround()&&!p->m_duel&&!p->IsBeingTeleported()&&!RaidCoordination::Enabled(p);
+}
+bool Tank(Player* p){
+ if(!p)return false;
+ if(auto* ai=dynamic_cast<PartyBotAI*>(p->AI()))return ai->GetRole()==ROLE_TANK;
+ return p->GetGroup()&&(p->GetObjectGuid()==p->GetGroup()->GetMainTankGuid()||PartyPreset::PreferredRole(p)==ROLE_TANK);
+}
+Unit* Select(PartyBotAI const& ai){
+ if(!Active(ai))return nullptr;
+ std::lock_guard<std::recursive_mutex> guard(turnsMutex);
+ Player* p=ai.me;uint32 now=WorldTimer::getMSTime();
+ for(auto it=turns.begin();it!=turns.end();)if(uint32(now-it->second.touched)>300000)it=turns.erase(it);else ++it;
+ auto& turn=turns[p->GetGUID()];turn.touched=now;
+ for(auto it=turn.served.begin();it!=turn.served.end();)if(uint32(now-it->second)>30000)it=turn.served.erase(it);else ++it;
+ std::list<Unit*> enemies;p->GetEnemyListInRadiusAround(p,40.0f,enemies);
+ Unit* best=nullptr;Unit* committed=nullptr;DungeonTankPolicy::Candidate bestRank,currentRank;
+ for(Unit* enemy:enemies){
+  if(!enemy||enemy->GetTypeId()!=TYPEID_UNIT||enemy->GetCharmerOrOwnerPlayerOrPlayerItself())continue;
+  Unit* victim=enemy->GetVictim();if(!victim||victim==p)continue;
+  Player* owner=victim->GetCharmerOrOwnerPlayerOrPlayerItself();
+  if(!owner||!owner->IsInWorld()||owner->IsBeingTeleported()||owner->GetGroup()!=p->GetGroup()||!owner->IsAlive()||owner->GetMap()!=p->GetMap())continue;
+  auto* victimAI=owner->AI()?dynamic_cast<PartyBotAI*>(owner->AI()):nullptr;
+  DungeonTankPolicy::Candidate rank;rank.guid=enemy->GetGUID();rank.alive=enemy->IsAlive();rank.engaged=enemy->IsInCombat();rank.groupVictim=true;rank.heldByTank=victim==owner&&Tank(owner);
+  rank.controlled=enemy->HasBreakableByDamageCrowdControlAura();rank.distance=p->GetDistance(enemy);rank.victimHealth=victim->GetHealthPercent();rank.healerVictim=victimAI?victimAI->GetRole()==ROLE_HEALER:PartyPreset::PreferredRole(owner)==ROLE_HEALER;
+  rank.legal=ai.IsValidHostileTarget(enemy)&&p->IsWithinLOSInMap(enemy);rank.reachable=true;auto served=turn.served.find(rank.guid);if(served!=turn.served.end())rank.servedAt=served->second;
+  if(!DungeonTankPolicy::Eligible(rank))continue;
+  bool reserved=false;
+  for(GroupReference* ref=p->GetGroup()->GetFirstMember();ref;ref=ref->next())if(Player* other=ref->getSource()){
+   if(other==p||!other->IsInWorld()||!other->IsAlive()||other->IsBeingTeleported()||other->GetMap()!=p->GetMap()||other->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)||!Tank(other))continue;
+   auto state=turns.find(other->GetGUID());
+   if(state!=turns.end()&&state->second.rescue==rank.guid&&int32(now-state->second.until)<0){reserved=true;break;}
+  }
+  if(reserved)continue;
+  // Don't chase caster targets on another floor or behind an unreachable ledge.
+  if(!p->CanReachWithMeleeAutoAttack(enemy)){
+   PathInfo path(p);path.ExcludeSteepSlopes();if(!path.calculate(enemy->GetPositionX(),enemy->GetPositionY(),enemy->GetPositionZ())||path.getPathType()!=PATHFIND_NORMAL||path.Length()>65||path.getPath().empty())continue;
+   auto end=path.getPath().back();if(std::hypot(end.x-enemy->GetPositionX(),end.y-enemy->GetPositionY())>3||std::fabs(end.z-enemy->GetPositionZ())>3)continue;
+  }
+  if(rank.guid==turn.rescue){committed=enemy;currentRank=rank;}
+  if(!best||DungeonTankPolicy::Better(rank,bestRank,now)){best=enemy;bestRank=rank;}
+ }
+ if(committed&&best&&DungeonTankPolicy::KeepCommitment(currentRank,bestRank,int32(now-turn.until)<0))return committed;
+ return best;
+}
+bool Protect(PartyBotAI& ai){
+ if(!Active(ai)||ai.me->IsNonMeleeSpellCasted()||ai.me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))return false;
+ std::lock_guard<std::recursive_mutex> guard(turnsMutex);
+ Unit* enemy=Select(ai);if(!enemy)return false;
+ bool changed=ai.me->GetVictim()!=enemy;
+ if(changed&&!ai.AttackStart(enemy))return false;
+ auto& turn=turns[ai.me->GetGUID()];
+ if(turn.rescue!=enemy->GetGUID()||int32(WorldTimer::getMSTime()-turn.until)>=0){turn.rescue=enemy->GetGUID();turn.until=WorldTimer::getMSTime()+4000;}
+ if(changed){turn.served[enemy->GetGUID()]=WorldTimer::getMSTime();
+  sLog.Out(LOG_BASIC,LOG_LVL_DEBUG,"[DungeonTank] tank=%u intercept=%u victim=%u",ai.me->GetGUIDLow(),enemy->GetGUIDLow(),enemy->GetVictim()?enemy->GetVictim()->GetGUIDLow():0);}
+ for(auto* spell:ai.m_spellListTaunt){
+  if(!spell||spell->IsAreaOfEffectSpell()||enemy->IsImmuneToSpell(spell,false))continue;
+  if(ai.CanTryToCastSpell(enemy,spell)&&ai.DoCastSpell(enemy,spell)==SPELL_CAST_OK){turns[ai.me->GetGUID()].served[enemy->GetGUID()]=WorldTimer::getMSTime();return true;}
+ }
+ // If autoattack hasn't entered combat yet, don't let the ordinary OOC
+ // drinking/follow/leader-assist loop replace the selected rescue target.
+ return !ai.me->IsInCombat();
+}
+}
+
 Unit* PartyBotAI::SelectAttackTarget(Player* pLeader) const
 {
     if (IsInDuel())
@@ -418,6 +490,9 @@ Unit* PartyBotAI::SelectAttackTarget(Player* pLeader) const
         }
     }
 
+    // Small-dungeon tanks protect party targets before self attackers.
+    if(Unit* endangered=DungeonTank::Select(*this))return endangered;
+
     // Who is attacking me.
     for (const auto pAttacker : me->GetAttackers())
     {
@@ -446,6 +521,7 @@ Unit* PartyBotAI::SelectAttackTarget(Player* pLeader) const
 Unit* PartyBotAI::SelectPartyAttackTarget() const
 {
     if(RaidCoordination::Enabled(me) && m_role==ROLE_TANK)return RaidCoordination::TankTarget(*this);
+    if(DungeonTank::Active(*this))return DungeonTank::Select(*this);
     Group* pGroup = me->GetGroup();
     if(!pGroup)return nullptr;
     for (GroupReference* itr = pGroup->GetFirstMember(); itr != nullptr; itr = itr->next())
@@ -1184,6 +1260,8 @@ void PartyBotAI::UpdateAI(uint32 const diff)
     if (me->GetTargetGuid() == me->GetObjectGuid())
         me->ClearTarget();
 
+    if (DungeonTank::Protect(*this))return;
+
     if (!me->IsInCombat())
     {
         if (TryEmergencyHeal()) return;
@@ -1375,7 +1453,7 @@ void PartyBotAI::UpdateInCombatAI()
             }
 
             // Defend party members.
-            if (!pVictim || pVictim->GetVictim() == me)
+            if (!DungeonTank::Active(*this) && (!pVictim || pVictim->GetVictim() == me))
             {
                 if (pVictim = SelectPartyAttackTarget())
                 {
@@ -1385,7 +1463,7 @@ void PartyBotAI::UpdateInCombatAI()
             }
 
             // Taunt target if its attacking someone else.
-            if (pVictim && pVictim->GetVictim() != me)
+            if (!DungeonTank::Active(*this) && pVictim && pVictim->GetVictim() != me)
             {
                 for (const auto& pSpellEntry : m_spellListTaunt)
                 {
