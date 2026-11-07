@@ -15,6 +15,12 @@
 */
 
 #include "PartyBotAI.h"
+#include "PartyBotLootPolicy.h"
+#include "LootMgr.h"
+#include "Packets/Loot.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
+#include "CellImpl.h"
 #include "DungeonTankPolicy.h"
 #include <mutex>
 #include "BotMountPolicy.h"
@@ -406,6 +412,92 @@ Unit* PartyBotAI::GetMarkedTarget(RaidTargetIcon mark) const
         return me->GetMap()->GetUnit(targetGuid);
 
     return nullptr;
+}
+
+namespace DungeonLoot {
+struct State {uint32 touched=0,next=0,started=0;ObjectGuid corpse;std::map<uint64,uint32> tried;};
+std::map<uint64,State> states;std::recursive_mutex mutex;
+bool GroupSafe(Player* p){
+ if(!p||!p->IsAlive()||!p->IsInWorld()||p->IsBeingTeleported()||p->IsInCombat()||p->IsNonMeleeSpellCasted()||p->GetTradeData()||p->GetLootGuid()||p->HasUnitState(UNIT_STATE_NO_FREE_MOVE))return false;
+ for(GroupReference* r=p->GetGroup()->GetFirstMember();r;r=r->next())if(Player* q=r->getSource()){
+  if(!q->IsInWorld()||q->IsBeingTeleported())continue;
+  if(q->GetMap()==p->GetMap()&&(q->IsInCombat()||(q->GetPet()&&q->GetPet()->IsInCombat())))return false;
+ }
+ return true;
+}
+bool SlotsForPersistent(PartyBotAI& ai,Creature* corpse){
+ if(!ai.AllowsPersistentSave())return false;
+ PermissionTypes permission=NONE_PERMISSION;
+ Group* group=ai.me->GetGroup();
+ if(group&&group==corpse->GetGroupLootRecipient()){
+  switch(group->GetLootMethod()){
+   case MASTER_LOOT:permission=MASTER_PERMISSION;break;
+   case FREE_FOR_ALL:permission=ALL_PERMISSION;break;
+   case ROUND_ROBIN:permission=ROUND_ROBIN_PERMISSION;break;
+   default:permission=GROUP_PERMISSION;break;
+  }
+ }
+ WorldPackets::Loot::LootResponse view;LootView(corpse->loot,ai.me,permission).WriteLoot(view);
+ // Follow the same viewer-specific slots and visibility as the native loot
+ // window, including appended quest slots and round-robin ownership.
+ for(auto const& shown:view.items){
+  if(shown.slotType!=LOOT_SLOT_TYPE_ALLOW_LOOT&&shown.slotType!=LOOT_SLOT_TYPE_OWNER)continue;
+  ItemPosCountVec destinations;bool fits=ai.me->CanStoreNewItem(NULL_BAG,NULL_SLOT,destinations,shown.itemId,shown.count)==EQUIP_ERR_OK;
+  if(!PartyBotLootPolicy::TakeItem(true,true,false,fits))continue;
+  WorldPackets::Loot::AutoStoreLootItem take;take.lootSlot=shown.idx;ai.me->GetSession()->HandleAutostoreLootItemOpcode(take);
+ }
+ return true;
+}
+bool Update(PartyBotAI& ai,Player* leader){
+ Player* p=ai.me;
+ if(!ai.m_initialized||!p||!p->IsInWorld()||!p->GetGroup()||!p->GetMap()->IsDungeon()||p->InBattleGround()||p->m_duel||!leader||!leader->IsInWorld()||leader->IsBeingTeleported()||leader->GetMap()!=p->GetMap())return false;
+ std::lock_guard<std::recursive_mutex> lock(mutex);uint32 now=WorldTimer::getMSTime();
+ for(auto it=states.begin();it!=states.end();)if(uint32(now-it->second.touched)>300000)it=states.erase(it);else ++it;
+ auto& state=states[p->GetGUID()];state.touched=now;
+ auto cancel=[&](){
+  if(!state.corpse.IsEmpty()){
+   if(auto point=dynamic_cast<PointMovementGenerator<Player> const*>(p->GetMotionMaster()->GetCurrent()))if(point->GetId()==0x50424c54){p->StopMoving();p->GetMotionMaster()->Clear();p->GetMotionMaster()->MoveIdle();}
+   state.corpse.Clear();
+  }
+ };
+ if(!GroupSafe(p)){cancel();return false;}
+ if(int32(now-state.next)<0)return !state.corpse.IsEmpty();
+ state.next=now+2000;
+ for(auto it=state.tried.begin();it!=state.tried.end();)if(uint32(now-it->second)>120000)it=state.tried.erase(it);else ++it;
+ std::list<Creature*> corpses;MaNGOS::AnyUnitInObjectRangeCheck check(p,25.0f);MaNGOS::CreatureListSearcher<MaNGOS::AnyUnitInObjectRangeCheck> search(corpses,check);Cell::VisitGridObjects(p,search,25.0f);
+ Creature* best=nullptr;float nearest=1000;
+ for(Creature* corpse:corpses){
+  bool actionable=corpse->loot.gold>0||ai.AllowsPersistentSave();
+  if(!PartyBotLootPolicy::Candidate(!corpse->IsAlive(),corpse->IsTappedBy(p),p->IsAllowedToLoot(corpse),!corpse->loot.isLooted(),actionable,p->GetDistance(corpse),leader->GetDistance(corpse)))continue;
+  if(state.tried.count(corpse->GetGUID()))continue;
+  if(!p->IsWithinLOSInMap(corpse))continue;
+  std::list<Unit*> nearby; p->GetEnemyListInRadiusAround(corpse,10.0f,nearby);
+  bool danger=false;for(Unit* e:nearby)if(e->IsAlive()&&p->IsValidAttackTarget(e)&&e->IsVisibleForOrDetect(p,p,false)&&corpse->IsWithinLOSInMap(e)){danger=true;break;}
+  if(danger)continue;
+  float distance=p->GetDistance(corpse);if(distance<nearest){best=corpse;nearest=distance;}
+ }
+ if(!best){cancel();return false;}
+ if(state.corpse!=best->GetObjectGuid()){cancel();state.corpse=best->GetObjectGuid();state.started=now;}
+ if(uint32(now-state.started)>20000){state.tried[best->GetGUID()]=now;cancel();return false;}
+ if(!p->IsWithinDistInMap(best,p->GetMaxLootDistance(best),true,SizeFactor::None)){
+  if(auto point=dynamic_cast<PointMovementGenerator<Player> const*>(p->GetMotionMaster()->GetCurrent()))if(point->GetId()==0x50424c54&&p->IsMoving())return true;
+  PathInfo path(p);path.ExcludeSteepSlopes();
+  if(!path.calculate(best->GetPositionX(),best->GetPositionY(),best->GetPositionZ())||path.getPathType()!=PATHFIND_NORMAL||path.Length()>40||path.getPath().empty()){state.tried[best->GetGUID()]=now;cancel();return false;}
+  auto end=path.getPath().back();if(std::hypot(end.x-best->GetPositionX(),end.y-best->GetPositionY())>2||std::fabs(end.z-best->GetPositionZ())>2){state.tried[best->GetGUID()]=now;cancel();return false;}
+  p->GetMotionMaster()->MovePoint(0x50424c54,best->GetPositionX(),best->GetPositionY(),best->GetPositionZ(),MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);return true;
+ }
+ p->StopMoving();p->SetStandState(UNIT_STAND_STATE_STAND);if(p->IsMounted())p->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
+ ObjectGuid guid=best->GetObjectGuid();WorldPackets::Loot::LootUnit open;open.guid=guid;p->GetSession()->HandleLootOpcode(open);
+ if(p->GetLootGuid()==guid){
+  bool permitted=p->IsAllowedToLoot(best)&&p->GetGroup()==best->GetGroupLootRecipient();
+  // Money has no inventory-capacity dependency; native handler shares it.
+  if(PartyBotLootPolicy::TakeMoney(permitted,best->loot.gold)){NullClientPacket money(CMSG_LOOT_MONEY);p->GetSession()->HandleLootMoneyOpcode(money);}
+  if(permitted&&best->IsInWorld())SlotsForPersistent(ai,best);
+  WorldPackets::Loot::LootRelease close;close.guid=guid;p->GetSession()->HandleLootReleaseOpcode(close);
+  if(ai.AllowsPersistentSave())p->SaveToDB();
+ }
+ state.tried[guid.GetRawValue()]=now;cancel();return true;
+}
 }
 
 namespace DungeonTank {
@@ -1414,6 +1506,8 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         if (me->IsNonMeleeSpellCasted())
             return;
     }
+
+    if(DungeonLoot::Update(*this,pLeader))return;
 
     Unit* pVictim = me->GetVictim();
 
