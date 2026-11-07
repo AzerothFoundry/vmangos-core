@@ -1,0 +1,68 @@
+{
+  "at": "2026-11-07T08:21:19.318311+00:00",
+  "runtime_source": "83eae9f",
+  "binary_sha256": "55bfab3fe5bae66ffda557a7bccdbc1a26630fda683513a01c4121bf17955b1e",
+  "service": {
+    "MainPID": "64545",
+    "NRestarts": "0",
+    "ActiveState": "active"
+  },
+  "task_actors_in_snapshot": 31,
+  "mage_inventory": [
+    {
+      "guid": 91,
+      "phase": "waiting_challenger",
+      "food_item": 22895,
+      "food": 20,
+      "water_item": 8078,
+      "water": 20,
+      "pending": false
+    },
+    {
+      "guid": 51,
+      "phase": "dueling",
+      "food_item": 22895,
+      "food": 20,
+      "water_item": 8078,
+      "water": 18,
+      "pending": false
+    },
+    {
+      "guid": 110,
+      "phase": "duel_preparing",
+      "food_item": 22895,
+      "food": 18,
+      "water_item": 8078,
+      "water": 18,
+      "pending": false
+    }
+  ],
+  "pending_tasks_full_hp_mp": [
+    71,
+    76,
+    83,
+    102,
+    104,
+    114
+  ],
+  "errors": [
+    {
+      "guid": 76,
+      "error": "route_failed"
+    },
+    {
+      "guid": 83,
+      "error": "route_failed"
+    },
+    {
+      "guid": 114,
+      "error": "route_failed"
+    }
+  ],
+  "schema_changes": false,
+  "limits": [
+    "Not every profile is online yet after paced admission",
+    "Existing route_failed/stand_point errors are not counted as supply success",
+    "No manual real-player interruption or full inventory case run this turn"
+  ]
+}
