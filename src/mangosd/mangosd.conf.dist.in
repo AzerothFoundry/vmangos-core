@@ -1054,6 +1054,12 @@ PerformanceLog.SlowPacketBroadcast = 0
 #        Default: 0 (hide values)
 #                 1 (show values)
 #
+#    ShowEnemyBuffs
+#        Allow observers to list hostile unit buffs using the native aura visibility flag.
+#        Changes refresh existing visible units after reload config. No extra aura durations.
+#        Default: 0 (normal 1.12 rules, Detect Magic and GM visibility retained)
+#                 1 (show hostile buffs; does not make unselectable units selectable)
+#
 #    MaxPlayerLevel
 #        Max level that can be reached by a player for experience (in range from 1 to 100).
 #        Change not recommended
@@ -1306,6 +1312,7 @@ LimitPlayTime = 0
 RestrictUnverifiedAccounts = 0
 SkipCinematics = 0
 ShowHealthValues = 0
+ShowEnemyBuffs = 0
 MaxPlayerLevel = 60
 StartPlayerLevel = 1
 StartPlayerMoney = 0

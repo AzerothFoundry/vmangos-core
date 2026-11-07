@@ -211,6 +211,15 @@ void Unit::Update(uint32 update_diff, uint32 p_time)
     if (!IsInWorld())
         return;
 
+    // Config reload must refresh already-visible units in both directions.
+    // Force serialization, without adding/removing a gameplay aura or flag.
+    bool const showEnemyBuffs=sWorld.getConfig(CONFIG_BOOL_SHOW_ENEMY_BUFFS);
+    if (m_showEnemyBuffsSent != showEnemyBuffs)
+    {
+        m_showEnemyBuffsSent=showEnemyBuffs;
+        ForceValuesUpdateAtIndex(UNIT_FIELD_FLAGS);
+    }
+
     // Buffer spell system update time to save on performance when players are updated twice per
     // world update. We do not need to update spells when the interval is only a few ms (~10ms)
     UpdateCooldowns(GetMap()->GetCurrentClockTime());
