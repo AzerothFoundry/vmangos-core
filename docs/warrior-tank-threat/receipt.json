@@ -1,0 +1,30 @@
+{
+  "source": "380ed34",
+  "at": "20261107T153705Z",
+  "backup": "/workspace/vmangos/delivery/mangosd-before-warrior-tank-20261107T153705Z",
+  "binary_sha256": "241a9f1a5e9b295077206c15c588a4daf667915a2af4784653c1175d41d4c42f",
+  "service": {
+    "MainPID": "985847",
+    "NRestarts": "0",
+    "ActiveState": "active"
+  },
+  "running_binary_sha256": "241a9f1a5e9b295077206c15c588a4daf667915a2af4784653c1175d41d4c42f",
+  "verified_at": "2026-11-07T15:37:50.346754+00:00",
+  "full_release_build": "PASS",
+  "policy_tests": [
+    "warrior_tank_policy_test PASS",
+    "dungeon_tank_policy_test PASS",
+    "mc_bot_policy_test PASS",
+    "raid_coordination_test PASS"
+  ],
+  "independent_review": "PASS incl sunder encounter gates",
+  "actual_dungeon_combat_e2e_verified": false,
+  "schema_changes": false,
+  "client_changes": false,
+  "real_character_changed": false,
+  "listeners": {
+    "192.168.3.15:3724": true,
+    "192.168.3.15:8085": true,
+    "127.0.0.1:7878": true
+  }
+}
