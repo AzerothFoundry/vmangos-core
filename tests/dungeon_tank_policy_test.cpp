@@ -3,6 +3,8 @@
 #include <limits>
 #include <iostream>
 int main(){using namespace DungeonTankPolicy;
+ assert(AoeReady(3,false,true));assert(AoeReady(5,false,true));assert(!AoeReady(2,false,true));
+ assert(!AoeReady(3,true,true));assert(!AoeReady(3,false,false));
  assert(Assistable(true,true,true,true,true,true));
  assert(!Assistable(true,false,true,true,true,true)); // Never let DPS pull a selected idle mob.
  assert(!Assistable(true,true,false,true,true,true)); // No unrelated fight.

@@ -293,14 +293,32 @@ bool PartyBotAI::ShouldAutoRevive() const
     return alivePlayerNearby;
 }
 
+namespace DungeonTank {
+bool Scene(PartyBotAI const& ai);
+bool AreaSafe(PartyBotAI const& ai,Unit const* center,SpellEntry const* spell,float forcedRadius=0,float const* ground=nullptr);
+bool GuardAoe(PartyBotAI& ai);
+bool TryAoe(PartyBotAI& ai);
+}
+
 bool PartyBotAI::CanTryToCastSpell(Unit const* pTarget, SpellEntry const* pSpellEntry) const
 {
     if (!McBotTactics::AllowSpell(*this,pTarget,pSpellEntry) || !RaidCoordination::AllowDamage(*this,pTarget,pSpellEntry)) return false;
     if (!CombatBotBaseAI::CanTryToCastSpell(pTarget, pSpellEntry))
         return false;
 
+    if(DungeonTank::Scene(*this)&&(m_role==ROLE_MELEE_DPS||m_role==ROLE_RANGE_DPS)){
+        // Some multi-target attacks are self buffs, chains or next-swing
+        // actions, so the generic hostile-AOE classification is insufficient.
+        bool chain=(me->GetClass()==CLASS_SHAMAN&&pSpellEntry==m_spells.shaman.pChainLightning)||(me->GetClass()==CLASS_HUNTER&&pSpellEntry==m_spells.hunter.pMultiShot);
+        float radius=chain?30.0f:8.0f;
+        bool multi=chain||(me->GetClass()==CLASS_ROGUE&&pSpellEntry==m_spells.rogue.pBladeFlurry)||(me->GetClass()==CLASS_WARRIOR&&pSpellEntry==m_spells.warrior.pCleave)||(me->GetClass()==CLASS_PRIEST&&pSpellEntry==m_spells.priest.pHolyNova);
+        if(multi)return DungeonTank::AreaSafe(*this,pTarget,pSpellEntry,radius);
+    }
+
     if (pSpellEntry->IsAreaOfEffectSpell() && !pSpellEntry->IsPositiveSpell() && !IsInDuel())
     {
+        if(DungeonTank::Scene(*this)&&(m_role==ROLE_MELEE_DPS||m_role==ROLE_RANGE_DPS))
+            return DungeonTank::AreaSafe(*this,pTarget,pSpellEntry);
         for(auto mark:m_marksToCC)if(Unit* controlled=GetMarkedTarget(mark))
             if(controlled->IsAlive() && pTarget && controlled->IsWithinDistInMap(pTarget,30.0f))return false;
 
@@ -403,6 +421,69 @@ bool Tank(Player* p){
  if(!p)return false;
  if(auto* ai=dynamic_cast<PartyBotAI*>(p->AI()))return ai->GetRole()==ROLE_TANK;
  return p->GetGroup()&&(p->GetObjectGuid()==p->GetGroup()->GetMainTankGuid()||PartyPreset::PreferredRole(p)==ROLE_TANK);
+}
+bool AreaSafe(PartyBotAI const& ai,Unit const* center,SpellEntry const* spell,float forcedRadius,float const* ground){
+ if(!Scene(ai)||!center||!spell||center->GetMap()!=ai.me->GetMap())return false;
+ float radius=forcedRadius;
+ for(unsigned i=0;i<3;++i)if(spell->EffectRadiusIndex[i])radius=std::max(radius,Spells::GetSpellRadius(sSpellRadiusStore.LookupEntry(spell->EffectRadiusIndex[i])));
+ if(radius<=0)radius=10.0f;
+ unsigned held=0;bool unsafe=false,threatSafe=true;std::list<Unit*> nearby;
+ float x=ground?ground[0]:center->GetPositionX(),y=ground?ground[1]:center->GetPositionY(),z=ground?ground[2]:center->GetPositionZ();
+ float search=ground?std::min(100.0f,ai.me->GetDistance(x,y,z)+radius):radius;
+ ai.me->GetEnemyListInRadiusAround(ground?static_cast<Unit const*>(ai.me):center,search,nearby);
+ for(Unit* enemy:nearby){
+  if(enemy&&!enemy->IsWithinDist3d(x,y,z,radius))continue;
+  if(!enemy||!enemy->IsAlive()||enemy->GetTypeId()!=TYPEID_UNIT||enemy->GetCharmerOrOwnerPlayerOrPlayerItself())continue;
+  if(!enemy->IsVisibleForOrDetect(ai.me,ai.me,false)||!ai.me->GetMap()->isInLineOfSight(x,y,z+1.0f,enemy->GetPositionX(),enemy->GetPositionY(),enemy->GetPositionZ()+1.0f,true))continue;
+  Unit* victim=enemy->GetVictim();Player* tank=victim?victim->ToPlayer():nullptr;
+  bool controlled=enemy->HasBreakableByDamageCrowdControlAura();
+  for(auto mark:ai.m_marksToCC)if(enemy->GetObjectGuid()==ai.me->GetGroup()->GetTargetWithIcon(mark))controlled=true;
+  bool heldByTank=tank&&tank->IsInWorld()&&!tank->IsBeingTeleported()&&tank->GetGroup()==ai.me->GetGroup()&&Tank(tank);
+  if(controlled||!enemy->IsInCombat()||!heldByTank){unsafe=true;continue;}
+  if(!ai.IsValidHostileTarget(enemy))continue;
+  ++held;
+  if(enemy->CanHaveThreatList()){
+   float tankThreat=enemy->GetThreatManager().getThreat(tank),mine=enemy->GetThreatManager().getThreat(ai.me);
+   if(tankThreat<=0||mine>=tankThreat*0.8f)threatSafe=false;
+  }
+ }
+ return DungeonTankPolicy::AoeReady(held,unsafe,threatSafe);
+}
+bool GuardAoe(PartyBotAI& ai){
+ if(!Scene(ai)||(ai.GetRole()!=ROLE_MELEE_DPS&&ai.GetRole()!=ROLE_RANGE_DPS))return false;
+ for(auto slot:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})if(Spell* cast=ai.me->GetCurrentSpell(slot)){
+  auto spell=cast->m_spellInfo;
+  bool channel=(ai.me->GetClass()==CLASS_MAGE&&spell==ai.m_spells.mage.pBlizzard)||(ai.me->GetClass()==CLASS_WARLOCK&&spell==ai.m_spells.warlock.pRainOfFire)||(ai.me->GetClass()==CLASS_HUNTER&&spell==ai.m_spells.hunter.pVolley)||(ai.me->GetClass()==CLASS_DRUID&&spell==ai.m_spells.druid.pHurricane);
+  if(!channel)continue;
+  float location[3];float const* ground=nullptr;
+  if(cast->m_targets.m_targetMask&TARGET_FLAG_DEST_LOCATION){cast->m_targets.getDestination(location[0],location[1],location[2]);ground=location;}
+  Unit* center=cast->m_targets.getUnitTarget();if(!center)center=ai.me->GetVictim();if(!center)center=ai.me;
+  if(!AreaSafe(ai,center,spell,0,ground)){ai.me->InterruptSpell(slot,true);return true;}
+ }
+ return false;
+}
+bool TryAoe(PartyBotAI& ai){
+ if(!Scene(ai)||(ai.GetRole()!=ROLE_MELEE_DPS&&ai.GetRole()!=ROLE_RANGE_DPS)||!ai.me->IsInCombat()||ai.me->IsNonMeleeSpellCasted())return false;
+ Unit* victim=ai.me->GetVictim();if(!victim||!ai.IsValidHostileTarget(victim))return false;
+ // Let the class's existing interrupt/defensive decisions handle live casts.
+ if(victim->IsNonMeleeSpellCasted())return false;
+ auto cast=[&](SpellEntry const* spell,bool self,float radius=0.0f){
+  Unit* center=self?static_cast<Unit*>(ai.me):victim;
+  if(!spell||!AreaSafe(ai,center,spell,radius)||!ai.CanTryToCastSpell(center,spell))return false;
+  return ai.DoCastSpell(center,spell)==SPELL_CAST_OK;
+ };
+ switch(ai.me->GetClass()){
+  case CLASS_MAGE:return cast(ai.m_spells.mage.pBlizzard,false)||cast(ai.m_spells.mage.pArcaneExplosion,true);
+  case CLASS_WARLOCK:return cast(ai.m_spells.warlock.pRainOfFire,false);
+  case CLASS_HUNTER:return cast(ai.m_spells.hunter.pVolley,false);
+  case CLASS_DRUID:return cast(ai.m_spells.druid.pHurricane,false);
+  case CLASS_PALADIN:return cast(ai.m_spells.paladin.pConsecration,true);
+  case CLASS_SHAMAN:return cast(ai.m_spells.shaman.pChainLightning,false,30.0f);
+  case CLASS_WARRIOR:return cast(ai.m_spells.warrior.pWhirlwind,true)||(!ai.me->GetCurrentSpell(CURRENT_MELEE_SPELL)&&cast(ai.m_spells.warrior.pCleave,false,8.0f));
+  case CLASS_ROGUE:return cast(ai.m_spells.rogue.pBladeFlurry,true,8.0f);
+  case CLASS_PRIEST:return !ai.me->HasAura(15473)&&cast(ai.m_spells.priest.pHolyNova,true);
+  default:return false;
+ }
 }
 Unit* AssistTarget(PartyBotAI const& ai){
  if(!Scene(ai)||(ai.GetRole()!=ROLE_MELEE_DPS&&ai.GetRole()!=ROLE_RANGE_DPS))return nullptr;
@@ -1241,6 +1322,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         if(Pet* pet=me->GetPet()){pet->AttackStop();pet->GetMotionMaster()->MoveFollow(me,2.0f,0.0f);}
     }
     if(me->GetTradeData())m_isBuffing=false;
+    if(DungeonTank::GuardAoe(*this))return;
     if(PartyBotServices::Update(*this))return;
 
     if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
@@ -1506,6 +1588,8 @@ void PartyBotAI::UpdateInCombatAI()
 
     if (CheckForDispelTargets())
         return;
+
+    if(DungeonTank::TryAoe(*this))return;
 
     switch (me->GetClass())
     {
