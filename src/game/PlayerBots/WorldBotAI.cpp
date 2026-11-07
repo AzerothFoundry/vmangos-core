@@ -21,6 +21,7 @@
 #include "World.h"
 #include "Utilities/Random.h"
 #include "Map.h"
+#include "MapManager.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "CellImpl.h"
@@ -155,6 +156,43 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
  if(!m_profile.accountId || !m_profile.createdAt || session->GetAccountId()!=m_profile.accountId || sAccountMgr.GetSecurity(m_profile.accountId)!=SEC_PLAYER)return false;
  std::unique_ptr<QueryResult> identity(CharacterDatabase.PQuery("SELECT account,create_time FROM characters WHERE guid=%u",m_profile.characterGuid));
  if(!identity || identity->Fetch()[0].GetUInt32()!=m_profile.accountId || identity->Fetch()[1].GetUInt64()!=m_profile.createdAt)return false;
+ // Validate persistent gate actors before native login: no live cross-map
+ // teleport, and never reuse a center Z for a different random XY.
+ if(m_profile.purpose=="city_duel"){
+  std::unique_ptr<QueryResult> pos(CharacterDatabase.PQuery("SELECT map,position_x,position_y,position_z,(SELECT COUNT(*) FROM group_member WHERE memberGuid=%u) FROM characters WHERE guid=%u",m_profile.characterGuid,m_profile.characterGuid));
+  if(!pos)return false;
+  Field* fields=pos->Fetch();
+  // A persistent companion belonging to a group must keep its saved location.
+  if(!fields[4].GetUInt32()){
+   Map* map=sMapMgr.FindMap(m_profile.map);
+   if(!map){m_activity="city_spawn_map_unavailable";return false;}
+   float radius=std::min(m_profile.radius,40.0f);
+   float anchorZ=map->GetHeight(m_profile.x,m_profile.y,m_profile.z+6.0f,true,12.0f);
+   if(!std::isfinite(anchorZ)||std::fabs(anchorZ-m_profile.z)>6.0f){m_activity="city_spawn_anchor_invalid";return false;}
+   auto valid=[&](float x,float y,float z){
+    if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z)||std::hypot(x-m_profile.x,y-m_profile.y)>radius)return false;
+    float ground=map->GetHeight(x,y,z+6.0f,true,12.0f);
+    if(!std::isfinite(ground)||std::fabs(ground-z)>0.5f)return false;
+    float endX=x,endY=y,endZ=z;
+    if(!map->GetWalkHitPosition(nullptr,m_profile.x,m_profile.y,anchorZ,endX,endY,endZ,NAV_GROUND,6.0f,false))return false;
+    if(std::hypot(endX-x,endY-y)>0.75f||std::fabs(endZ-z)>1.0f)return false;
+    return map->isInLineOfSight(x,y,z+0.5f,x,y,z+2.5f,true,false);
+   };
+   float x=fields[1].GetFloat(),y=fields[2].GetFloat(),z=fields[3].GetFloat();
+   if(fields[0].GetUInt32()!=m_profile.map||!valid(x,y,z)){
+    bool found=false;
+    for(unsigned attempt=0;attempt<24&&!found;++attempt){
+     x=m_profile.x;y=m_profile.y;z=anchorZ;
+     if(!map->GetWalkRandomPosition(nullptr,x,y,z,radius,NAV_GROUND))continue;
+     z=map->GetHeight(x,y,z+6.0f,true,12.0f);
+     found=valid(x,y,z);
+    }
+    if(!found){m_activity="city_spawn_no_valid_ground";return false;}
+    if(!CharacterDatabase.DirectPExecute("UPDATE characters SET map=%u,position_x=%.6f,position_y=%.6f,position_z=%.6f WHERE guid=%u AND account=%u AND create_time=%llu",m_profile.map,x,y,z,m_profile.characterGuid,m_profile.accountId,(unsigned long long)m_profile.createdAt))return false;
+    sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"[WorldBot] gate spawn validated guid=%u map=%u xyz=%.3f,%.3f,%.3f",m_profile.characterGuid,m_profile.map,x,y,z);
+   }
+  }
+ }
  session->LoginPlayer(entry->playerGUID);return true;
 }
 bool WorldBotAI::Navigate(float x,float y,float z){
