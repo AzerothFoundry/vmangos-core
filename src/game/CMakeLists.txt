@@ -200,6 +200,7 @@ set (game_SRCS
     PlayerBots/PartyBotAI.cpp
     PlayerBots/PartyBotPreset.cpp
     PlayerBots/WorldBotAI.cpp
+    PlayerBots/WorldBotPKTask.cpp
     PlayerBots/WorldBotManager.cpp
     PlayerBots/WorldBotModes.cpp
     PlayerBots/PartyBotServices.cpp

@@ -52,7 +52,7 @@ bool Packet(PartyBotAI& ai,WorldPacket const& packet){
  return false;
 }
 bool Update(WorldBotAI& ai,uint32 /*diff*/){
- if(!ai.me)return false;
+ if(!ai.me||!ai.me->IsInWorld()||ai.me->IsBeingTeleported())return false;
  if(!ai.me->m_duel)returning.erase(ai.me->GetGUIDLow());
  // Native duel arbiter is authoritative, not a guessed fixed city center.
  // Return before the core 75yd warning; do not teleport or change its 10s timeout.
@@ -84,6 +84,7 @@ bool Update(WorldBotAI& ai,uint32 /*diff*/){
    }
  auto it=pending.find(ai.me->GetGUID());
  if(it==pending.end()){
+  if(ai.PKTaskEnabled())return false;
   if(ai.NeedsService())return false;
   auto arena=arenas.find(ai.me->GetGUIDLow());if(arena==arenas.end()||Detect(ai.me)!=Mode::City||!Recovered(ai.me))return false;
   auto& a=arena->second;uint32 now=WorldTimer::getMSTime();if((a.playerReservedUntil&&int32(now-a.playerReservedUntil)<0)||int32(now-a.next)<0)return false;a.next=now+30000;
@@ -107,6 +108,7 @@ bool Update(WorldBotAI& ai,uint32 /*diff*/){
  Player* opponent=ai.me->m_duel->opponent;
  bool opponentReady=opponent&&opponent->IsAlive()&&opponent->IsInWorld()&&opponent->GetMap()==ai.me->GetMap()&&!opponent->IsBeingTeleported()&&!opponent->IsTaxiFlying()&&!opponent->IsInCombat();
  if(opponentReady&&opponent->IsBot())opponentReady=Recovered(opponent);
+ if(ai.PKTaskEnabled()&&!ai.PKTaskReady())ready=false;
  if(ready&&Recovered(ai.me)&&opponentReady){
   auto data=std::make_unique<WorldPackets::Duel::DuelAccepted>();data->playerGuid=ai.me->GetObjectGuid();ai.me->GetSession()->QueuePacket(std::move(data));it->second.answered=true;return true;
  }

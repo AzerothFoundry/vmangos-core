@@ -158,7 +158,7 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
  if(!identity || identity->Fetch()[0].GetUInt32()!=m_profile.accountId || identity->Fetch()[1].GetUInt64()!=m_profile.createdAt)return false;
  // Validate persistent gate actors before native login: no live cross-map
  // teleport, and never reuse a center Z for a different random XY.
- if(m_profile.purpose=="city_duel"){
+ if(m_profile.purpose=="city_duel"&&!PKTaskEnabled()){
   std::unique_ptr<QueryResult> pos(CharacterDatabase.PQuery("SELECT map,position_x,position_y,position_z,(SELECT COUNT(*) FROM group_member WHERE member_guid=%u) FROM characters WHERE guid=%u",m_profile.characterGuid,m_profile.characterGuid));
   if(!pos)return false;
   Field* fields=pos->Fetch();
@@ -285,14 +285,14 @@ uint32 WorldBotAI::TalentPointsReport() const {
  uint32 points=0;for(auto const& row:ranks)points+=row.second;return points;
 }
 bool WorldBotAI::NeedsPracticeSupplies() const {
- return me&&me->GetLevel()==60&&m_profile.gearId&&(me->GetItemCount(8952,false)<3||(me->GetMaxPower(POWER_MANA)>0&&me->GetItemCount(8766,false)<3));
+ return me&&me->GetLevel()==60&&m_profile.gearId&&(me->GetItemCount(PKFoodItem(),false)<3||(me->GetMaxPower(POWER_MANA)>0&&me->GetItemCount(8766,false)<3));
 }
 bool WorldBotAI::HasRationAura() const {
- for(uint32 item:{8952u,8766u})if(auto proto=sObjectMgr.GetItemPrototype(item))for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId&&me->HasAura(row.SpellId))return true;
+ for(uint32 item:{PKFoodItem(),8766u})if(auto proto=sObjectMgr.GetItemPrototype(item))for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId&&me->HasAura(row.SpellId))return true;
  return false;
 }
 void WorldBotAI::StopRationAuras(){
- for(uint32 item:{8952u,8766u})if(auto proto=sObjectMgr.GetItemPrototype(item))for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId)me->RemoveAurasDueToSpell(row.SpellId);
+ for(uint32 item:{PKFoodItem(),8766u})if(auto proto=sObjectMgr.GetItemPrototype(item))for(auto const& row:proto->Spells)if(row.SpellTrigger==ITEM_SPELLTRIGGER_ON_USE&&row.SpellId)me->RemoveAurasDueToSpell(row.SpellId);
  me->SetStandState(UNIT_STAND_STATE_STAND);
 }
 bool WorldBotAI::RecoverWithRations(){
@@ -304,7 +304,7 @@ bool WorldBotAI::RecoverWithRations(){
  if(anyAura){me->StopMoving();me->SetStandState(UNIT_STAND_STATE_SIT);}
  uint32 now=WorldTimer::getMSTime();if(m_rationUseAt&&uint32(now-m_rationUseAt)<2500)return anyAura;
  bool recovering=anyAura;
- for(auto wanted:std::vector<std::pair<uint32,bool>>{{8766,water},{8952,food}}){if(!wanted.second)continue;
+ for(auto wanted:std::vector<std::pair<uint32,bool>>{{8766,water},{PKFoodItem(),food}}){if(!wanted.second)continue;
   Item* item=nullptr;
   for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END&&!item;++slot){auto found=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);if(found&&found->GetEntry()==wanted.first)item=found;}
   for(uint8 bag=INVENTORY_SLOT_BAG_START;bag<INVENTORY_SLOT_BAG_END&&!item;++bag)if(auto container=dynamic_cast<Bag*>(me->GetItemByPos(INVENTORY_SLOT_BAG_0,bag)))for(uint8 slot=0;slot<container->GetBagSize();++slot){auto found=container->GetItemByPos(slot);if(found&&found->GetEntry()==wanted.first){item=found;break;}}
@@ -315,7 +315,7 @@ bool WorldBotAI::RecoverWithRations(){
   if(!use||me->CanUseItem(item)!=EQUIP_ERR_OK||!me->IsSpellReady(use)||me->HasGCD(use))continue;
   me->StopMoving();me->SetStandState(UNIT_STAND_STATE_SIT);SpellCastTargets targets;targets.setUnitTarget(me);m_rationUseAt=now;me->CastItemUseSpell(item,targets);m_activity="native_ration_use_attempt";return true;
  }
- m_activity=me->GetItemCount(8952,false)==0||(water&&me->GetItemCount(8766,false)==0)?"needs_native_practice_rations":"native_ration_recovering";return recovering;
+ m_activity=me->GetItemCount(PKFoodItem(),false)==0||(water&&me->GetItemCount(8766,false)==0)?"needs_native_practice_rations":"native_ration_recovering";return recovering;
 }
 bool WorldBotAI::NativePracticeBuff(){
  uint32 now=WorldTimer::getMSTime();if(m_practiceBuffAt&&uint32(now-m_practiceBuffAt)<2000)return true;
@@ -326,7 +326,7 @@ bool WorldBotAI::NativePracticeBuff(){
   if(Pet* pet=me->GetPet()){if(!pet->IsAlive()&&cast(pet,982))return true;}
   else if(!m_practiceBuffTried.count(883)){auto spell=sSpellMgr.GetSpellEntry(883);if(spell&&me->HasGCD(spell))return true;m_practiceBuffTried.insert(883);if(cast(me,883))return true;}
  }
- if(me->GetClass()==CLASS_WARLOCK&&!me->GetPet()){
+ if(me->GetClass()==CLASS_WARLOCK&&(!me->GetPet()||!me->GetPet()->IsAlive())){
   for(uint32 id:{691u,697u,712u,688u})if(me->HasSpell(id)&&!m_practiceBuffTried.count(id)){auto spell=sSpellMgr.GetSpellEntry(id);if(spell&&me->HasGCD(spell))return true;m_practiceBuffTried.insert(id);if(cast(me,id))return true;break;}
  }
  std::vector<uint32> roots;
@@ -383,6 +383,7 @@ bool WorldBotAI::PrepareDuel(){
  }
  m_duelPrepDone=true;
  bool recovered=me->GetHealthPercent()>=99&&(me->GetMaxPower(POWER_MANA)==0||me->GetPowerPercent(POWER_MANA)>=95)&&(!me->GetPet()||(me->GetPet()->IsAlive()&&me->GetPet()->GetHealthPercent()>=95));
+ if(PKTaskEnabled())recovered=me->GetHealth()==me->GetMaxHealth()&&(me->GetMaxPower(POWER_MANA)==0||me->GetPower(POWER_MANA)==me->GetMaxPower(POWER_MANA))&&(!me->GetPet()||(me->GetPet()->IsAlive()&&me->GetPet()->GetHealth()==me->GetPet()->GetMaxHealth()));
  if(!recovered){
   // Consume real owned food/water via native item use; missing supplies remain observable.
   if(!RecoverWithRations()){me->StopMoving();me->SetStandState(UNIT_STAND_STATE_SIT);m_activity="duel_pet_or_natural_recovery";}
@@ -614,7 +615,7 @@ bool WorldBotAI::ServiceNearby(){
   if(npc->GetEntry()==m_serviceEntry){auto const* info=npc->GetCreatureInfo();m_serviceObservation.at=WorldTimer::getMSTime();m_serviceObservation.entry=npc->GetEntry();m_serviceObservation.flags=npc->GetUInt32Value(UNIT_NPC_FLAGS);m_serviceObservation.trainerType=info->trainer_type;m_serviceObservation.trainerClass=info->trainer_class;m_serviceObservation.faction=npc->GetFactionTemplateId();m_serviceObservation.distance=me->GetDistance(npc);m_serviceObservation.alive=npc->IsAlive();m_serviceObservation.friendly=npc->IsFriendlyTo(me);m_serviceObservation.los=me->IsWithinLOSInMap(npc);m_serviceObservation.trainerCompatible=false;m_serviceObservation.affordable=0;}
   if(!npc->IsAlive() || !npc->IsFriendlyTo(me))continue;
   if(NeedsPracticeSupplies()&&npc->IsVendor()&&me->GetNPCIfCanInteractWith(npc->GetObjectGuid(),UNIT_NPC_FLAG_VENDOR)){
-   for(uint32 item:{8952u,8766u}){if(item==8766&&me->GetMaxPower(POWER_MANA)==0)continue;
+   for(uint32 item:{PKFoodItem(),8766u}){if(item==8766&&me->GetMaxPower(POWER_MANA)==0)continue;
     uint32 before=me->GetItemCount(item,false);if(before>=20)continue;auto proto=sObjectMgr.GetItemPrototype(item);if(!proto||!proto->BuyCount)continue;
     bool sold=false;for(VendorItemData const* list:{npc->GetVendorItems(),npc->GetVendorTemplateItems()})if(list)for(auto row:list->m_items)if(row->item==item)sold=true;
     if(!sold)continue;
@@ -689,6 +690,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  PlayerBotAI::UpdateAI(diff);
  if(m_routeHearthPending&&TryRouteHearth())return;
  m_tick+=diff;m_save+=diff;m_service+=diff;m_roam+=diff;m_fastElapsed+=diff;
+ if(UpdatePKTask(diff))return;
  if(MaintainWorldPvp(diff))return;
  if(me->IsAlive()&&IsInDuel()&&me->m_duel->startTime&&WorldBotModes::Update(*this,diff))return;
  if(me->IsAlive()&&IsInDuel()&&me->m_duel->opponent&&!me->GetVictim())AttackStart(me->m_duel->opponent);

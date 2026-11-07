@@ -1,0 +1,222 @@
+#include "WorldBotAI.h"
+#include "WorldBotModes.h"
+#include "WorldBotPopulation.h"
+#include "Player.h"
+#include "Pet.h"
+#include "Group.h"
+#include "Map.h"
+#include "PathFinder.h"
+#include "MotionMaster.h"
+#include "ObjectAccessor.h"
+#include "ObjectMgr.h"
+#include "SpellMgr.h"
+#include "PlayerBotMgr.h"
+#include "Config/Config.h"
+#include "Timer.h"
+#include "Log.h"
+#include "Utilities/Random.h"
+#include <nlohmann/json.hpp>
+#include <fstream>
+#include <algorithm>
+#include <stdexcept>
+#include <vector>
+#include <ctime>
+#include <mutex>
+#include <map>
+#include <cmath>
+#include <cstdio>
+#include <sys/stat.h>
+#include <cerrno>
+using PKJson=nlohmann::json;
+namespace {
+struct Site {uint32 map=0,vendor=0,food=8952;float x=0,y=0,z=0,radius=40,innX=0,innY=0,innZ=0;};
+struct Settings {bool enabled=false;uint32 seconds=3600;float nearby=250;Site horde,alliance;std::map<uint32,std::vector<uint32>> cooldowns;std::vector<std::string> profiles;};
+Settings SettingsNow(){
+ static Settings cached;static uint32 checked=0;static bool loaded=false;static std::mutex mutex;
+ std::lock_guard<std::mutex> guard(mutex);uint32 now=WorldTimer::getMSTime();if(loaded&&uint32(now-checked)<5000)return cached;checked=now;loaded=true;
+ try{
+  std::ifstream file(sConfig.GetStringDefault("WorldBot.PKTaskFile","/workspace/vmangos/_install/etc/world-bot-pk-tasks.json"));if(!file){cached.enabled=false;return cached;}
+  PKJson j;file>>j;Settings next;if(j.at("schema_version").get<unsigned>()!=1)throw std::runtime_error("PK task schema");
+  next.enabled=j.at("enabled").get<bool>();next.seconds=j.value("duration_seconds",3600u);next.nearby=j.value("nearby_distance",250.0f);
+  if(next.seconds<60||next.seconds>86400||!std::isfinite(next.nearby)||next.nearby<40||next.nearby>1000)throw std::runtime_error("PK task limits");
+  auto site=[](PKJson const& j){Site s;s.map=j.at("map");s.vendor=j.at("vendor");s.food=j.at("food");auto gate=j.at("gate");auto inn=j.at("inn");s.x=gate.at(0);s.y=gate.at(1);s.z=gate.at(2);s.innX=inn.at(0);s.innY=inn.at(1);s.innZ=inn.at(2);s.radius=j.value("radius",40.0f);
+   if(s.map>1||!s.vendor||(s.food!=8952&&s.food!=8950)||s.radius<10||s.radius>80||!MaNGOS::IsValidMapCoord(s.x,s.y,s.z)||!MaNGOS::IsValidMapCoord(s.innX,s.innY,s.innZ))throw std::runtime_error("PK site invalid");
+   return s;};
+  next.horde=site(j.at("horde"));next.alliance=site(j.at("alliance"));
+  if(next.horde.map!=1||next.alliance.map!=0)throw std::runtime_error("PK faction map invalid");
+  if(j.count("key_cooldowns"))for(auto it=j["key_cooldowns"].begin();it!=j["key_cooldowns"].end();++it){auto cls=std::stoul(it.key());auto spells=it.value().get<std::vector<uint32>>();if(cls>11||spells.size()>16)throw std::runtime_error("PK cooldown list invalid");next.cooldowns[cls]=spells;}
+  next.profiles=j.value("profile_ids",std::vector<std::string>{});
+  cached=next;
+ }catch(std::exception const& e){cached.enabled=false;sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotPK] config rejected: %s",e.what());}
+ return cached;
+}
+std::string StateDir(){return "/workspace/vmangos/run/world-bot-pk-tasks";}
+std::string StateFile(WorldBotProfile const& p){return StateDir()+"/"+std::to_string(p.characterGuid)+"-"+std::to_string(p.accountId)+"-"+std::to_string(p.createdAt)+".json";}
+struct Lease {uint32 owner=0,peer=0,until=0;};std::map<uint32,Lease> leases;std::mutex leaseMutex,eventMutex;
+Lease LeaseFor(uint32 guid){std::lock_guard<std::mutex> lock(leaseMutex);auto it=leases.find(guid);if(it==leases.end())return {};if(int32(WorldTimer::getMSTime()-it->second.until)>=0){leases.erase(it);return {};}return it->second;}
+void Release(uint32 guid){std::lock_guard<std::mutex> lock(leaseMutex);auto it=leases.find(guid);if(it==leases.end())return;Lease l=it->second;for(uint32 id:{l.owner,l.peer}){auto p=leases.find(id);if(p!=leases.end()&&p->second.owner==l.owner&&p->second.peer==l.peer&&p->second.until==l.until)leases.erase(p);}}
+bool Reserve(uint32 owner,uint32 peer){std::lock_guard<std::mutex> lock(leaseMutex);uint32 now=WorldTimer::getMSTime();for(uint32 id:{owner,peer}){auto it=leases.find(id);if(it!=leases.end()&&int32(now-it->second.until)<0)return false;}Lease l{owner,peer,now+30000};leases[owner]=leases[peer]=l;return true;}
+bool Protected(Player* p){
+ if(!p||!p->IsInWorld()||!p->IsAlive()||p->InBattleGround()||p->InBattleGroundQueue()||p->IsTaxiFlying()||p->GetTransport()||p->GetTradeData())return true;
+ if(p->GetMap()->IsDungeon())return true;
+ if(Group* group=p->GetGroup())for(auto const& m:group->GetMemberSlots()){Player* other=ObjectAccessor::FindPlayer(m.guid);if(!other||!other->IsBot())return true;}
+ return false;
+}
+bool Full(Player* p){return p&&p->GetHealth()==p->GetMaxHealth()&&(p->GetMaxPower(POWER_MANA)==0||p->GetPower(POWER_MANA)==p->GetMaxPower(POWER_MANA))&&(!p->GetPet()||(p->GetPet()->IsAlive()&&p->GetPet()->GetHealth()==p->GetPet()->GetMaxHealth()));}
+bool DuelArea(Player* p){auto a=AreaEntry::GetById(p->GetAreaId());return a&&(a->Flags&AREA_FLAG_DUEL);}
+}
+bool WorldBotAI::PKTaskEnabled() const {auto c=SettingsNow();return m_profile.purpose=="city_duel"&&c.enabled&&(c.profiles.empty()||std::find(c.profiles.begin(),c.profiles.end(),m_profile.id)!=c.profiles.end());}
+uint32 WorldBotAI::PKFoodItem() const {return me&&PKTaskEnabled()?(me->GetTeam()==ALLIANCE?SettingsNow().alliance.food:SettingsNow().horde.food):8952;}
+bool WorldBotAI::PKTaskCanChallenge() const {return PKTaskEnabled()&&m_pkTask.loaded&&m_pkTask.valid&&m_pkTask.arrived&&m_pkTask.remaining>0&&!m_pkTask.rest&&m_pkTask.prepared&&m_pkTask.phase!="supply_travel";}
+bool WorldBotAI::PKTaskReady(){
+ m_pkTask.blockSpell=0;if(!me||!Full(me)||me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))return false;
+ auto cfg=SettingsNow();for(uint32 root:cfg.cooldowns[me->GetClass()])for(auto const& known:me->GetSpellMap()){
+  if(known.second.state==PLAYERSPELL_REMOVED||known.second.disabled)continue;
+  uint32 first=sSpellMgr.GetFirstSpellInChain(known.first);if((first?first:known.first)!=root)continue;
+  auto spell=sSpellMgr.GetSpellEntry(known.first);if(spell&&!me->IsSpellReady(spell)){m_pkTask.blockSpell=known.first;return false;}
+ }
+ return true;
+}
+std::string WorldBotAI::PKTaskReport() const {
+ if(!PKTaskEnabled())return "{\"enabled\":false}";
+ return PKJson{{"enabled",true},{"type","city_pk"},{"phase",m_pkTask.phase},{"sequence",m_pkTask.sequence},{"remaining_seconds",m_pkTask.remaining/1000},{"arrived",m_pkTask.arrived},{"entry_used",m_pkTask.entryUsed},{"transfer_pending",m_pkTask.transferPending},{"transfer_attempts",m_pkTask.transferAttempts},{"failed_tasks",m_pkTask.failures},{"failed",m_pkTask.failed},{"target",m_pkTask.target},{"blocking_spell",m_pkTask.blockSpell},{"completed_tasks",m_pkTask.completed},{"duels",m_pkTask.duels},{"invitations",m_pkTask.attempts},{"route_failures",m_pkTask.routeFailures},{"error",m_pkTask.error}}.dump();
+}
+void WorldBotAI::PKTaskEvent(char const* event,uint32 target){
+ std::lock_guard<std::mutex> lock(eventMutex);std::string path="/workspace/vmangos/run/world-bot-pk-events.jsonl";struct stat st{};if(!stat(path.c_str(),&st)&&st.st_size>8*1024*1024)std::rename(path.c_str(),(path+".1").c_str());
+ std::ofstream file(path,std::ios::app);file<<PKJson{{"at",uint64(time(nullptr))},{"guid",m_profile.characterGuid},{"sequence",m_pkTask.sequence},{"event",event},{"target",target},{"remaining_seconds",m_pkTask.remaining/1000}}.dump()<<'\n';
+ m_pkTask.lastEvent=event;sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"[WorldBotPK] guid=%u task=%u event=%s target=%u",m_profile.characterGuid,m_pkTask.sequence,event,target);
+}
+void WorldBotAI::SavePKTask(){
+ if(!m_pkTask.loaded||!m_pkTask.valid)return;
+ try{
+  if(mkdir(StateDir().c_str(),0700)&&errno!=EEXIST)throw std::runtime_error("PK task directory");
+  auto path=StateFile(m_profile),tmp=path+".tmp";
+  PKJson j={{"schema_version",1},{"guid",m_profile.characterGuid},{"account",m_profile.accountId},{"created_at",m_profile.createdAt},{"sequence",m_pkTask.sequence},{"remaining_ms",m_pkTask.remaining},{"duration_ms",m_pkTask.duration},{"rest_ms",m_pkTask.rest},{"arrived",m_pkTask.arrived},{"entry_used",m_pkTask.entryUsed},{"transfer_pending",m_pkTask.transferPending},{"transfer_attempts",m_pkTask.transferAttempts},{"failed_tasks",m_pkTask.failures},{"failed",m_pkTask.failed},{"completed",m_pkTask.completed},{"duels",m_pkTask.duels},{"invitations",m_pkTask.attempts}};
+  {std::ofstream file(tmp,std::ios::trunc);file<<j.dump(2)<<'\n';if(!file)throw std::runtime_error("PK task write");}
+  if(std::rename(tmp.c_str(),path.c_str()))throw std::runtime_error("PK task publish");
+  m_pkTask.saveElapsed=0;
+ }catch(std::exception const& e){m_pkTask.valid=false;m_pkTask.error=e.what();m_pkTask.phase="state_error";sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotPK] state save guid=%u: %s",m_profile.characterGuid,e.what());}
+}
+WorldBotAI::~WorldBotAI(){Release(m_profile.characterGuid);SavePKTask();}
+bool WorldBotAI::UpdatePKTask(uint32 diff){
+ if(!PKTaskEnabled())return false;
+ auto& t=m_pkTask;auto cfg=SettingsNow();Site site=me->GetTeam()==ALLIANCE?cfg.alliance:cfg.horde;
+ if(!t.loaded){
+  t.loaded=true;t.duration=t.remaining=cfg.seconds*1000;
+  try{std::ifstream file(StateFile(m_profile));if(file){PKJson j;file>>j;
+   if(j.at("schema_version")!=1||j.at("guid")!=m_profile.characterGuid||j.at("account")!=m_profile.accountId||j.at("created_at")!=m_profile.createdAt)throw std::runtime_error("PK state identity");
+   t.duration=j.at("duration_ms");t.remaining=j.at("remaining_ms");t.sequence=j.at("sequence");t.rest=j.at("rest_ms");t.arrived=j.at("arrived");t.entryUsed=j.at("entry_used");t.completed=j.at("completed");t.duels=j.at("duels");t.attempts=j.at("invitations");t.transferPending=j.value("transfer_pending",false);t.transferAttempts=j.value("transfer_attempts",0u);t.failed=j.value("failed",false);t.failures=j.value("failed_tasks",0u);
+   if(t.duration<60000||t.duration>86400000||t.remaining>t.duration||t.rest>120000||t.transferAttempts>3)throw std::runtime_error("PK state limits");
+   PKTaskEvent("resumed");
+  }else{PKTaskEvent("selected");SavePKTask();}}
+  catch(std::exception const& e){t.valid=false;t.error=e.what();}
+  WorldBotModes::SetDuelArena(me->GetGUIDLow(),site.map,site.x,site.y,site.z,site.radius);
+ }
+ if(!t.valid){m_activity="pk_task_state_error";return false;}
+ bool protectedActivity=Protected(me);
+ if(!protectedActivity&&t.arrived&&!t.rest)t.remaining=diff>=t.remaining?0:t.remaining-diff;
+ t.elapsed+=diff;t.saveElapsed+=diff;
+ if(t.saveElapsed>=30000)SavePKTask();
+ if(m_save>=60000&&!me->IsBeingTeleported()&&!me->IsInCombat()&&!me->m_duel){me->SaveToDB();m_save=0;}
+ if(protectedActivity){t.elapsed=0;t.phase="suspended";Release(me->GetGUIDLow());t.target=0;return false;}
+ if(me->IsBeingTeleported()){t.phase="teleporting";return true;}
+ if(me->m_duel){
+  t.elapsed=0;t.phase=me->m_duel->startTime?"dueling":"duel_preparing";
+  if(me->m_duel->startTime&&!t.duelSeen){t.duelSeen=true;PKTaskEvent("duel_started",me->m_duel->opponent?me->m_duel->opponent->GetGUIDLow():0);}
+  return false;
+ }
+ if(t.duelSeen){t.duelSeen=false;++t.duels;t.prepared=false;t.target=0;Release(me->GetGUIDLow());t.searchAt=WorldTimer::getMSTime()+urand(4000,10000);PKTaskEvent("duel_finished");SavePKTask();}
+ if(me->IsInCombat()){t.elapsed=0;return false;}
+ if(t.elapsed<750)return true;
+ uint32 step=t.elapsed;t.elapsed=0;
+ if(me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))return true;
+ if(!t.remaining){
+  Release(me->GetGUIDLow());t.target=0;
+  if(!t.rest){if(t.failed)++t.failures;else ++t.completed;t.rest=urand(30000,90000);PKTaskEvent(t.failed?"failed":"completed");SavePKTask();}
+  t.rest=step>=t.rest?0:t.rest-step;t.phase="between_tasks";me->StopMoving();m_activity="pk_task_between_tasks";
+  if(!t.rest){++t.sequence;t.duration=t.remaining=cfg.seconds*1000;t.arrived=false;t.entryUsed=false;t.prepared=false;t.failed=false;t.transferPending=false;t.transferAttempts=0;t.routeFailures=0;t.routeRetryAt=0;t.error.clear();t.standChosen=false;PKTaskEvent("selected");SavePKTask();}
+  return true;
+ }
+ auto fail=[&](char const* reason){Release(me->GetGUIDLow());t.target=0;t.remaining=0;t.failed=true;t.error=reason;t.phase="failed";PKTaskEvent(reason);SavePKTask();};
+ bool inArea=me->GetMapId()==site.map&&me->IsWithinDist3d(site.x,site.y,site.z,site.radius);
+ auto move=[&](float x,float y,float z){
+  t.phase="traveling";uint32 now=WorldTimer::getMSTime();
+  if(t.routeRetryAt&&int32(now-t.routeRetryAt)<0){m_activity="pk_task_route_backoff";return false;}
+  bool ok=Navigate(x,y,z);m_activity=ok?"pk_task_walking":"pk_task_route_blocked";
+  if(!ok){++t.routeFailures;t.routeRetryAt=now+5000;if(t.routeFailures>=5)fail("route_failed");}else t.routeRetryAt=0;
+  return ok;
+ };
+ if(t.transferPending){
+  if(me->GetMapId()==site.map&&me->IsWithinDist3d(site.innX,site.innY,site.innZ,25.0f)){
+   t.transferPending=false;t.entryUsed=true;t.phase="traveling";PKTaskEvent("inn_transfer_confirmed");SavePKTask();
+  }else{
+   t.transferPending=false;t.entryUsed=false;t.transferRetryAt=WorldTimer::getMSTime()+10000;
+   PKTaskEvent("inn_transfer_unconfirmed");SavePKTask();
+   if(t.transferAttempts>=3)fail("transfer_failed");
+   return true;
+  }
+ }
+ if(!inArea&&!t.entryUsed&&(me->GetMapId()!=site.map||!me->IsWithinDist3d(site.x,site.y,site.z,cfg.nearby))){
+  if(t.transferRetryAt&&int32(WorldTimer::getMSTime()-t.transferRetryAt)<0){t.phase="transfer_backoff";return true;}
+  if(t.transferAttempts>=3){fail("transfer_failed");return true;}
+  t.transferPending=true;++t.transferAttempts;t.phase="teleporting";Release(me->GetGUIDLow());t.target=0;me->StopMoving();me->GetMotionMaster()->Clear();SavePKTask();
+  if(!t.valid)return true;
+  PKTaskEvent("inn_transfer_requested");
+  if(!me->TeleportTo(site.map,site.innX,site.innY,site.innZ,0.0f)){
+   t.transferPending=false;t.transferRetryAt=WorldTimer::getMSTime()+10000;t.phase="teleport_refused";SavePKTask();
+  }
+  return true; // No Map/AI reads after a successful far TeleportTo.
+ }
+ if(me->GetMapId()!=site.map){fail("wrong_map_after_entry");return true;}
+ // Supplies are an explicit task subphase, never a hidden veto on matchmaking.
+ if(!Full(me)&&((me->GetHealth()<me->GetMaxHealth()&&me->GetItemCount(site.food,false)==0)||(me->GetMaxPower(POWER_MANA)>0&&me->GetPower(POWER_MANA)<me->GetMaxPower(POWER_MANA)&&me->GetItemCount(8766,false)==0))){
+  t.phase="supply_travel";SetServiceDestination(site.map,site.innX,site.innY,site.innZ,site.vendor);
+  if(ServiceNearby()){t.phase="buying_supplies";return true;}
+  move(site.innX,site.innY,site.innZ);t.phase="supply_travel";return true;
+ }
+ if(!Full(me)){
+  t.phase="recovering";me->StopMoving();RecoverWithRations();m_activity="pk_task_recovering";
+  if(me->GetPet()&&!me->GetPet()->IsAlive())NativePracticeBuff();
+  return true;
+ }
+ StopRationAuras();
+ if(!inArea){move(site.x,site.y,site.z);return true;}
+ if(!DuelArea(me)){t.phase="invalid_duel_area";m_activity="pk_task_duel_area_refused";if(++t.routeFailures>=5)fail("duel_area_failed");return true;}
+ if(!t.arrived){t.arrived=true;t.entryUsed=true;PKTaskEvent("arrived");SavePKTask();}
+ if(!t.standChosen){
+  for(unsigned attempt=0;attempt<16&&!t.standChosen;++attempt){float x,y,z;if(!me->GetRandomPoint(site.x,site.y,site.z,site.radius*0.8f,x,y,z))continue;
+   bool free=true;for(auto const& ref:me->GetMap()->GetPlayers())if(Player* p=ref.getSource())if(p!=me&&p->IsWithinDist3d(x,y,z,2.5f)){free=false;break;}
+   if(!free)continue;
+   PathInfo path(me);path.ExcludeSteepSlopes();if(!path.calculate(x,y,z)||path.getPathType()!=PATHFIND_NORMAL||path.getPath().size()<2)continue;
+   auto end=path.getPath().back();if(std::hypot(end.x-x,end.y-y)>1.0f||std::fabs(end.z-z)>1.0f)continue;
+   t.standX=x;t.standY=y;t.standZ=z;t.standChosen=true;
+  }
+  if(!t.standChosen){t.phase="stand_point_blocked";if(++t.routeFailures>=5)fail("stand_point_failed");return true;}
+ }
+ if(!t.prepared&&!me->IsWithinDist3d(t.standX,t.standY,t.standZ,2.0f)){move(t.standX,t.standY,t.standZ);t.phase="standing_position";return true;}
+ if(!t.prepared){if(NativePracticeBuff()){t.phase="preparing";m_activity="pk_task_preparing";return true;}t.prepared=true;}
+ if(!PKTaskReady()){t.phase="waiting_cooldowns";m_activity="pk_task_waiting_key_cooldown";return true;}
+ uint32 now=WorldTimer::getMSTime();Lease lease=LeaseFor(me->GetGUIDLow());
+ if(lease.owner&&lease.owner!=me->GetGUIDLow()){me->StopMoving();t.phase="waiting_challenger";m_activity="pk_task_waiting_challenger";return true;}
+ if(t.target){
+  Player* other=ObjectAccessor::FindPlayer(ObjectGuid(HIGHGUID_PLAYER,t.target));
+  bool eligible=other&&other->IsInWorld()&&other->GetMap()==me->GetMap()&&other->IsAlive()&&!other->m_duel&&!other->IsInCombat()&&!Protected(other)&&other->IsVisibleForOrDetect(me,me,false)&&other->IsWithinDist3d(site.x,site.y,site.z,site.radius);
+  auto ai=eligible&&other->AI()?dynamic_cast<WorldBotAI*>(other->AI()):nullptr;
+  if(!eligible||!ai||!ai->PKTaskCanChallenge()||!ai->PKTaskReady()||!lease.owner||uint32(now-t.approachAt)>25000){Release(me->GetGUIDLow());t.target=0;t.searchAt=now+urand(5000,10000);t.phase="retry_backoff";return true;}
+  if(!me->IsWithinDistInMap(other,8.0f)||!me->IsWithinLOSInMap(other)){move(other->GetPositionX(),other->GetPositionY(),other->GetPositionZ());t.phase="approaching";return true;}
+  me->StopMoving();me->SetFacingToObject(other);++t.attempts;
+  auto result=me->CastSpell(other,7266,false);PKTaskEvent(result==SPELL_CAST_OK?"invitation_cast":"invitation_refused",t.target);
+  t.searchAt=now+urand(15000,25000);t.target=0;Release(me->GetGUIDLow());SavePKTask();return true;
+ }
+ if(int32(now-t.searchAt)<0){t.phase="observing";m_activity="pk_task_observing";return true;}
+ std::vector<Player*> choices;
+ for(auto const& pair:me->GetMap()->GetPlayers()){
+  Player* other=pair.getSource();if(!other||other==me||!other->IsBot()||other->GetTeam()!=me->GetTeam()||other->m_duel||other->IsInCombat()||Protected(other)||LeaseFor(other->GetGUIDLow()).owner||!me->IsWithinDistInMap(other,80.0f)||!other->IsVisibleForOrDetect(me,me,false)||!me->IsWithinLOSInMap(other)||!other->IsWithinDist3d(site.x,site.y,site.z,site.radius))continue;
+  auto ai=other->AI()?dynamic_cast<WorldBotAI*>(other->AI()):nullptr;if(ai&&ai->PKTaskCanChallenge()&&ai->PKTaskReady())choices.push_back(other);
+ }
+ if(!choices.empty()){
+  Player* other=choices[urand(0,choices.size()-1)];
+  if(Reserve(me->GetGUIDLow(),other->GetGUIDLow())){t.target=other->GetGUIDLow();t.approachAt=now;t.phase="approaching";PKTaskEvent("opponent_selected",t.target);return true;}
+ }
+ me->StopMoving();t.phase="observing";m_activity="pk_task_observing";t.searchAt=now+urand(3000,8000);return true;
+}

@@ -2,6 +2,7 @@
 #define MANGOS_WORLD_BOT_AI_H
 #include "PartyBotAI.h"
 #include "WorldBotRouteRecovery.h"
+#include "WorldBotPKTaskState.h"
 #include "WorldPvpFlavorPolicy.h"
 #include "BattleBotPolicyRuntime.h"
 #include <functional>
@@ -20,6 +21,7 @@ struct WorldBotServiceObservation {uint32 at=0,entry=0,flags=0,trainerType=0,tra
 class WorldBotAI : public PartyBotAI {
 public:
  WorldBotAI() : PartyBotAI() {}
+ ~WorldBotAI() override;
  void Configure(WorldBotProfile const& profile){m_profile=profile;}
  WorldBotProfile const& GetProfile() const{return m_profile;}
  void SetDestination(uint32 map,float x,float y,float z,float radius){if(map!=m_profile.map||WorldBotRouteRecovery::Changed({{x,y,z}},{{m_profile.x,m_profile.y,m_profile.z}},1))m_routeStall.Clear();m_profile.map=map;m_profile.x=x;m_profile.y=y;m_profile.z=z;m_profile.radius=radius;}
@@ -38,6 +40,11 @@ public:
  std::string PolicyReport() const {return BattleBotPolicyRuntime::ExplainExternal(m_pvpPolicy);}
  bool PresetVerified() const;
  std::vector<std::string> EquipmentReport() const;
+ bool PKTaskEnabled() const;
+ bool PKTaskCanChallenge() const;
+ bool PKTaskReady();
+ std::string PKTaskReport() const;
+ uint32 PKFoodItem() const;
  bool PrepareDuel();
  bool NativePracticeBuff();bool PracticeCombatAction();
  void StopRationAuras();bool HasRationAura() const;
@@ -63,6 +70,10 @@ public:
  void ClearServiceDestination(){if(m_hasService)m_routeStall.Clear();m_hasService=false;}
  std::string const& GetActivity() const{return m_activity;}
 private:
+ bool UpdatePKTask(uint32 diff);
+ void SavePKTask();
+ void PKTaskEvent(char const* event,uint32 target=0);
+ WorldBotPKTaskState m_pkTask;
  bool MaybeStartWorldPvp();bool MaintainWorldPvp(uint32 diff);void CancelWorldPvpOwnedActions();
  WorldPvpFlavor::Clock m_worldPvpClock;
  ObjectGuid m_voluntaryPvpTarget;uint32 m_voluntaryPvpAt=0,m_voluntaryPvpMap=0,m_worldPvpMaintenance=0;
