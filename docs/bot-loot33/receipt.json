@@ -1,0 +1,24 @@
+{
+  "at": "2026-11-07T13:37:12.774917+00:00",
+  "runtime_source": "7edac03",
+  "binary_sha256": "2fe6a3a33d0af15c89abe04010f680e483d8f3f081e5cd6f8afc6f788de8cca5",
+  "service": {
+    "MainPID": "727945",
+    "NRestarts": "0",
+    "ActiveState": "active"
+  },
+  "config_readback": [
+    "ShowHealthValues = 1",
+    "ShowEnemyBuffs = 1",
+    "BotLoot33.Enabled = 1"
+  ],
+  "production_policy_test": "PASS bot33 nine classes, ilvl70/71 armor boundary, cloak/shield, hybrid/caster stats, hunter intellect and capacity/retention",
+  "full_release_build": "passed",
+  "native_candidate_check_file": "botloot33-native-candidate-inspection.json",
+  "actual_roll_and_award_e2e_verified": false,
+  "temporary_companions_vote": "pass",
+  "persistent_recruitment_scope_answer": "pending",
+  "human_vote_rules_changed": false,
+  "schema_changes": false,
+  "client_changes": false
+}

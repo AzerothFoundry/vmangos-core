@@ -1,0 +1,46 @@
+{
+  "at": 1794058632.7258306,
+  "live_candidate_checks_only_not_actual_rolls": true,
+  "cases": [
+    {
+      "command": "gmui loot33 inspect Wbennknfcakb 21663",
+      "response": "GMUI|BOTLOOT33|bot=Wbennknfcakb|class=2|item=21663|ilvl=77|inventory=20|subclass=1|enabled=1|persistent=1|vote=greed|reason=dominant_armor_above_ilvl70\r\nGMUI|DONE|bot_loot33_inspect"
+    },
+    {
+      "command": "gmui loot33 inspect Wbennknfcakb 13346",
+      "response": "GMUI|BOTLOOT33|bot=Wbennknfcakb|class=2|item=13346|ilvl=63|inventory=20|subclass=1|enabled=1|persistent=1|vote=need|reason=class_eligible\r\nGMUI|DONE|bot_loot33_inspect"
+    },
+    {
+      "command": "gmui loot33 inspect Wbbiggfckdoi 21663",
+      "response": "GMUI|BOTLOOT33|bot=Wbbiggfckdoi|class=5|item=21663|ilvl=77|inventory=20|subclass=1|enabled=1|persistent=1|vote=need|reason=class_eligible\r\nGMUI|DONE|bot_loot33_inspect"
+    },
+    {
+      "command": "gmui loot33 inspect Wbbiggfckdoi 12940",
+      "response": "GMUI|BOTLOOT33|bot=Wbbiggfckdoi|class=5|item=12940|ilvl=63|inventory=21|subclass=7|enabled=1|persistent=1|vote=greed|reason=native_item_use_restriction\r\nGMUI|DONE|bot_loot33_inspect"
+    },
+    {
+      "command": "gmui loot33 inspect Wbkeoldbnoek 21663",
+      "response": "GMUI|BOTLOOT33|bot=Wbkeoldbnoek|class=8|item=21663|ilvl=77|inventory=20|subclass=1|enabled=1|persistent=1|vote=need|reason=class_eligible\r\nGMUI|DONE|bot_loot33_inspect"
+    },
+    {
+      "command": "gmui loot33 inspect Wbkeoldbnoek 12940",
+      "response": "GMUI|BOTLOOT33|bot=Wbkeoldbnoek|class=8|item=12940|ilvl=63|inventory=21|subclass=7|enabled=1|persistent=1|vote=greed|reason=native_item_use_restriction\r\nGMUI|DONE|bot_loot33_inspect"
+    },
+    {
+      "command": "gmui loot33 inspect Wbdldnkjmhgc 21663",
+      "response": "GMUI|BOTLOOT33|bot=Wbdldnkjmhgc|class=1|item=21663|ilvl=77|inventory=20|subclass=1|enabled=1|persistent=1|vote=greed|reason=dominant_armor_above_ilvl70\r\nGMUI|DONE|bot_loot33_inspect"
+    },
+    {
+      "command": "gmui loot33 inspect Wbdldnkjmhgc 12940",
+      "response": "GMUI|BOTLOOT33|bot=Wbdldnkjmhgc|class=1|item=12940|ilvl=63|inventory=21|subclass=7|enabled=1|persistent=1|vote=greed|reason=native_item_use_restriction\r\nGMUI|DONE|bot_loot33_inspect"
+    },
+    {
+      "command": "gmui loot33 inspect Wbpghgoojlmf 21663",
+      "response": "GMUI|BOTLOOT33|bot=Wbpghgoojlmf|class=3|item=21663|ilvl=77|inventory=20|subclass=1|enabled=1|persistent=1|vote=greed|reason=dominant_armor_above_ilvl70\r\nGMUI|DONE|bot_loot33_inspect"
+    },
+    {
+      "command": "gmui loot33 inspect Wbpghgoojlmf 18842",
+      "response": "GMUI|BOTLOOT33|bot=Wbpghgoojlmf|class=3|item=18842|ilvl=70|inventory=17|subclass=10|enabled=1|persistent=1|vote=greed|reason=native_item_use_restriction\r\nGMUI|DONE|bot_loot33_inspect"
+    }
+  ]
+}
