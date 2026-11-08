@@ -65,4 +65,6 @@ extern std::vector<BattleBotPath*> const vPaths_WS;
 extern std::vector<BattleBotPath*> const vPaths_AB;
 extern std::vector<BattleBotPath*> const vPaths_AV;
 
+std::string BattleBotSnowfallRouteName(BattleBotPath const* path,bool reverse);
+
 #endif

@@ -16,6 +16,7 @@
 
 #include "BattleBotAI.h"
 #include "BattleBotWaypoints.h"
+#include "SnowfallApproachPolicy.h"
 #include "WorldPacket.h"
 #include "Opcodes.h"
 #include "Player.h"
@@ -1768,6 +1769,12 @@ void BattleBotAI::AdvanceLegacyWaypoint(uint32 options,bool allowTaskTravel)
     me->GetMotionMaster()->MovePoint(ticket,point.x+frand(-1,1),point.y+frand(-1,1),point.z,options);
 }
 
+namespace {
+unsigned SnowfallSide(BattleBotPath const* path){return path==&vPath_AV_Iceblood_Garrison_to_Snowfall_Flag?1:path==&vPath_AV_Snowfall_Flag_to_Field_of_Strife_Stoneheart_Snowfall_Crossroad?2:0;}
+bool SnowfallAllowed(Player* actor,BattleBotPath const* path,bool reverse){return SnowfallApproachPolicy::Allowed(unsigned(actor->GetBGTeam()),SnowfallSide(path),reverse);}
+}
+std::string BattleBotSnowfallRouteName(BattleBotPath const* path,bool reverse){unsigned side=SnowfallSide(path);return side==1?(reverse?"south_descent":"horde_south_ascent"):side==2?(reverse?"alliance_north_ascent":"north_descent"):"other";}
+
 bool BattleBotAI::StartNewPathFromBeginning()
 {
     struct AvailablePath
@@ -1804,7 +1811,7 @@ bool BattleBotAI::StartNewPathFromBeginning()
     {
         if(!pPath||pPath->empty())continue;
         BattleBotWaypoint* pStart = &((*pPath)[0]);
-        if (me->GetDistance(pStart->x, pStart->y, pStart->z) < INTERACTION_DISTANCE)
+        if (SnowfallAllowed(me,pPath,false) && me->GetDistance(pStart->x, pStart->y, pStart->z) < INTERACTION_DISTANCE)
             availablePaths.emplace_back(AvailablePath(pPath, false));
 
         // Some paths are not allowed backwards.
@@ -1812,7 +1819,7 @@ bool BattleBotAI::StartNewPathFromBeginning()
             continue;
 
         BattleBotWaypoint* pEnd = &((*pPath)[(*pPath).size() - 1]);
-        if (me->GetDistance(pEnd->x, pEnd->y, pEnd->z) < INTERACTION_DISTANCE)
+        if (SnowfallAllowed(me,pPath,true) && me->GetDistance(pEnd->x, pEnd->y, pEnd->z) < INTERACTION_DISTANCE)
             availablePaths.emplace_back(AvailablePath(pPath, true));
     }
 
@@ -1857,7 +1864,7 @@ void BattleBotAI::StartNewPathFromAnywhere()
 
     for (const auto& pPath : *vPaths)
     {
-        if(!pPath||pPath->empty())continue;
+        if(!pPath||pPath->empty()||!SnowfallAllowed(me,pPath,false))continue;
         for (uint32 i = 0; i < pPath->size(); i++)
         {
             BattleBotWaypoint& waypoint = ((*pPath)[i]);
@@ -1893,7 +1900,7 @@ bool BattleBotAI::StartNewPathToPosition(Position const& targetPosition, std::ve
         {
             BattleBotWaypoint& lastPoint = ((*pPath)[pPath->size() - 1]);
             float const distanceFromPathEndToTarget = GetDistance3D(lastPoint, targetPosition);
-            if (closestDistanceToTarget > distanceFromPathEndToTarget)
+            if (SnowfallAllowed(me,pPath,false) && closestDistanceToTarget > distanceFromPathEndToTarget)
             {
                 float closestDistanceFromMeToPoint = FLT_MAX;
 
@@ -1919,7 +1926,7 @@ bool BattleBotAI::StartNewPathToPosition(Position const& targetPosition, std::ve
         {
             BattleBotWaypoint& firstPoint = ((*pPath)[0]);
             float const distanceFromPathBeginToTarget = GetDistance3D(firstPoint, targetPosition);
-            if (closestDistanceToTarget > distanceFromPathBeginToTarget)
+            if (SnowfallAllowed(me,pPath,true) && closestDistanceToTarget > distanceFromPathBeginToTarget)
             {
                 float closestDistanceFromMeToPoint = FLT_MAX;
 
