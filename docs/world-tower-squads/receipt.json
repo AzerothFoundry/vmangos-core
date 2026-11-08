@@ -1,0 +1,86 @@
+{
+  "source": "244e8ec",
+  "verified_at": "2026-11-08T09:30:48.342776+00:00",
+  "service": {
+    "MainPID": "3227384",
+    "NRestarts": "0",
+    "ExecMainStartTimestamp": "Sun 2026-11-08 17:24:07 CST",
+    "ActiveState": "active"
+  },
+  "binary_sha256": "fcd43ca9f0e417afe257b8e3b4209a69122c8d4939baea3956f7d98a740f6192",
+  "squads": [
+    {
+      "id": "alliance_1",
+      "online": 5,
+      "native_groups": [
+        8
+      ],
+      "reclaims_since_restart": 3
+    },
+    {
+      "id": "alliance_2",
+      "online": 5,
+      "native_groups": [
+        13
+      ],
+      "reclaims_since_restart": 0
+    },
+    {
+      "id": "alliance_3",
+      "online": 5,
+      "native_groups": [
+        18
+      ],
+      "reclaims_since_restart": 0
+    },
+    {
+      "id": "horde_1",
+      "online": 5,
+      "native_groups": [
+        23
+      ],
+      "reclaims_since_restart": 0
+    },
+    {
+      "id": "horde_2",
+      "online": 5,
+      "native_groups": [
+        75
+      ],
+      "reclaims_since_restart": 8
+    },
+    {
+      "id": "horde_3",
+      "online": 5,
+      "native_groups": [
+        124
+      ],
+      "reclaims_since_restart": 4
+    }
+  ],
+  "tower_bots_registered": 30,
+  "preset_verified": 30,
+  "login_batch_size": 5,
+  "config_errors": "",
+  "listeners": {
+    "192.168.3.15:3724": true,
+    "192.168.3.15:8085": true,
+    "127.0.0.1:7878": true
+  },
+  "actual_native_capture_full_observed": true,
+  "actual_native_reclaim_observed": true,
+  "actual_six_native_five_player_groups_observed": true,
+  "actual_horde_full_then_staged_departure_observed": true,
+  "all_four_same_faction_guard_patrol_live_verified": false,
+  "final_snowfall_routes_graphically_verified": false,
+  "schema_changes": false,
+  "client_changes": false,
+  "real_player_modified": false,
+  "initial_wipe_fixture_only": [
+    8,
+    9,
+    10,
+    11,
+    12
+  ]
+}
