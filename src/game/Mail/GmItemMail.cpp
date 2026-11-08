@@ -1,5 +1,6 @@
 #include "PlayerBotPvpTeams.h"
 #include "GmItemMail.h"
+#include "GmBulkItemPolicy.h"
 #include "Player.h"
 #include "WorldSession.h"
 #include "World.h"
@@ -57,15 +58,15 @@ using Items=std::vector<std::unique_ptr<Item>>;
 bool Prepare(Recipient const& target,uint32 id,uint32 count,Items& items,std::string& error)
 {
     ItemPrototype const* proto=sObjectMgr.GetItemPrototype(id);
-    if (!proto || (proto->ExtraFlags & ITEM_EXTRA_NOT_OBTAINABLE) || !count || count>200 || !proto->GetMaxStackSize())
+    if (!proto || (proto->ExtraFlags & ITEM_EXTRA_NOT_OBTAINABLE) || !GmBulkItemPolicy::Count(count) || !proto->GetMaxStackSize())
     { error="Unavailable item or invalid count"; return false; }
     if (!BotMatchDetail::PvpTeamAllowed(proto,target.team))
     { error="PvP item does not belong to recipient faction"; return false; }
     if (proto->MaxCount && count>proto->MaxCount)
     { error="Count exceeds unique-item limit"; return false; }
     uint32 const stack=proto->GetMaxStackSize();
-    if (items.size()+count/stack+(count%stack ? 1u : 0u)>20)
-    { error="At most 20 mail attachments per request"; return false; }
+    if (!GmBulkItemPolicy::MailAllowed(count,stack,proto->MaxCount,uint32(items.size())))
+    { error="At most 1000 mail attachments per request"; return false; }
     while (count)
     {
         uint32 n=std::min(count,stack);

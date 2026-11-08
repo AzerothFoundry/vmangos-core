@@ -20,6 +20,8 @@
 #include "PartyBotPreset.h"
 #include "GmItemBrowser.h"
 #include "GmItemMail.h"
+#include "GmBulkItemPolicy.h"
+#include "Item.h"
 #include "GmSkillTools.h"
 #include "HonorMgr.h"
 #include "Map.h"
@@ -354,9 +356,20 @@ bool ChatHandler::HandleGmUiCommand(char* args)
     }
     if (words[0] == "item" && words.size() == 3)
     {
-        if (!Integer(words[1], 1, 1000000, n) || !Integer(words[2], 1, 20, count)) return error("Expected positive item id and count 1 to 20");
+        if (!Integer(words[1], 1, 1000000, n) || !Integer(words[2], 1, 100000, count)) return error("Expected positive item id and count 1 to 100000");
         if (!sObjectMgr.GetItemPrototype(uint32(n))) return error("Item unavailable in current content patch");
-        return invoke(&ChatHandler::HandleAddItemCommand, std::to_string(n) + " " + std::to_string(count));
+        uint32 requested=uint32(count),noSpace=0;ItemPosCountVec destinations;
+        auto result=self->CanStoreNewItem(NULL_BAG,NULL_SLOT,destinations,uint32(n),requested,&noSpace);
+        if(result!=EQUIP_ERR_OK||noSpace||destinations.empty())return error("Not enough bag capacity or unique-item limit; nothing granted. Use mail for large quantities");
+        uint32 before=self->GetItemCount(uint32(n),true);
+        Item* item=self->StoreNewItem(destinations,uint32(n),true,Item::GenerateItemRandomPropertyId(uint32(n)));
+        uint32 after=self->GetItemCount(uint32(n),true),received=after>=before?after-before:0;
+        if(!item||received!=requested){self->SaveToDB();std::ostringstream row;row<<"GMUI|ITEMGRANT|id="<<n<<"|requested="<<requested<<"|received="<<received;SendSysMessage(row.str().c_str());return error("Native item grant did not complete; inspect received count before retrying");}
+        // Preserve native GM add-item behavior: newly granted self items are unbound.
+        for(auto const& destination:destinations)if(Item* stored=self->GetItemByPos(destination.pos))stored->SetBinding(false);
+        self->SendNewItem(item,requested,false,true);self->SaveToDB();
+        std::ostringstream row;row<<"GMUI|ITEMGRANT|id="<<n<<"|requested="<<requested<<"|received="<<received;SendSysMessage(row.str().c_str());
+        return ok("Item grant saved");
     }
     if (words[0] == "spell" && (words.size() == 2 || (words.size() == 3 && words[2] == "all")))
     {
@@ -613,7 +626,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         else if (words[1] == "item" && words.size() == 5)
         {
             long item=0,amount=0;
-            if (!Integer(words[3],1,10000000,item) || !Integer(words[4],1,200,amount)) return error("Invalid mailed item or quantity");
+            if (!Integer(words[3],1,10000000,item) || !Integer(words[4],1,100000,amount)) return error("Invalid mailed item or quantity");
             sent=GmItemMail::SendItem(self,words[2],uint32(item),uint32(amount),message);
         }
         else return error("Expected mail set tier player or mail item player id count");
