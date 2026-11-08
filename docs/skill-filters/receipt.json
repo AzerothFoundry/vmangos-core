@@ -1,0 +1,30 @@
+{
+  "source": "2f2b9e5",
+  "at": "20261108T035550Z",
+  "backup": "/workspace/vmangos/delivery/mangosd-before-skill-filters-20261108T035550Z",
+  "binary_sha256": "5fe3cd48cbf82689e3ab3e845bc795657bf4f7021b3990ce3a2b66b227e93ebc",
+  "service": {
+    "MainPID": "2489858",
+    "NRestarts": "0",
+    "ActiveState": "active"
+  },
+  "running_binary_sha256": "5fe3cd48cbf82689e3ab3e845bc795657bf4f7021b3990ce3a2b66b227e93ebc",
+  "listeners": {
+    "192.168.3.15:3724": true,
+    "192.168.3.15:8085": true,
+    "127.0.0.1:7878": true
+  },
+  "verified_at": "2026-11-08T03:57:59.694314+00:00",
+  "release_build": "PASS",
+  "production_native_constants_regression": "PASS",
+  "independent_review": "PASS",
+  "addon_harness_checks": 19,
+  "native_filter_cases_passed": 12,
+  "invalid_filter_rejected": true,
+  "legacy_search_supported": true,
+  "schema_changes": false,
+  "real_character_mutated": false,
+  "client_binary_changed": false,
+  "graphical_verification": false,
+  "fixture_gm_removed": true
+}
