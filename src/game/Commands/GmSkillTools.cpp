@@ -63,7 +63,7 @@ std::map<unsigned,std::string> const& Effects(){
   return result;}();return rows;
 }
 GmSkillFilterPolicy::Tags SkillTags(SpellEntry const* s,bool teaching){std::set<unsigned> seen;return GmSkillFilterPolicy::ClassifyTree(*s,teaching,[](unsigned id){return sSpellMgr.GetSpellEntry(id);},0,seen);}
-bool UnsafeSkillChange(Player* p){return p->IsInCombat()||p->InBattleGround()||p->InBattleGroundQueue();}
+bool UnsafeSkillChange(Player* p){return p->IsInCombat();}
 bool Forceable(Player* p,SpellEntry const* s){return GmSkillQueryPolicy::Forceable(p->GetSession()->GetSecurity()>=SEC_ADMINISTRATOR,s&&SpellMgr::IsSpellValid(s,p,false),s&&p->HasSpell(s->Id),UnsafeSkillChange(p));}
 std::string EffectDescription(SpellEntry const* s,bool& client){
  auto it=Effects().find(s->Id);client=it!=Effects().end()&&!it->second.empty();if(client)return it->second;
@@ -119,7 +119,7 @@ bool Execute(Player* p,std::vector<std::string> const& w,std::vector<std::string
  if(w[1]=="forcelearn"&&w.size()==4){
   if(p->GetSession()->GetSecurity()<SEC_ADMINISTRATOR)return fail("Administrator access required");
   if(w[2]!="player"||!Number(w[3],1000000,id)||!id)return fail("Force learn supports the current player and one spell ID only");
-  if(UnsafeSkillChange(p))return fail("Leave combat battleground and queue before changing skills");
+  if(UnsafeSkillChange(p))return fail("Leave combat before changing skills");
   auto s=sSpellMgr.GetSpellEntry(id);if(!s||!SpellMgr::IsSpellValid(s,p,false))return fail("Invalid player spell");
   if(!Forceable(p,s))return fail("Player already knows this spell or force learn unavailable");
   p->LearnSpell(id,false);CharacterOverrides::RefreshProfessionPoints(p);p->SaveToDB();
@@ -169,7 +169,7 @@ bool Execute(Player* p,std::vector<std::string> const& w,std::vector<std::string
  }
  if((w[1]=="learn"||w[1]=="forget")&&(w.size()==4||(w.size()==5&&w[4]=="all"))){
   if((w[2]!="player"&&w[2]!="pet")||!Number(w[3],1000000,id)||!id)return fail("Invalid skill action");
-  if(p->IsInCombat()||p->InBattleGround()||p->InBattleGroundQueue())return fail("Leave combat battleground and queue before changing skills");
+  if(UnsafeSkillChange(p))return fail("Leave combat before changing skills");
   auto s=sSpellMgr.GetSpellEntry(id);if(!s)return fail("Unknown spell");bool learn=w[1]=="learn";
   if(w[2]=="pet"){
    Pet* pet=p->GetPet();if(!pet||!pet->IsAlive())return fail("Summon a living pet first");
