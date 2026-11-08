@@ -1,0 +1,32 @@
+{
+  "source": "4c1b916",
+  "at": "20261108T031808Z",
+  "backup": "/workspace/vmangos/delivery/mangosd-before-skill-query-20261108T031808Z",
+  "binary_sha256": "e3e71bbe6ec52c266e61c7335f3f4e0468627313b473459a05dcf1d0cd774e18",
+  "effects_sha256": "33281ad7a983a6bb7e23e9f9bd705852365074fd6b1464aef662ebc8ce79c143",
+  "effects_count": 22357,
+  "service": {
+    "MainPID": "2408250",
+    "NRestarts": "0",
+    "ActiveState": "active"
+  },
+  "running_binary_sha256": "e3e71bbe6ec52c266e61c7335f3f4e0468627313b473459a05dcf1d0cd774e18",
+  "listeners": {
+    "192.168.3.15:3724": true,
+    "192.168.3.15:8085": true,
+    "127.0.0.1:7878": true
+  },
+  "verified_at": "2026-11-08T03:23:57.847852+00:00",
+  "release_build": "PASS",
+  "independent_review": "PASS",
+  "addon_harness_checks": 18,
+  "native_cross_class_overlevel_learn": "PASS",
+  "native_relogin_persistence_forget": "PASS",
+  "native_npc_learn_forget": "PASS",
+  "native_invalid_and_pet_target_rejection": "PASS",
+  "schema_changes": false,
+  "real_character_mutated": false,
+  "client_binary_changed": false,
+  "fixture": "WBSKILLQ1108/Wbskillquery",
+  "graphical_window_verification": false
+}
