@@ -1,0 +1,30 @@
+{
+  "source": "0b38fc1",
+  "verified_at": "2026-11-08T15:42:14.456310+00:00",
+  "service": {
+    "MainPID": "3976324",
+    "NRestarts": "0",
+    "ExecMainStartTimestamp": "Sun 2026-11-08 23:31:13 CST",
+    "ActiveState": "active"
+  },
+  "running_binary_sha256": "6a8681a2c8ced6162c29eb2adec7a72818b2cef2e86281b57d2ab55a875e40d8",
+  "listeners": {
+    "192.168.3.15:3724": true,
+    "192.168.3.15:8085": true,
+    "127.0.0.1:7878": true
+  },
+  "release_build": "PASS",
+  "production_self_grant_and_mail_policy_tests": "PASS",
+  "independent_review": "PASS",
+  "native_grant200": "PASS",
+  "native_capacity100000_reject_no_extra_items": "PASS",
+  "native_quantity_boundaries": "PASS",
+  "native_mail400_20envelopes": "PASS",
+  "native_mail_over1000_stacks_rejected": "PASS",
+  "schema_changes": false,
+  "real_player_modified": false,
+  "client_binary_changes": false,
+  "autoquest_lua_handler_tests": 5,
+  "autoquest_real_npc_e2e_verified": false,
+  "bag_size_modified": false
+}
