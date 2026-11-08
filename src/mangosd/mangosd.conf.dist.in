@@ -3355,3 +3355,8 @@ DynamicRespawn.PlayersMaxLevelDiff = 0
 # Persistent bot inventories only; temporary companions keep passing.
 # This is eligibility, not spec upgrade scoring. Reloadable.
 BotLoot33.Enabled = 0
+
+# GM skill browser static client description catalog (UTF-8 id TAB text).
+# Loaded once on first query; restart to replace catalog contents.
+# Descriptions are client base text, not live character-scaled calculations.
+GmSkills.EffectsFile = "gm-skills-effects-zhCN.tsv"

@@ -1,4 +1,5 @@
 #include "GmSkillTools.h"
+#include "GmSkillQueryPolicy.h"
 #include "CharacterOverrides.h"
 #include "Player.h"
 #include "Pet.h"
@@ -54,6 +55,20 @@ std::map<unsigned,std::pair<std::string,std::string>> const& Chinese(){
 }
 std::string Name(SpellEntry const* s,bool chinese,bool rank=false){if(chinese){auto i=Chinese().find(s->Id);if(i!=Chinese().end())return rank?i->second.second:i->second.first;}return rank?s->Rank[0]:s->SpellName[0];}
 std::string Safe(std::string s){for(char& c:s)if(c=='|'||c=='\t'||c=='\r'||c=='\n')c=' ';if(s.size()>78){size_t n=78;while(n&&(uint8(s[n])&0xc0)==0x80)--n;s.resize(n);}return s;}
+std::map<unsigned,std::string> const& Effects(){
+ static auto rows=[](){std::map<unsigned,std::string> result;
+  std::ifstream in(sConfig.GetStringDefault("GmSkills.EffectsFile","gm-skills-effects-zhCN.tsv"));std::string line;
+  while(std::getline(in,line)){auto tab=line.find('\t');unsigned id;if(tab!=line.npos&&Number(line.substr(0,tab),1000000,id))result[id]=GmSkillQueryPolicy::Clean(line.substr(tab+1));}
+  return result;}();return rows;
+}
+bool UnsafeSkillChange(Player* p){return p->IsInCombat()||p->InBattleGround()||p->InBattleGroundQueue();}
+bool Forceable(Player* p,SpellEntry const* s){return GmSkillQueryPolicy::Forceable(p->GetSession()->GetSecurity()>=SEC_ADMINISTRATOR,s&&SpellMgr::IsSpellValid(s,p,false),s&&p->HasSpell(s->Id),UnsafeSkillChange(p));}
+std::string EffectDescription(SpellEntry const* s,bool& client){
+ auto it=Effects().find(s->Id);client=it!=Effects().end()&&!it->second.empty();if(client)return it->second;
+ std::ostringstream out;out<<"无独立文字说明；服务端基础字段（非角色实时数值）：";
+ for(unsigned i=0;i<MAX_SPELL_EFFECTS;++i)if(s->Effect[i])out<<" 效果"<<i+1<<"="<<s->Effect[i]<<"，光环类型="<<s->EffectApplyAuraName[i]<<"，基础点数="<<s->EffectBasePoints[i]+1<<"，周期毫秒="<<s->EffectAmplitude[i]<<";";
+ return out.str();
+}
 void Limits(Player* p,std::vector<std::string>& lines){auto v=CharacterOverrides::Get(p);std::ostringstream out;
  out<<"GMUI|LIMITS|talents="<<p->GetTalentPointLimit()<<"|used="<<p->GetUsedTalentPoints()<<"|free="<<p->GetFreeTalentPoints()<<"|talentOverride="<<v.talents<<"|professions="<<CharacterOverrides::ProfessionLimit(p)<<"|professionsUsed="<<CharacterOverrides::ProfessionCount(p)<<"|professionOverride="<<v.professions;lines.push_back(out.str());}
 void Status(Player* p,std::vector<std::string>& lines){
@@ -92,6 +107,23 @@ bool Execute(Player* p,std::vector<std::string> const& w,std::vector<std::string
  if(w.size()<2)return fail("Skill action required");
  if(w[1]=="status"&&w.size()==2){Status(p,lines);return true;}
  if(w[1]=="inspect"&&w.size()==2){Inspect(p,lines);return true;}
+ if(w[1]=="info"&&w.size()==3){
+  if(!Number(w[2],1000000,id)||!id)return fail("Invalid spell ID");
+  auto s=sSpellMgr.GetSpellEntry(id);if(!s)return fail("Unknown spell");
+  bool client=false;auto description=EffectDescription(s,client);auto parts=GmSkillQueryPolicy::Parts(description);
+  for(size_t i=0;i<parts.size();++i)lines.push_back("GMUI|SKILLEFFECT|id="+std::to_string(id)+"|part="+std::to_string(i+1)+"|total="+std::to_string(parts.size())+"|source="+(client?"client_base":"server_base_fields")+"|text="+parts[i]);
+  lines.push_back("GMUI|DONE|skill_info");return true;
+ }
+ if(w[1]=="forcelearn"&&w.size()==4){
+  if(p->GetSession()->GetSecurity()<SEC_ADMINISTRATOR)return fail("Administrator access required");
+  if(w[2]!="player"||!Number(w[3],1000000,id)||!id)return fail("Force learn supports the current player and one spell ID only");
+  if(UnsafeSkillChange(p))return fail("Leave combat battleground and queue before changing skills");
+  auto s=sSpellMgr.GetSpellEntry(id);if(!s||!SpellMgr::IsSpellValid(s,p,false))return fail("Invalid player spell");
+  if(!Forceable(p,s))return fail("Player already knows this spell or force learn unavailable");
+  p->LearnSpell(id,false);CharacterOverrides::RefreshProfessionPoints(p);p->SaveToDB();
+  if(!p->HasSpell(id))return fail("Native learn did not retain the requested spell");
+  lines.push_back("GMUI|OK|Force learned spell saved");Status(p,lines);return true;
+ }
  if(w[1]=="cleanup"&&w.size()==3&&(w[2]=="preview"||w[2]=="confirm")){
   if(p->GetClass()!=CLASS_WARLOCK)return fail("Demon spell cleanup is only for warlocks");
   auto ids=Mistaught(p);
@@ -127,7 +159,7 @@ bool Execute(Player* p,std::vector<std::string> const& w,std::vector<std::string
   for(size_t i=first;i<last;++i){auto r=matches[i];auto s=r.spell;std::ostringstream out;
    bool petTarget=scope=="pet";bool known=petTarget?p->GetPet()->HasSpell(s->Id):p->HasSpell(s->Id);
    bool learnable=!r.teach&&GetTalentSpellCost(sSpellMgr.GetFirstSpellInChain(s->Id))==0&&(petTarget?p->GetPet()->CanLearnPetSpell(s->Id):PlayerAbility(p,s)||r.prof);
-   out<<"GMUI|SKILL|id="<<s->Id<<"|name="<<Safe(Name(s,chinese))<<"|rank="<<Safe(Name(s,chinese,true))<<"|level="<<s->spellLevel<<"|scope="<<(petTarget?"pet":"player")<<"|kind="<<(r.teach?"teaching":r.pet?"pet":r.prof?"profession":"spell")<<"|known="<<known<<"|learnable="<<learnable;lines.push_back(out.str());}
+   out<<"GMUI|SKILL|id="<<s->Id<<"|name="<<Safe(Name(s,chinese))<<"|rank="<<Safe(Name(s,chinese,true))<<"|level="<<s->spellLevel<<"|scope="<<(petTarget?"pet":"player")<<"|kind="<<(r.teach?"teaching":r.pet?"pet":r.prof?"profession":"spell")<<"|known="<<known<<"|learnable="<<learnable<<"|forceable="<<Forceable(p,s);bool client=false;auto effect=EffectDescription(s,client);out<<"|effectSource="<<(client?"client_base":"server_base_fields")<<"|effect="<<GmSkillQueryPolicy::Clip(GmSkillQueryPolicy::Clean(effect),100);lines.push_back(out.str());}
   lines.push_back("GMUI|SKILLMETA|page="+std::to_string(page)+"|total="+std::to_string(matches.size())+"|more="+(last<matches.size()?"1":"0"));lines.push_back("GMUI|DONE|skills");return true;
  }
  if((w[1]=="learn"||w[1]=="forget")&&(w.size()==4||(w.size()==5&&w[4]=="all"))){
