@@ -36,7 +36,7 @@
 using json=nlohmann::json;
 namespace WorldBotManager {namespace {
 struct Profile {uint32 serviceChecked=0,campChecked=0;WorldBotProfile ai;unsigned race=0,cls=0,low=1,high=9,level=1;unsigned destinationLevel=0;bool withdrawn=false;std::string routeWarning;std::string identity,purpose="grinding",city;};
-struct State {uint32 elapsed=5000,revision=0;bool enabled=false;unsigned cap=320,perSlot=1,cap60=50,sessionMin60=10800,sessionMax60=18000,cooldown60=1800;std::string error;std::vector<Profile> profiles;std::set<uint32> managed;json seeded=json::object();bool seedLoaded=false,ledgerDirty=false;std::string inventorySignature;std::set<std::string> legalSlots;std::map<std::string,unsigned> targets,cityTargets;std::map<uint32,std::string> lastFailure;std::map<uint32,uint32> loadingAt,retryAt,sessionAt,cooldownAt,sessionLength;};
+struct State {uint32 elapsed=5000,revision=0;bool enabled=false;unsigned cap=320,perSlot=1,loginBatch=1,cap60=50,sessionMin60=10800,sessionMax60=18000,cooldown60=1800;std::string error;std::vector<Profile> profiles;std::set<uint32> managed;json seeded=json::object();bool seedLoaded=false,ledgerDirty=false;std::string inventorySignature;std::set<std::string> legalSlots;std::map<std::string,unsigned> targets,cityTargets;std::map<uint32,std::string> lastFailure;std::map<uint32,uint32> loadingAt,retryAt,sessionAt,cooldownAt,sessionLength;};
 State& state(){static State s;return s;}
 std::string ConfigPath(){return sConfig.GetStringDefault("WorldBot.ConfigFile","/workspace/vmangos/_install/etc/world-bots.json");}
 std::string InventoryPath(){return sConfig.GetStringDefault("WorldBot.ProfilesFile","/workspace/vmangos/_install/etc/world-bot-profiles.json");}
@@ -146,7 +146,7 @@ void Destination(Profile& profile,Player* player){
 }
 bool Load(){auto& s=state();
  json config=Read(ConfigPath());if(config.value("schema_version",0)!=1)throw std::runtime_error("Unsupported world bot config schema");
- s.enabled=config.value("enabled",false);s.revision=config.value("revision",0u);auto pop=config.value("population",json::object());s.cap=pop.value("max_online",320u);s.perSlot=pop.value("grinding_per_slot",1u);
+ s.enabled=config.value("enabled",false);s.revision=config.value("revision",0u);auto pop=config.value("population",json::object());s.cap=pop.value("max_online",320u);s.perSlot=pop.value("grinding_per_slot",1u);s.loginBatch=pop.value("login_batch_size",1u);if(s.loginBatch<1||s.loginBatch>10)throw std::runtime_error("Invalid world bot login batch size");
  s.cap60=pop.value("level60_max_online",50u);s.sessionMin60=pop.value("level60_session_min_seconds",10800u);s.sessionMax60=pop.value("level60_session_max_seconds",18000u);s.cooldown60=pop.value("level60_cooldown_seconds",1800u);
  if(s.cap60>2000||s.sessionMin60<60||s.sessionMax60<s.sessionMin60||s.sessionMax60>86400||s.cooldown60<60||s.cooldown60>86400)throw std::runtime_error("Invalid level60 rotation limits");
  if(!WorldBotPopulation::CapacityLimits(s.cap,s.cap60)||s.perSlot>5)throw std::runtime_error("World bot population limits invalid");
@@ -280,7 +280,8 @@ void Update(uint32 diff){auto& s=state();
   // Fill explicitly provisioned non-duel city roles before gate variants; quotas
   // cap each city at 20 gate + 3 ambient + 2 healer without evicting protected groups.
   std::stable_sort(candidates.begin(),candidates.end(),[&](Profile const* a,Profile const* b){auto missing=[&](Profile const* p){return p->purpose=="city_duel"&&!cityClasses[p->city+":r"+std::to_string(p->race)+":c"+std::to_string(p->cls)];};bool fullA=std::max(a->level,unsigned(a->ai.seedLevel))>=60,fullB=std::max(b->level,unsigned(b->ai.seedLevel))>=60;auto priority=[&](Profile const* p,bool full)->int{if(p->purpose=="plaguelands_towers")return -1;bool service=(p->purpose=="city_ambient"||p->purpose=="city_healer")&&occupied[ProfileSlot(*p,p->level)]<target(*p);return WorldBotPopulation::AdmissionPriority(service,missing(p),full);};return priority(a,fullA)<priority(b,fullB);});
-  for(auto ptr:candidates){auto const& p=*ptr;if(total>=s.cap)break;
+  unsigned attempts=0,admitted=0;
+  for(auto ptr:candidates){auto const& p=*ptr;if(total>=s.cap||attempts>=s.loginBatch)break;
    bool full=std::max(p.level,unsigned(p.ai.seedLevel))>=60;
    bool cooling=s.cooldownAt.count(p.ai.characterGuid)&&!WorldBotPopulation::Expired(now,s.cooldownAt[p.ai.characterGuid],s.cooldown60);
    if(!WorldBotPopulation::Admit(full,online60,s.cap60,cooling)||s.managed.count(p.ai.characterGuid)||ObjectAccessor::FindPlayer(ObjectGuid(HIGHGUID_PLAYER,p.ai.characterGuid)))continue;
@@ -292,14 +293,16 @@ void Update(uint32 diff){auto& s=state();
    profile.presetInitializedCallback=[presetKey](){auto& value=state();value.seeded[presetKey]=true;value.ledgerDirty=true;try{Write(SeedPath(),value.seeded);value.ledgerDirty=false;}catch(std::exception const& e){value.error=e.what();value.enabled=false;}};
    profile.initializedCallback=[identity](){auto& value=state();value.seeded[identity]=true;value.ledgerDirty=true;try{Write(SeedPath(),value.seeded);value.ledgerDirty=false;}catch(std::exception const& e){value.error=e.what();value.enabled=false;}};
    std::unique_ptr<WorldBotAI> ai(new WorldBotAI());ai->Configure(profile);
-   if(sPlayerBotMgr.AddBot(profile.characterGuid,false,ai.get())){ai.release();s.managed.insert(profile.characterGuid);s.loadingAt[profile.characterGuid]=now;if(p.purpose=="city_duel")WorldBotModes::SetDuelArena(profile.characterGuid,profile.map,profile.x,profile.y,profile.z,profile.radius);}
+   ++attempts;
+   if(sPlayerBotMgr.AddBot(profile.characterGuid,false,ai.get())){++admitted;++total;++occupied[ProfileSlot(p,std::max(p.level,unsigned(p.ai.seedLevel)))];if(full)++online60;if(p.purpose=="city_duel")++cityClasses[p.city+":r"+std::to_string(p.race)+":c"+std::to_string(p.cls)];ai.release();s.managed.insert(profile.characterGuid);s.loadingAt[profile.characterGuid]=now;if(p.purpose=="city_duel")WorldBotModes::SetDuelArena(profile.characterGuid,profile.map,profile.x,profile.y,profile.z,profile.radius);}
    else s.error="Bot login refused; account may already be online";
-   break; // One native login attempt per maintenance cycle.
+   // Reservations above prevent the next admission in this batch from overfilling a slot.
   }
+  counts["admission_attempts"]=attempts;counts["admissions_queued"]=admitted;counts["level60_reserved"]=online60;
  }
  for(auto const& slot:s.legalSlots){unsigned wanted=s.targets.count(slot)?s.targets[slot]:s.perSlot;if(occupied[slot]<wanted)deficits.push_back({{"slot",slot},{"missing",wanted-occupied[slot]}});}
  unsigned pool60=0,eligible60=0;for(auto const& p:s.profiles)if(!p.withdrawn&&std::max(p.level,unsigned(p.ai.seedLevel))>=60){++pool60;if((!s.retryAt.count(p.ai.characterGuid)||int32(now-s.retryAt[p.ai.characterGuid])>=0)&&!s.managed.count(p.ai.characterGuid)&&!ObjectAccessor::FindPlayer(ObjectGuid(HIGHGUID_PLAYER,p.ai.characterGuid))&&(!s.cooldownAt.count(p.ai.characterGuid)||WorldBotPopulation::Expired(now,s.cooldownAt[p.ai.characterGuid],s.cooldown60)))++eligible60;}
- json output={{"schema_version",1},{"available",true},{"revision",s.revision},{"enabled",s.enabled},{"runtime_state",!s.error.empty()?"error":s.profiles.empty()?"provisioning_required":s.enabled?"running":"paused"},{"counts",counts},{"profiles",rows},{"deficits",deficits},{"error",s.error},{"level60_max_online",s.cap60},{"level60_pool",pool60},{"level60_eligible_offline",eligible60},{"level60_deficit",WorldBotPopulation::Deficit(ready60,s.cap60)},{"limitations",{"Only provisioned persistent WB characters; no autonomous world chat","Protected activity defers rotation; admission cap does not forcibly evict real-player companions"}}};
+ json output={{"schema_version",1},{"available",true},{"revision",s.revision},{"enabled",s.enabled},{"runtime_state",!s.error.empty()?"error":s.profiles.empty()?"provisioning_required":s.enabled?"running":"paused"},{"counts",counts},{"profiles",rows},{"deficits",deficits},{"error",s.error},{"login_batch_size",s.loginBatch},{"level60_max_online",s.cap60},{"level60_pool",pool60},{"level60_eligible_offline",eligible60},{"level60_deficit",WorldBotPopulation::Deficit(ready60,s.cap60)},{"limitations",{"Only provisioned persistent WB characters; no autonomous world chat","Protected activity defers rotation; admission cap does not forcibly evict real-player companions"}}};
  try{Write(StatusPath(),output);}catch(std::exception const& e){sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotManager] %s",e.what());}
 }
 }
