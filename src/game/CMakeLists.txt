@@ -197,6 +197,7 @@ set (game_SRCS
     PacketBroadcast/PlayerBroadcaster.cpp
     PlayerBots/RaidCoordination.cpp
     PlayerBots/McBotTactics.cpp
+    PlayerBots/PartyBotFormation.cpp
     PlayerBots/PartyBotAI.cpp
     PlayerBots/PartyBotPreset.cpp
     PlayerBots/WorldBotAI.cpp

@@ -22,6 +22,7 @@
 #include "GridNotifiersImpl.h"
 #include "CellImpl.h"
 #include "DungeonTankPolicy.h"
+#include "PartyBotFormation.h"
 #include "WarriorTankPolicy.h"
 #include <mutex>
 #include "BotMountPolicy.h"
@@ -1450,6 +1451,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
     if(DungeonTank::GuardAoe(*this))return;
     if(PartyBotServices::Update(*this))return;
 
+    if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL)&&PartyBotFormation::Update(*this))return;
     if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
     {
         // Stop auto shot if no target.
@@ -1593,7 +1595,12 @@ void PartyBotAI::UpdateAI(uint32 const diff)
             me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
     }
 
-    if (!me->IsMoving())
+    if (me->IsInCombat()) {
+        if (TryEmergencyHeal()) return;
+        if (CheckForDispelTargets()) return;
+    }
+    if (PartyBotFormation::Update(*this)) return;
+    if (!me->IsMoving()&&!PartyBotFormation::Holding(*this))
     {
         if (!pVictim)
         {
