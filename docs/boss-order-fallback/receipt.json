@@ -1,0 +1,31 @@
+{
+  "source": "4a9a748",
+  "verified_at": "2026-11-08T11:40:10.101533+00:00",
+  "service": {
+    "MainPID": "3495045",
+    "NRestarts": "0",
+    "ExecMainStartTimestamp": "Sun 2026-11-08 19:34:17 CST",
+    "ActiveState": "active"
+  },
+  "running_binary_sha256": "6efba68ff79e2e88e45ea88c9b64e0a67d3fc3aae3659f6c7142536bd8508329",
+  "listeners": {
+    "192.168.3.15:3724": true,
+    "192.168.3.15:8085": true,
+    "127.0.0.1:7878": true
+  },
+  "build": "PASS",
+  "independent_code_and_document_review": "PASS",
+  "addon_boss_tests": 5,
+  "existing_skill_tests": 19,
+  "native_mc_order": "PASS ten entries",
+  "native_naxx_shared_encounters": "PASS eighteen entries fifteen numbers",
+  "native_context_mismatch": "PASS rejected",
+  "native_safe_teleport": "PASS Sapphiron15989",
+  "native_unsafe_warning_without_move": "PASS Faerlina15953",
+  "native_confirmed_anchor_teleport_and_ack": "PASS Faerlina15953 map533 instance107",
+  "real_player_modified": false,
+  "schema_changes": false,
+  "client_binary_changes": false,
+  "all_boss_positions_safety_verified": false,
+  "graphical_ui_verified": false
+}
