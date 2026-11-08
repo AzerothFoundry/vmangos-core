@@ -75,21 +75,32 @@ Goal NativeGoal(Player* player,GameObject* go,uint32 now){
  if(!result.valid){PathInfo comparison(player,8192);comparison.setUseStrightPath(true);comparison.calculate(result.x,result.y,result.z);result.defaultFilterType=comparison.getPathType();result.defaultFilterPoints=comparison.getPath().size();result.defaultFilterLength=comparison.getPath().empty()?0.f:comparison.Length();}
  goals[key]=result;return result;
 }
+struct LegTrace {int globalType=-1,localType=-1;unsigned attempts=0;float requested=0,x=0,y=0,z=0,endX=0,endY=0,endZ=0;};
+std::map<uint32,LegTrace> legTraces;
 bool NativeTravelLeg(Player* player,float& x,float& y,float& z){
- if(std::sqrt(player->GetDistanceSqr(x,y,z))<=60)return true;
+ auto& trace=legTraces[player->GetGUIDLow()];trace=LegTrace();
+ if(std::sqrt(player->GetDistanceSqr(x,y,z))<=10)return true;
  PathInfo global(player,8192);global.ExcludeSteepSlopes();global.setUseStrightPath(true);
- if(!global.calculate(x,y,z)||global.getPathType()!=PATHFIND_NORMAL||global.getPath().size()<2)return false;
- float walked=0;auto from=global.getPath().front();
- for(unsigned i=1;i<global.getPath().size();++i){auto to=global.getPath()[i];float dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z;float length=std::sqrt(dx*dx+dy*dy+dz*dz);
-  if(length<=.01f){from=to;continue;}
-  float remaining=60.f-walked;
-  if(length>=remaining||i+1==global.getPath().size()){
-   float ratio=std::min(1.f,remaining/length);float tx=from.x+dx*ratio,ty=from.y+dy*ratio,tz=from.z+dz*ratio;
-   PathInfo leg(player);leg.ExcludeSteepSlopes();if(!leg.calculate(tx,ty,tz)||leg.getPathType()!=PATHFIND_NORMAL||leg.getPath().empty())return false;auto end=leg.getPath().back();
-   if(std::hypot(end.x-tx,end.y-ty)>2||std::fabs(end.z-tz)>2)return false;
-   x=tx;y=ty;z=tz;return true;
+ bool calculated=global.calculate(x,y,z);trace.globalType=global.getPathType();
+ if(!calculated||global.getPathType()!=PATHFIND_NORMAL||global.getPath().size()<2)return false;
+ // Corner heights describe a navigation corridor, not a linear terrain slope.
+ // Try shorter native legs when a longer interpolated point cannot be reached.
+ for(float budget:{60.f,30.f,15.f,7.f}){
+  float walked=0;auto from=global.getPath().front();
+  for(unsigned i=1;i<global.getPath().size();++i){auto to=global.getPath()[i];float dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z;float length=std::sqrt(dx*dx+dy*dy+dz*dz);
+   if(length<=.01f){from=to;continue;}
+   float remaining=budget-walked;
+   if(length>=remaining||i+1==global.getPath().size()){
+    float ratio=std::min(1.f,remaining/length);float tx=from.x+dx*ratio,ty=from.y+dy*ratio,tz=from.z+dz*ratio;
+    trace.requested=budget;trace.x=tx;trace.y=ty;trace.z=tz;++trace.attempts;
+    PathInfo leg(player);leg.ExcludeSteepSlopes();bool ok=leg.calculate(tx,ty,tz);trace.localType=leg.getPathType();
+    if(ok&&leg.getPathType()==PATHFIND_NORMAL&&!leg.getPath().empty()){auto end=leg.getPath().back();trace.endX=end.x;trace.endY=end.y;trace.endZ=end.z;
+     if(std::hypot(end.x-tx,end.y-ty)<=2&&std::fabs(end.z-tz)<=2){x=tx;y=ty;z=tz;return true;}
+    }
+    break;
+   }
+   walked+=length;from=to;
   }
-  walked+=length;from=to;
  }
  return false;
 }
@@ -99,6 +110,7 @@ void Status(uint32 now){if(statusAt&&uint32(now-statusAt)<2000)return;statusAt=n
  for(auto id:s.members){TowerJson a={{"guid",id},{"phase",actors[id].phase},{"corpse_type",actors[id].corpseType},{"corpse_default_type",actors[id].corpseDefaultType},{"corpse_length",actors[id].corpseLength},{"corpse_default_length",actors[id].corpseDefaultLength}};if(auto p=Find(id)){a["name"]=p->GetName();a["online"]=p->IsInWorld();a["alive"]=p->IsAlive();a["map"]=p->GetMapId();a["x"]=p->GetPositionX();a["y"]=p->GetPositionY();a["z"]=p->GetPositionZ();a["hp"]=p->GetHealthPercent();a["mana"]=p->GetPowerPercent(POWER_MANA);a["combat"]=p->IsInCombat();a["moving"]=p->IsMoving();a["capture_eligible"]=p->IsOutdoorPvPActive();a["ghost"]=p->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST);a["pvp_desired"]=p->IsPvPDesired();a["motion"]=uint32(p->GetMotionMaster()->GetCurrentMovementGeneratorType());a["mounted"]=p->IsMounted();if(auto ai=dynamic_cast<WorldBotAI*>(p->AI())){a["role"]=uint32(ai->GetRole());a["preset_verified"]=ai->PresetVerified();a["nav_type"]=ai->NavDiagnostic().type;a["nav_points"]=ai->NavDiagnostic().points;}a["group"]=p->GetGroup()?p->GetGroup()->GetLeaderGuid().GetCounter():0;}row["members"].push_back(a);}out["groups"].push_back(row);}
  auto* outdoor=dynamic_cast<OutdoorPvP*>(sZoneScriptMgr.GetZoneScript(139));out["towers"]=TowerJson::array();if(outdoor)for(auto const& cp:outdoor->CapturePoints()){TowerJson t={{"guid",cp.first},{"value",cp.second->CaptureValue()},{"maximum",cp.second->CaptureMaximum()},{"alliance_active",cp.second->CaptureActive(0)},{"horde_active",cp.second->CaptureActive(1)}};if(auto go=cp.second->CaptureObject()){t["entry"]=go->GetEntry();t["x"]=go->GetPositionX();t["y"]=go->GetPositionY();t["z"]=go->GetPositionZ();}out["towers"].push_back(t);}
  out["routes"]=TowerJson::array();for(auto const& row:goals)out["routes"].push_back({{"actor",row.first.first},{"tower",row.first.second},{"valid",row.second.valid},{"type",row.second.type},{"before_type",row.second.beforeType},{"default_filter_type",row.second.defaultFilterType},{"default_filter_points",row.second.defaultFilterPoints},{"default_filter_length",row.second.defaultFilterLength},{"grid_samples",row.second.gridSamples},{"start_x",row.second.startX},{"start_y",row.second.startY},{"start_z",row.second.startZ},{"end_x",row.second.endX},{"end_y",row.second.endY},{"end_z",row.second.endZ},{"points",row.second.points},{"length",row.second.length},{"x",row.second.x},{"y",row.second.y},{"z",row.second.z}});
+ out["legs"]=TowerJson::array();for(auto const& row:legTraces)out["legs"].push_back({{"actor",row.first},{"global_type",row.second.globalType},{"local_type",row.second.localType},{"attempts",row.second.attempts},{"requested",row.second.requested},{"x",row.second.x},{"y",row.second.y},{"z",row.second.z},{"end_x",row.second.endX},{"end_y",row.second.endY},{"end_z",row.second.endZ}});
  std::string path=sConfig.GetStringDefault("WorldBotTower.StatusFile","/workspace/vmangos/run/world-bot-towers-status.json");std::ofstream f(path+".tmp");f<<out.dump(2)<<'\n';f.close();if(f)std::rename((path+".tmp").c_str(),path.c_str());}
 }
 bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
