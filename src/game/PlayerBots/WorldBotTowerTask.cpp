@@ -130,12 +130,32 @@ bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
  actor.tick+=diff;if(actor.tick<500)return true;actor.tick=0;
  if(p->IsBeingTeleported())return pause("teleport_wait");if(p->GetMapId()!=0)return pause("wrong_continent_no_teleport");
  std::vector<Player*> members;for(auto id:squad->members)if(auto member=Find(id))if(member->IsInWorld()&&member->GetMap()==p->GetMap())members.push_back(member);
- Player* leader=Find(squad->members.front());if(!leader||!leader->IsInWorld()||leader->GetMap()!=p->GetMap()){if(members.empty())return pause("leader_offline");leader=members.front();}
+ Player* primary=Find(squad->members.front());
+ Player* leader=primary&&primary->IsInWorld()&&primary->GetMap()==p->GetMap()?primary:nullptr;
+ if(!leader)return pause("leader_offline"); // Never create competing fallback groups during batched login.
  for(auto* member:members)if(!member->IsBot()||member->GetTeam()!=p->GetTeam())return pause("invalid_roster");
- if(p==leader||!p->GetGroup()){
+ auto dedicated=[&](Group* group){if(!group)return true;for(auto const& slot:group->GetMemberSlots())if(std::find(squad->members.begin(),squad->members.end(),slot.guid.GetCounter())==squad->members.end())return false;return true;};
+ Group* canonical=nullptr;unsigned largest=0;
+ for(auto* member:members)if(Group* group=member->GetGroup()){
+  if(!dedicated(group))return pause("external_group");
+  unsigned size=group->GetMembersCount();if(!canonical||size>largest||(size==largest&&group->GetId()<canonical->GetId())){canonical=group;largest=size;}
+ }
+ bool split=false;for(auto* member:members)if(member->GetGroup()!=canonical)split=true;
+ if(!canonical||split){
   if(p!=leader)return pause("group_join_wait");
-  Group* group=leader->GetGroup();if(!group){group=new Group;if(!group->Create(leader->GetObjectGuid(),leader->GetName())){delete group;return pause("group_create_failed");}sObjectMgr.AddGroup(group);}
-  for(auto member:members)if(member!=leader&&!member->GetGroup()&&!member->GetGroupInvite())group->AddMember(member->GetObjectGuid(),member->GetName());
+  for(auto* member:members)if(member->IsInCombat()||member->IsNonMeleeSpellCasted()||member->GetGroupInvite()||member->m_duel||member->GetTradeData()||member->InBattleGround()||member->InBattleGroundQueue())return pause("group_reconcile_protected");
+  if(!canonical){canonical=new Group;if(!canonical->Create(leader->GetObjectGuid(),leader->GetName())){delete canonical;return pause("group_create_failed");}sObjectMgr.AddGroup(canonical);}
+  // Native removal may disband a small source group. Re-read each member's
+  // current group after every operation; never retain a source-group pointer.
+  for(auto* member:members)if(member->GetGroup()!=canonical){
+   if(Group* source=member->GetGroup())source->RemoveMember(member->GetObjectGuid(),0);
+   if(!member->GetGroup())canonical->AddMember(member->GetObjectGuid(),member->GetName());
+  }
+ }
+ if(!canonical||p->GetGroup()!=canonical)return pause("group_reconcile_wait");
+ if(canonical->GetLeaderGuid()!=leader->GetObjectGuid()){
+  bool safe=true;for(auto* member:members)if(member->IsInCombat()||member->IsNonMeleeSpellCasted())safe=false;
+  if(safe&&p==leader)canonical->ChangeLeader(leader->GetObjectGuid());
  }
  ai.m_leaderGuid=leader->GetObjectGuid();p->SetPvPDesired(true);p->UpdatePvP(true);
  bool anyAlive=false,allCorpseReady=true;unsigned dead=0;for(auto member:members){if(member->IsAlive())anyAlive=true;else {++dead;auto corpse=member->GetCorpse();if(!member->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST)||!corpse||!corpse->IsWithinDistInMap(member,CORPSE_RECLAIM_RADIUS,true)||corpse->GetGhostTime()+member->GetCorpseReclaimDelay(corpse->GetType()==CORPSE_RESURRECTABLE_PVP)>time(nullptr))allCorpseReady=false;}}
