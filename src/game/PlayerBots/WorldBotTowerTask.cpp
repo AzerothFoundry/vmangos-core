@@ -37,7 +37,7 @@
 using TowerJson=nlohmann::json;
 namespace {
 struct Squad {std::string id;std::vector<uint32> members;uint32 objective=0,until=0,wipeAt=0,selections=0,reclaims=0,regroupAt=0,gatherAt=0;bool patrol=false;std::string phase="gather";};
-struct Actor {uint32 tick=0,mountAt=0,buffAt=0,legAt=0,legTower=0;float legX=0,legY=0,legZ=0;std::string phase="loading";};
+struct Actor {uint32 tick=0,mountAt=0,buffAt=0,legAt=0,legTower=0,corpseLegAt=0,corpseGuid=0,corpseQueryAt=0;float corpseLegX=0,corpseLegY=0,corpseLegZ=0;float legX=0,legY=0,legZ=0;int corpseType=-1,corpseDefaultType=-1;float corpseLength=0,corpseDefaultLength=0;std::string phase="loading";};
 std::recursive_mutex mutex;std::vector<Squad> squads;std::map<uint32,Actor> actors;uint32 statusAt=0;bool loaded=false;std::string loadError;
 void Load(){if(loaded)return;loaded=true;try{
  std::ifstream in(sConfig.GetStringDefault("WorldBotTower.File","/workspace/vmangos/_install/etc/world-bot-towers.json"));TowerJson config;in>>config;
@@ -46,17 +46,17 @@ void Load(){if(loaded)return;loaded=true;try{
  std::ifstream saved(sConfig.GetStringDefault("WorldBotTower.StatusFile","/workspace/vmangos/run/world-bot-towers-status.json"));if(saved){TowerJson snapshot;saved>>snapshot;for(auto const& row:snapshot.value("groups",TowerJson::array()))for(auto& squad:squads)if(row.value("id",std::string())==squad.id){squad.objective=row.value("objective_guid",0u);squad.phase="restored_revalidate";}}
  }catch(std::exception const& e){loadError=e.what();squads.clear();sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotTower] config rejected: %s",e.what());}}
 Player* Find(uint32 guid){return ObjectAccessor::FindPlayer(ObjectGuid(HIGHGUID_PLAYER,guid));}
-struct Goal {float x=0,y=0,z=0,length=0;uint32 at=0,points=0,gridSamples=0;int type=-1,beforeType=-1;float startX=0,startY=0,startZ=0,endX=0,endY=0,endZ=0;bool valid=false;};
+struct Goal {float x=0,y=0,z=0,length=0;uint32 at=0,points=0,gridSamples=0;int type=-1,beforeType=-1,defaultFilterType=-1;uint32 defaultFilterPoints=0;float defaultFilterLength=0;float startX=0,startY=0,startZ=0,endX=0,endY=0,endZ=0;bool valid=false;};
 std::map<std::pair<uint32,uint32>,Goal> goals;
 Goal NativeGoal(Player* player,GameObject* go,uint32 now){
  auto key=std::make_pair(player->GetGUIDLow(),go->GetGUIDLow());auto old=goals.find(key);if(old!=goals.end()&&uint32(now-old->second.at)<(old->second.valid?30000u:5000u))return old->second;
  Goal result;result.at=now;result.startX=player->GetPositionX();result.startY=player->GetPositionY();result.startZ=player->GetPositionZ();Map* map=player->GetMap();map->ForceLoadGridsAroundPosition(go->GetPositionX(),go->GetPositionY());
  std::vector<Goal> shared;for(auto const& candidate:goals)if(shared.size()<8&&candidate.first.second==go->GetGUIDLow()&&candidate.first.first!=player->GetGUIDLow()&&candidate.second.valid)shared.push_back(candidate.second);
- for(unsigned attempt=0;attempt<12+shared.size();++attempt){float angle=float(player->GetGUIDLow()%17)*.37f+attempt*.785398f;float radius=attempt<4?5.f:attempt<8?12.f:25.f;
+ for(unsigned attempt=0;attempt<28+shared.size();++attempt){float angle=float(player->GetGUIDLow()%17)*.37f+attempt*.785398f;float captureRadius=go->GetGOInfo()->capturePoint.radius;float radius=attempt<4?20.f:attempt<8?25.f:attempt<12?12.f:attempt<16?40.f:attempt<20?55.f:std::max(5.f,captureRadius-15.f);
   float x=go->GetPositionX()+std::cos(angle)*radius,y=go->GetPositionY()+std::sin(angle)*radius;
-  if(attempt>=12){x=shared[attempt-12].x;y=shared[attempt-12].y;}
-  float z=map->GetHeight(x,y,go->GetPositionZ()+6.f,true,12.f);if(!std::isfinite(z)||std::fabs(z-go->GetPositionZ())>8)continue;
-  std::unique_ptr<PathInfo> route(new PathInfo(player));route->ExcludeSteepSlopes();route->setUseStrightPath(true);bool ok=route->calculate(x,y,z);result.type=route->getPathType();result.points=route->getPath().size();result.x=x;result.y=y;result.z=z;result.length=route->getPath().empty()?0.f:route->Length();
+  if(attempt>=28){x=shared[attempt-28].x;y=shared[attempt-28].y;}
+  float z=map->GetHeight(x,y,go->GetPositionZ()+6.f,true,captureRadius);float dzCapture=z-go->GetPositionZ();if(!std::isfinite(z)||!WorldBotTowerPolicy::WithinSphere(x-go->GetPositionX(),y-go->GetPositionY(),dzCapture,captureRadius-5.f))continue;
+  std::unique_ptr<PathInfo> route(new PathInfo(player,8192));route->ExcludeSteepSlopes();route->setUseStrightPath(true);bool ok=route->calculate(x,y,z);result.type=route->getPathType();result.points=route->getPath().size();result.x=x;result.y=y;result.z=z;result.length=route->getPath().empty()?0.f:route->Length();
   if(!result.gridSamples&&result.type!=PATHFIND_NORMAL){
    result.beforeType=result.type;
    float dx=x-player->GetPositionX(),dy=y-player->GetPositionY(),distance=std::hypot(dx,dy);
@@ -64,7 +64,7 @@ Goal NativeGoal(Player* player,GameObject* go,uint32 now){
    // partial route. Destination-only loading can leave intervening mesh gaps.
    if(distance>60&&distance<=2500){unsigned steps=std::min(8u,std::max(1u,unsigned(std::ceil(distance/300.f))));float nx=distance>0?-dy/distance:0,ny=distance>0?dx/distance:0;
     for(unsigned step=1;step<=steps;++step)for(float side:{-200.f,0.f,200.f}){float fraction=float(step)/steps;map->ForceLoadGridsAroundPosition(player->GetPositionX()+dx*fraction+nx*side,player->GetPositionY()+dy*fraction+ny*side);++result.gridSamples;}
-    route.reset(new PathInfo(player));route->ExcludeSteepSlopes();route->setUseStrightPath(true);ok=route->calculate(x,y,z);result.type=route->getPathType();result.points=route->getPath().size();result.length=route->getPath().empty()?0.f:route->Length();
+    route.reset(new PathInfo(player,8192));route->ExcludeSteepSlopes();route->setUseStrightPath(true);ok=route->calculate(x,y,z);result.type=route->getPathType();result.points=route->getPath().size();result.length=route->getPath().empty()?0.f:route->Length();
    }
   }
   if(!route->getPath().empty()){auto end=route->getPath().back();result.endX=end.x;result.endY=end.y;result.endZ=end.z;}
@@ -72,11 +72,12 @@ Goal NativeGoal(Player* player,GameObject* go,uint32 now){
   if(std::hypot(end.x-x,end.y-y)>2||std::fabs(end.z-z)>2)continue;
   result.valid=true;break;
  }
+ if(!result.valid){PathInfo comparison(player,8192);comparison.setUseStrightPath(true);comparison.calculate(result.x,result.y,result.z);result.defaultFilterType=comparison.getPathType();result.defaultFilterPoints=comparison.getPath().size();result.defaultFilterLength=comparison.getPath().empty()?0.f:comparison.Length();}
  goals[key]=result;return result;
 }
 bool NativeTravelLeg(Player* player,float& x,float& y,float& z){
  if(std::sqrt(player->GetDistanceSqr(x,y,z))<=60)return true;
- PathInfo global(player);global.ExcludeSteepSlopes();global.setUseStrightPath(true);
+ PathInfo global(player,8192);global.ExcludeSteepSlopes();global.setUseStrightPath(true);
  if(!global.calculate(x,y,z)||global.getPathType()!=PATHFIND_NORMAL||global.getPath().size()<2)return false;
  float walked=0;auto from=global.getPath().front();
  for(unsigned i=1;i<global.getPath().size();++i){auto to=global.getPath()[i];float dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z;float length=std::sqrt(dx*dx+dy*dy+dz*dz);
@@ -95,9 +96,9 @@ bool NativeTravelLeg(Player* player,float& x,float& y,float& z){
 void Status(uint32 now){if(statusAt&&uint32(now-statusAt)<2000)return;statusAt=now;
  TowerJson out={{"schema_version",1},{"at",time(nullptr)},{"error",loadError},{"groups",TowerJson::array()}};
  for(auto const& s:squads){TowerJson row={{"id",s.id},{"objective_guid",s.objective},{"phase",s.phase},{"patrol",s.patrol},{"selections",s.selections},{"reclaims",s.reclaims},{"gatherAt",s.gatherAt},{"wipeAt",s.wipeAt},{"members",TowerJson::array()}};
- for(auto id:s.members){TowerJson a={{"guid",id},{"phase",actors[id].phase}};if(auto p=Find(id)){a["name"]=p->GetName();a["online"]=p->IsInWorld();a["alive"]=p->IsAlive();a["map"]=p->GetMapId();a["x"]=p->GetPositionX();a["y"]=p->GetPositionY();a["z"]=p->GetPositionZ();a["hp"]=p->GetHealthPercent();a["mana"]=p->GetPowerPercent(POWER_MANA);a["combat"]=p->IsInCombat();a["moving"]=p->IsMoving();a["capture_eligible"]=p->IsOutdoorPvPActive();a["ghost"]=p->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST);a["pvp_desired"]=p->IsPvPDesired();a["motion"]=uint32(p->GetMotionMaster()->GetCurrentMovementGeneratorType());a["mounted"]=p->IsMounted();if(auto ai=dynamic_cast<WorldBotAI*>(p->AI())){a["role"]=uint32(ai->GetRole());a["preset_verified"]=ai->PresetVerified();a["nav_type"]=ai->NavDiagnostic().type;a["nav_points"]=ai->NavDiagnostic().points;}a["group"]=p->GetGroup()?p->GetGroup()->GetLeaderGuid().GetCounter():0;}row["members"].push_back(a);}out["groups"].push_back(row);}
+ for(auto id:s.members){TowerJson a={{"guid",id},{"phase",actors[id].phase},{"corpse_type",actors[id].corpseType},{"corpse_default_type",actors[id].corpseDefaultType},{"corpse_length",actors[id].corpseLength},{"corpse_default_length",actors[id].corpseDefaultLength}};if(auto p=Find(id)){a["name"]=p->GetName();a["online"]=p->IsInWorld();a["alive"]=p->IsAlive();a["map"]=p->GetMapId();a["x"]=p->GetPositionX();a["y"]=p->GetPositionY();a["z"]=p->GetPositionZ();a["hp"]=p->GetHealthPercent();a["mana"]=p->GetPowerPercent(POWER_MANA);a["combat"]=p->IsInCombat();a["moving"]=p->IsMoving();a["capture_eligible"]=p->IsOutdoorPvPActive();a["ghost"]=p->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST);a["pvp_desired"]=p->IsPvPDesired();a["motion"]=uint32(p->GetMotionMaster()->GetCurrentMovementGeneratorType());a["mounted"]=p->IsMounted();if(auto ai=dynamic_cast<WorldBotAI*>(p->AI())){a["role"]=uint32(ai->GetRole());a["preset_verified"]=ai->PresetVerified();a["nav_type"]=ai->NavDiagnostic().type;a["nav_points"]=ai->NavDiagnostic().points;}a["group"]=p->GetGroup()?p->GetGroup()->GetLeaderGuid().GetCounter():0;}row["members"].push_back(a);}out["groups"].push_back(row);}
  auto* outdoor=dynamic_cast<OutdoorPvP*>(sZoneScriptMgr.GetZoneScript(139));out["towers"]=TowerJson::array();if(outdoor)for(auto const& cp:outdoor->CapturePoints()){TowerJson t={{"guid",cp.first},{"value",cp.second->CaptureValue()},{"maximum",cp.second->CaptureMaximum()},{"alliance_active",cp.second->CaptureActive(0)},{"horde_active",cp.second->CaptureActive(1)}};if(auto go=cp.second->CaptureObject()){t["entry"]=go->GetEntry();t["x"]=go->GetPositionX();t["y"]=go->GetPositionY();t["z"]=go->GetPositionZ();}out["towers"].push_back(t);}
- out["routes"]=TowerJson::array();for(auto const& row:goals)out["routes"].push_back({{"actor",row.first.first},{"tower",row.first.second},{"valid",row.second.valid},{"type",row.second.type},{"before_type",row.second.beforeType},{"grid_samples",row.second.gridSamples},{"start_x",row.second.startX},{"start_y",row.second.startY},{"start_z",row.second.startZ},{"end_x",row.second.endX},{"end_y",row.second.endY},{"end_z",row.second.endZ},{"points",row.second.points},{"length",row.second.length},{"x",row.second.x},{"y",row.second.y},{"z",row.second.z}});
+ out["routes"]=TowerJson::array();for(auto const& row:goals)out["routes"].push_back({{"actor",row.first.first},{"tower",row.first.second},{"valid",row.second.valid},{"type",row.second.type},{"before_type",row.second.beforeType},{"default_filter_type",row.second.defaultFilterType},{"default_filter_points",row.second.defaultFilterPoints},{"default_filter_length",row.second.defaultFilterLength},{"grid_samples",row.second.gridSamples},{"start_x",row.second.startX},{"start_y",row.second.startY},{"start_z",row.second.startZ},{"end_x",row.second.endX},{"end_y",row.second.endY},{"end_z",row.second.endZ},{"points",row.second.points},{"length",row.second.length},{"x",row.second.x},{"y",row.second.y},{"z",row.second.z}});
  std::string path=sConfig.GetStringDefault("WorldBotTower.StatusFile","/workspace/vmangos/run/world-bot-towers-status.json");std::ofstream f(path+".tmp");f<<out.dump(2)<<'\n';f.close();if(f)std::rename((path+".tmp").c_str(),path.c_str());}
 }
 bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
@@ -130,9 +131,27 @@ bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
   Corpse* corpse=p->GetCorpse();if(!corpse)return pause(uint32(now-ai.m_deadAt)>180000?"failed_missing_corpse_group_degraded":"missing_corpse");if(corpse->GetMapId()!=p->GetMapId())return pause("corpse_cross_map");
   bool inside=corpse->IsWithinDistInMap(p,CORPSE_RECLAIM_RADIUS,true),delay=corpse->GetGhostTime()+p->GetCorpseReclaimDelay(corpse->GetType()==CORPSE_RESURRECTABLE_PVP)<=time(nullptr);
   if(WorldBotTowerPolicy::Reclaim(inside,delay,WorldBotTowerPolicy::BarrierReady(anyAlive,allCorpseReady,members.size()),squad->wipeAt?uint32(now-squad->wipeAt):90000)){
-   WorldPackets::Misc::ReclaimCorpse request;request.guid=corpse->GetObjectGuid();p->GetSession()->HandleReclaimCorpseOpcode(request);if(p->IsAlive()){++squad->reclaims;squad->regroupAt=now;}return pause(p->IsAlive()?"native_reclaim_success":"native_reclaim_wait");}
+   WorldPackets::Misc::ReclaimCorpse request;request.guid=corpse->GetObjectGuid();p->GetSession()->HandleReclaimCorpseOpcode(request);if(p->IsAlive()){actor.corpseLegAt=0;++squad->reclaims;squad->regroupAt=now;}return pause(p->IsAlive()?"native_reclaim_success":"native_reclaim_wait");}
   if(inside)return pause("corpse_squad_barrier");
-  PathInfo route(p);route.ExcludeSteepSlopes();route.calculate(corpse->GetPositionX(),corpse->GetPositionY(),corpse->GetPositionZ());if(route.getPath().empty())return pause("corpse_path_unreachable");auto end=route.getPath().back();float dx=end.x-corpse->GetPositionX(),dy=end.y-corpse->GetPositionY(),dz=end.z-corpse->GetPositionZ();if(!WorldBotCorpsePolicy::LegalApproach(unsigned(route.getPathType()),route.getPath().size(),std::sqrt(dx*dx+dy*dy+dz*dz),CORPSE_RECLAIM_RADIUS))return pause("corpse_path_outside_reclaim_radius");ai.Navigate(end.x,end.y,end.z);return pause("corpse_travel");
+  if(actor.corpseGuid==corpse->GetGUIDLow()&&actor.corpseLegAt&&uint32(now-actor.corpseLegAt)<15000&&!WorldBotTowerPolicy::Arrived(std::sqrt(p->GetDistanceSqr(actor.corpseLegX,actor.corpseLegY,actor.corpseLegZ)))){ai.Navigate(actor.corpseLegX,actor.corpseLegY,actor.corpseLegZ);return pause("corpse_travel");}
+  if(actor.corpseQueryAt&&uint32(now-actor.corpseQueryAt)<5000)return pause("corpse_route_retry_backoff");actor.corpseQueryAt=now;
+  bool found=false;Movement::Vector3 end;float best=1e9;
+  p->GetMap()->ForceLoadGridsAroundPosition(corpse->GetPositionX(),corpse->GetPositionY());
+  for(unsigned attempt=0;attempt<25;++attempt){float angle=attempt*.785398f;float radius=attempt==0?0:attempt<=8?10.f:attempt<=16?20.f:28.f;
+   float x=corpse->GetPositionX()+std::cos(angle)*radius,y=corpse->GetPositionY()+std::sin(angle)*radius;
+   float z=p->GetMap()->GetHeight(x,y,corpse->GetPositionZ()+5.f,true,CORPSE_RECLAIM_RADIUS);
+   float dx=x-corpse->GetPositionX(),dy=y-corpse->GetPositionY(),dz=z-corpse->GetPositionZ();
+   if(!std::isfinite(z)||!WorldBotTowerPolicy::WithinSphere(dx,dy,dz,CORPSE_RECLAIM_RADIUS-3))continue;
+   PathInfo route(p,8192);route.ExcludeSteepSlopes();route.setUseStrightPath(true);route.calculate(x,y,z);actor.corpseType=route.getPathType();actor.corpseLength=route.getPath().empty()?0.f:route.Length();
+   if(route.getPathType()!=PATHFIND_NORMAL||route.getPath().empty())continue;auto point=route.getPath().back();dx=point.x-corpse->GetPositionX();dy=point.y-corpse->GetPositionY();dz=point.z-corpse->GetPositionZ();
+   if(!WorldBotCorpsePolicy::LegalApproach(unsigned(route.getPathType()),route.getPath().size(),std::sqrt(dx*dx+dy*dy+dz*dz),CORPSE_RECLAIM_RADIUS))continue;
+   if(route.Length()<best){best=route.Length();end=point;found=true;break;}
+  }
+  if(!found)return pause("corpse_path_outside_reclaim_radius");
+  float x=end.x,y=end.y,z=end.z;
+  if(actor.corpseGuid==corpse->GetGUIDLow()&&actor.corpseLegAt&&uint32(now-actor.corpseLegAt)<15000&&!WorldBotTowerPolicy::Arrived(std::sqrt(p->GetDistanceSqr(actor.corpseLegX,actor.corpseLegY,actor.corpseLegZ)))){x=actor.corpseLegX;y=actor.corpseLegY;z=actor.corpseLegZ;}
+  else {if(!NativeTravelLeg(p,x,y,z))return pause("corpse_no_legal_short_leg");actor.corpseGuid=corpse->GetGUIDLow();actor.corpseLegAt=now;actor.corpseLegX=x;actor.corpseLegY=y;actor.corpseLegZ=z;}
+  ai.Navigate(x,y,z);return pause("corpse_travel");
  }
  ai.m_deadAt=0;
  if(p->GetGroup()!=leader->GetGroup())return pause("split_group_wait");
@@ -185,7 +204,7 @@ bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
  float x=goal.x,y=goal.y,z=goal.z;
  float distance=std::sqrt(p->GetDistanceSqr(x,y,z));if(WorldBotTowerPolicy::Arrived(distance)){p->StopMoving();if(p->GetMotionMaster()->GetCurrentMovementGeneratorType()!=IDLE_MOTION_TYPE)p->GetMotionMaster()->Clear();return pause(allFull?"guard_holding":"native_capture_holding");}
  if(!p->IsMounted()&&!p->IsInWater()&&p->GetTerrain()->IsOutdoors(p->GetPositionX(),p->GetPositionY(),p->GetPositionZ())&&(!actor.mountAt||uint32(now-actor.mountAt)>15000)){
-  PathInfo route(p);route.setUseStrightPath(true);route.calculate(x,y,z);auto spell=sSpellMgr.GetSpellEntry(BotMountPolicy::Select(p->GetGUIDLow(),p->GetRace(),p->GetClass(),p->GetLevel()));if(spell&&route.getPathType()==PATHFIND_NORMAL){float increase=0;for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));float speed=p->GetSpeed(MOVE_RUN)*(100+increase)/100;
+  PathInfo route(p,8192);route.setUseStrightPath(true);route.calculate(x,y,z);auto spell=sSpellMgr.GetSpellEntry(BotMountPolicy::Select(p->GetGUIDLow(),p->GetRace(),p->GetClass(),p->GetLevel()));if(spell&&route.getPathType()==PATHFIND_NORMAL){float increase=0;for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));float speed=p->GetSpeed(MOVE_RUN)*(100+increase)/100;
    if(BattleBotTactics::MountSavesTime(route.Length(),p->GetSpeed(MOVE_RUN),speed,BattleBotPolicyRuntime::ActualCastTime(p,spell)/1000.f)&&ai.CanTryToCastSpell(p,spell)){actor.mountAt=now;p->StopMoving();if(p->IsInDisallowedMountForm())p->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);if(ai.DoCastSpell(p,spell)==SPELL_CAST_OK)return pause("mount_casting");}}
  }
  if(actor.legTower==squad->objective&&actor.legAt&&uint32(now-actor.legAt)<15000&&!WorldBotTowerPolicy::Arrived(std::sqrt(p->GetDistanceSqr(actor.legX,actor.legY,actor.legZ)))){x=actor.legX;y=actor.legY;z=actor.legZ;}
