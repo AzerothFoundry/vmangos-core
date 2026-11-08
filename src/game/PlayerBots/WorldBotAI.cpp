@@ -170,11 +170,12 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
   Field* fields=pos->Fetch();
   // A persistent companion belonging to a group must keep its saved location.
   if(!fields[4].GetUInt32()){
-   Map* map=sMapMgr.FindMap(m_profile.map);
-   if(!map){m_activity="city_spawn_map_unavailable";return false;}
+   Map* map=sMapMgr.FindMap(m_profile.map,towerPlacement?sMapMgr.GetContinentInstanceId(m_profile.map,m_profile.x,m_profile.y):0);
+   if(!map){m_activity="city_spawn_map_unavailable";sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotTowerInit] guid=%u map_unavailable map=%u",m_profile.characterGuid,m_profile.map);return false;}
+   if(towerPlacement)map->ForceLoadGridsAroundPosition(m_profile.x,m_profile.y);
    float radius=std::min(m_profile.radius,40.0f);
    float anchorZ=map->GetHeight(m_profile.x,m_profile.y,m_profile.z+6.0f,true,12.0f);
-   if(!std::isfinite(anchorZ)||std::fabs(anchorZ-m_profile.z)>6.0f){m_activity="city_spawn_anchor_invalid";return false;}
+   if(!std::isfinite(anchorZ)||std::fabs(anchorZ-m_profile.z)>6.0f){m_activity="city_spawn_anchor_invalid";sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotTowerInit] guid=%u anchor_invalid xyz=%.3f,%.3f,%.3f ground=%.3f",m_profile.characterGuid,m_profile.x,m_profile.y,m_profile.z,anchorZ);return false;}
    auto valid=[&](float x,float y,float z){
     if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z)||std::hypot(x-m_profile.x,y-m_profile.y)>radius)return false;
     float ground=map->GetHeight(x,y,z+6.0f,true,12.0f);
@@ -193,7 +194,7 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
      z=map->GetHeight(x,y,z+6.0f,true,12.0f);
      found=valid(x,y,z);
     }
-    if(!found){m_activity="city_spawn_no_valid_ground";return false;}
+    if(!found){m_activity="city_spawn_no_valid_ground";sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotTowerInit] guid=%u no_valid_ground anchor=%.3f,%.3f,%.3f radius=%.3f",m_profile.characterGuid,m_profile.x,m_profile.y,anchorZ,radius);return false;}
     if(!CharacterDatabase.DirectPExecute("UPDATE characters SET map=%u,position_x=%.6f,position_y=%.6f,position_z=%.6f WHERE guid=%u AND account=%u AND create_time=%llu",m_profile.map,x,y,z,m_profile.characterGuid,m_profile.accountId,(unsigned long long)m_profile.createdAt))return false;
     sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"[WorldBot] gate spawn validated guid=%u map=%u xyz=%.3f,%.3f,%.3f",m_profile.characterGuid,m_profile.map,x,y,z);
    }
