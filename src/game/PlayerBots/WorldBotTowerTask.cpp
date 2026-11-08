@@ -136,7 +136,17 @@ bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
  p->RemoveSpellsCausingAura(SPELL_AURA_MOD_STEALTH);p->RemoveSpellsCausingAura(SPELL_AURA_MOD_INVISIBILITY);
  unsigned index=std::find(squad->members.begin(),squad->members.end(),p->GetGUIDLow())-squad->members.begin();float angle=float(index)*1.256637f+(p->GetGUIDLow()%7)*.1f;
  float x=go->GetPositionX()+std::cos(angle)*5,y=go->GetPositionY()+std::sin(angle)*5,z=go->GetPositionZ();
- p->UpdateGroundPositionZ(x,y,z);if(std::fabs(z-go->GetPositionZ())>8)return pause("formation_ground_invalid");
+ // Query only the nearby floor, never the highest roof/WMO surface.
+ Map* map=p->GetMap();bool safe=false;
+ for(unsigned attempt=0;attempt<8&&!safe;++attempt){
+  float candidateAngle=angle+attempt*.785398f;float radius=attempt<4?5.f:2.f;
+  x=go->GetPositionX()+std::cos(candidateAngle)*radius;y=go->GetPositionY()+std::sin(candidateAngle)*radius;
+  z=map->GetHeight(x,y,go->GetPositionZ()+6.f,true,12.f);
+  if(!std::isfinite(z)||std::fabs(z-go->GetPositionZ())>6.f)continue;
+  PathInfo formation(p);formation.ExcludeSteepSlopes();if(!formation.calculate(x,y,z)||formation.getPathType()!=PATHFIND_NORMAL||formation.getPath().empty())continue;
+  auto end=formation.getPath().back();safe=std::hypot(end.x-x,end.y-y)<2.f&&std::fabs(end.z-z)<2.f;
+ }
+ if(!safe)return pause("formation_no_legal_ground_route");
  float distance=p->GetDistance(x,y,z);if(distance<4){p->StopMoving();if(p->GetMotionMaster()->GetCurrentMovementGeneratorType()!=IDLE_MOTION_TYPE)p->GetMotionMaster()->Clear();return pause(allFull?"guard_holding":"native_capture_holding");}
  if(!p->IsMounted()&&!p->IsInWater()&&p->GetTerrain()->IsOutdoors(p->GetPositionX(),p->GetPositionY(),p->GetPositionZ())&&(!actor.mountAt||uint32(now-actor.mountAt)>15000)){
   PathInfo route(p);route.calculate(x,y,z);auto spell=sSpellMgr.GetSpellEntry(BotMountPolicy::Select(p->GetGUIDLow(),p->GetRace(),p->GetClass(),p->GetLevel()));if(spell&&route.getPathType()==PATHFIND_NORMAL){float increase=0;for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));float speed=p->GetSpeed(MOVE_RUN)*(100+increase)/100;
