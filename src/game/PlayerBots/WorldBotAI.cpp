@@ -170,7 +170,7 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
   Field* fields=pos->Fetch();
   // A persistent companion belonging to a group must keep its saved location.
   if(!fields[4].GetUInt32()){
-   Map* map=sMapMgr.FindMap(m_profile.map,towerPlacement?sMapMgr.GetContinentInstanceId(m_profile.map,m_profile.x,m_profile.y):0);
+   Map* map=towerPlacement?sMapMgr.CreateContinentMap(m_profile.map,m_profile.x,m_profile.y):sMapMgr.FindMap(m_profile.map);
    if(!map){m_activity="city_spawn_map_unavailable";sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotTowerInit] guid=%u map_unavailable map=%u",m_profile.characterGuid,m_profile.map);return false;}
    if(towerPlacement)map->ForceLoadGridsAroundPosition(m_profile.x,m_profile.y);
    float radius=std::min(m_profile.radius,40.0f);
