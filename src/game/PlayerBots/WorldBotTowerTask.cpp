@@ -29,6 +29,7 @@
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <mutex>
+#include <memory>
 #include <map>
 #include <set>
 #include <ctime>
@@ -45,18 +46,29 @@ void Load(){if(loaded)return;loaded=true;try{
  std::ifstream saved(sConfig.GetStringDefault("WorldBotTower.StatusFile","/workspace/vmangos/run/world-bot-towers-status.json"));if(saved){TowerJson snapshot;saved>>snapshot;for(auto const& row:snapshot.value("groups",TowerJson::array()))for(auto& squad:squads)if(row.value("id",std::string())==squad.id){squad.objective=row.value("objective_guid",0u);squad.phase="restored_revalidate";}}
  }catch(std::exception const& e){loadError=e.what();squads.clear();sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotTower] config rejected: %s",e.what());}}
 Player* Find(uint32 guid){return ObjectAccessor::FindPlayer(ObjectGuid(HIGHGUID_PLAYER,guid));}
-struct Goal {float x=0,y=0,z=0,length=0;uint32 at=0,points=0;int type=-1;bool valid=false;};
+struct Goal {float x=0,y=0,z=0,length=0;uint32 at=0,points=0,gridSamples=0;int type=-1,beforeType=-1;float startX=0,startY=0,startZ=0,endX=0,endY=0,endZ=0;bool valid=false;};
 std::map<std::pair<uint32,uint32>,Goal> goals;
 Goal NativeGoal(Player* player,GameObject* go,uint32 now){
  auto key=std::make_pair(player->GetGUIDLow(),go->GetGUIDLow());auto old=goals.find(key);if(old!=goals.end()&&uint32(now-old->second.at)<(old->second.valid?30000u:5000u))return old->second;
- Goal result;result.at=now;Map* map=player->GetMap();map->ForceLoadGridsAroundPosition(go->GetPositionX(),go->GetPositionY());
+ Goal result;result.at=now;result.startX=player->GetPositionX();result.startY=player->GetPositionY();result.startZ=player->GetPositionZ();Map* map=player->GetMap();map->ForceLoadGridsAroundPosition(go->GetPositionX(),go->GetPositionY());
  std::vector<Goal> shared;for(auto const& candidate:goals)if(shared.size()<8&&candidate.first.second==go->GetGUIDLow()&&candidate.first.first!=player->GetGUIDLow()&&candidate.second.valid)shared.push_back(candidate.second);
  for(unsigned attempt=0;attempt<12+shared.size();++attempt){float angle=float(player->GetGUIDLow()%17)*.37f+attempt*.785398f;float radius=attempt<4?5.f:attempt<8?12.f:25.f;
   float x=go->GetPositionX()+std::cos(angle)*radius,y=go->GetPositionY()+std::sin(angle)*radius;
   if(attempt>=12){x=shared[attempt-12].x;y=shared[attempt-12].y;}
   float z=map->GetHeight(x,y,go->GetPositionZ()+6.f,true,12.f);if(!std::isfinite(z)||std::fabs(z-go->GetPositionZ())>8)continue;
-  PathInfo route(player);route.ExcludeSteepSlopes();bool ok=route.calculate(x,y,z);result.type=route.getPathType();result.points=route.getPath().size();result.x=x;result.y=y;result.z=z;result.length=route.getPath().empty()?0.f:route.Length();
-  if(!ok||result.type!=PATHFIND_NORMAL||route.getPath().empty())continue;auto end=route.getPath().back();
+  std::unique_ptr<PathInfo> route(new PathInfo(player));route->ExcludeSteepSlopes();bool ok=route->calculate(x,y,z);result.type=route->getPathType();result.points=route->getPath().size();result.x=x;result.y=y;result.z=z;result.length=route->getPath().empty()?0.f:route->Length();
+  if(!result.gridSamples&&result.type!=PATHFIND_NORMAL){
+   result.beforeType=result.type;
+   float dx=x-player->GetPositionX(),dy=y-player->GetPositionY(),distance=std::hypot(dx,dy);
+   // Load a bounded native corridor, without moving the actor or accepting a
+   // partial route. Destination-only loading can leave intervening mesh gaps.
+   if(distance>60&&distance<=2500){unsigned steps=std::min(8u,std::max(1u,unsigned(std::ceil(distance/300.f))));float nx=distance>0?-dy/distance:0,ny=distance>0?dx/distance:0;
+    for(unsigned step=1;step<=steps;++step)for(float side:{-200.f,0.f,200.f}){float fraction=float(step)/steps;map->ForceLoadGridsAroundPosition(player->GetPositionX()+dx*fraction+nx*side,player->GetPositionY()+dy*fraction+ny*side);++result.gridSamples;}
+    route.reset(new PathInfo(player));route->ExcludeSteepSlopes();ok=route->calculate(x,y,z);result.type=route->getPathType();result.points=route->getPath().size();result.length=route->getPath().empty()?0.f:route->Length();
+   }
+  }
+  if(!route->getPath().empty()){auto end=route->getPath().back();result.endX=end.x;result.endY=end.y;result.endZ=end.z;}
+  if(!ok||result.type!=PATHFIND_NORMAL||route->getPath().empty())continue;auto end=route->getPath().back();
   if(std::hypot(end.x-x,end.y-y)>2||std::fabs(end.z-z)>2)continue;
   result.valid=true;break;
  }
@@ -67,7 +79,7 @@ void Status(uint32 now){if(statusAt&&uint32(now-statusAt)<2000)return;statusAt=n
  for(auto const& s:squads){TowerJson row={{"id",s.id},{"objective_guid",s.objective},{"phase",s.phase},{"patrol",s.patrol},{"selections",s.selections},{"reclaims",s.reclaims},{"gatherAt",s.gatherAt},{"wipeAt",s.wipeAt},{"members",TowerJson::array()}};
  for(auto id:s.members){TowerJson a={{"guid",id},{"phase",actors[id].phase}};if(auto p=Find(id)){a["name"]=p->GetName();a["online"]=p->IsInWorld();a["alive"]=p->IsAlive();a["map"]=p->GetMapId();a["x"]=p->GetPositionX();a["y"]=p->GetPositionY();a["z"]=p->GetPositionZ();a["hp"]=p->GetHealthPercent();a["mana"]=p->GetPowerPercent(POWER_MANA);a["combat"]=p->IsInCombat();a["moving"]=p->IsMoving();a["capture_eligible"]=p->IsOutdoorPvPActive();a["ghost"]=p->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST);a["pvp_desired"]=p->IsPvPDesired();a["motion"]=uint32(p->GetMotionMaster()->GetCurrentMovementGeneratorType());a["mounted"]=p->IsMounted();if(auto ai=dynamic_cast<WorldBotAI*>(p->AI())){a["role"]=uint32(ai->GetRole());a["preset_verified"]=ai->PresetVerified();a["nav_type"]=ai->NavDiagnostic().type;a["nav_points"]=ai->NavDiagnostic().points;}a["group"]=p->GetGroup()?p->GetGroup()->GetLeaderGuid().GetCounter():0;}row["members"].push_back(a);}out["groups"].push_back(row);}
  auto* outdoor=dynamic_cast<OutdoorPvP*>(sZoneScriptMgr.GetZoneScript(139));out["towers"]=TowerJson::array();if(outdoor)for(auto const& cp:outdoor->CapturePoints()){TowerJson t={{"guid",cp.first},{"value",cp.second->CaptureValue()},{"maximum",cp.second->CaptureMaximum()},{"alliance_active",cp.second->CaptureActive(0)},{"horde_active",cp.second->CaptureActive(1)}};if(auto go=cp.second->CaptureObject()){t["entry"]=go->GetEntry();t["x"]=go->GetPositionX();t["y"]=go->GetPositionY();t["z"]=go->GetPositionZ();}out["towers"].push_back(t);}
- out["routes"]=TowerJson::array();for(auto const& row:goals)out["routes"].push_back({{"actor",row.first.first},{"tower",row.first.second},{"valid",row.second.valid},{"type",row.second.type},{"points",row.second.points},{"length",row.second.length},{"x",row.second.x},{"y",row.second.y},{"z",row.second.z}});
+ out["routes"]=TowerJson::array();for(auto const& row:goals)out["routes"].push_back({{"actor",row.first.first},{"tower",row.first.second},{"valid",row.second.valid},{"type",row.second.type},{"before_type",row.second.beforeType},{"grid_samples",row.second.gridSamples},{"start_x",row.second.startX},{"start_y",row.second.startY},{"start_z",row.second.startZ},{"end_x",row.second.endX},{"end_y",row.second.endY},{"end_z",row.second.endZ},{"points",row.second.points},{"length",row.second.length},{"x",row.second.x},{"y",row.second.y},{"z",row.second.z}});
  std::string path=sConfig.GetStringDefault("WorldBotTower.StatusFile","/workspace/vmangos/run/world-bot-towers-status.json");std::ofstream f(path+".tmp");f<<out.dump(2)<<'\n';f.close();if(f)std::rename((path+".tmp").c_str(),path.c_str());}
 }
 bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
