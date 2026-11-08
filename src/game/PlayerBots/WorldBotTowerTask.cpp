@@ -50,8 +50,10 @@ std::map<std::pair<uint32,uint32>,Goal> goals;
 Goal NativeGoal(Player* player,GameObject* go,uint32 now){
  auto key=std::make_pair(player->GetGUIDLow(),go->GetGUIDLow());auto old=goals.find(key);if(old!=goals.end()&&uint32(now-old->second.at)<(old->second.valid?30000u:5000u))return old->second;
  Goal result;result.at=now;Map* map=player->GetMap();map->ForceLoadGridsAroundPosition(go->GetPositionX(),go->GetPositionY());
- for(unsigned attempt=0;attempt<12;++attempt){float angle=float(player->GetGUIDLow()%17)*.37f+attempt*.785398f;float radius=attempt<4?5.f:attempt<8?12.f:25.f;
+ std::vector<Goal> shared;for(auto const& candidate:goals)if(shared.size()<8&&candidate.first.second==go->GetGUIDLow()&&candidate.first.first!=player->GetGUIDLow()&&candidate.second.valid)shared.push_back(candidate.second);
+ for(unsigned attempt=0;attempt<12+shared.size();++attempt){float angle=float(player->GetGUIDLow()%17)*.37f+attempt*.785398f;float radius=attempt<4?5.f:attempt<8?12.f:25.f;
   float x=go->GetPositionX()+std::cos(angle)*radius,y=go->GetPositionY()+std::sin(angle)*radius;
+  if(attempt>=12){x=shared[attempt-12].x;y=shared[attempt-12].y;}
   float z=map->GetHeight(x,y,go->GetPositionZ()+6.f,true,12.f);if(!std::isfinite(z)||std::fabs(z-go->GetPositionZ())>8)continue;
   PathInfo route(player);route.ExcludeSteepSlopes();bool ok=route.calculate(x,y,z);result.type=route.getPathType();result.points=route.getPath().size();result.x=x;result.y=y;result.z=z;result.length=route.getPath().empty()?0.f:route.Length();
   if(!ok||result.type!=PATHFIND_NORMAL||route.getPath().empty())continue;auto end=route.getPath().back();
@@ -143,7 +145,7 @@ bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
    unsigned reserved=0;for(auto const& other:squads)if(&other!=squad&&other.objective==cp.first){auto owner=Find(other.members.front());if(owner&&owner->GetTeam()==p->GetTeam())++reserved;}
    float score=WorldBotTowerPolicy::ObjectiveCost(route.length,reserved,leader->GetGUIDLow()+cp.first+(allFull?now/90000:0));if(score<best){best=score;chosen=cp.second;guid=cp.first;}
   }
-  if(!chosen)return pause("no_legal_tower_route");squad->objective=guid;squad->until=now+90000;objective=chosen;squad->patrol=patrol;++squad->selections;squad->phase=allFull?(patrol?"patrol":"guard"):"capture";
+  if(!chosen){if(objective){auto* old=objective->CaptureObject();if(old){auto footing=NativeGoal(p,old,now);if(footing.valid&&!WorldBotTowerPolicy::Arrived(std::sqrt(p->GetDistanceSqr(footing.x,footing.y,footing.z)))){ai.Navigate(footing.x,footing.y,footing.z);return pause("complete_current_tower_footing");}}}return pause("no_legal_tower_route");}squad->objective=guid;squad->until=now+90000;objective=chosen;squad->patrol=patrol;++squad->selections;squad->phase=allFull?(patrol?"patrol":"guard"):"capture";
   sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"[WorldBotTower] squad=%s objective=%u phase=%s",squad->id.c_str(),guid,squad->phase.c_str());
  }
  auto* go=objective->CaptureObject();if(!go)return pause("capture_object_unloaded");
@@ -151,7 +153,7 @@ bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
  p->RemoveSpellsCausingAura(SPELL_AURA_MOD_STEALTH);p->RemoveSpellsCausingAura(SPELL_AURA_MOD_INVISIBILITY);
  auto goal=NativeGoal(p,go,now);if(!goal.valid)return pause("formation_no_legal_ground_route");
  float x=goal.x,y=goal.y,z=goal.z;
- float distance=p->GetDistance(x,y,z);if(distance<4){p->StopMoving();if(p->GetMotionMaster()->GetCurrentMovementGeneratorType()!=IDLE_MOTION_TYPE)p->GetMotionMaster()->Clear();return pause(allFull?"guard_holding":"native_capture_holding");}
+ float distance=std::sqrt(p->GetDistanceSqr(x,y,z));if(WorldBotTowerPolicy::Arrived(distance)){p->StopMoving();if(p->GetMotionMaster()->GetCurrentMovementGeneratorType()!=IDLE_MOTION_TYPE)p->GetMotionMaster()->Clear();return pause(allFull?"guard_holding":"native_capture_holding");}
  if(!p->IsMounted()&&!p->IsInWater()&&p->GetTerrain()->IsOutdoors(p->GetPositionX(),p->GetPositionY(),p->GetPositionZ())&&(!actor.mountAt||uint32(now-actor.mountAt)>15000)){
   PathInfo route(p);route.calculate(x,y,z);auto spell=sSpellMgr.GetSpellEntry(BotMountPolicy::Select(p->GetGUIDLow(),p->GetRace(),p->GetClass(),p->GetLevel()));if(spell&&route.getPathType()==PATHFIND_NORMAL){float increase=0;for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));float speed=p->GetSpeed(MOVE_RUN)*(100+increase)/100;
    if(BattleBotTactics::MountSavesTime(route.Length(),p->GetSpeed(MOVE_RUN),speed,BattleBotPolicyRuntime::ActualCastTime(p,spell)/1000.f)&&ai.CanTryToCastSpell(p,spell)){actor.mountAt=now;p->StopMoving();if(p->IsInDisallowedMountForm())p->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);if(ai.DoCastSpell(p,spell)==SPELL_CAST_OK)return pause("mount_casting");}}

@@ -1,6 +1,6 @@
 #include "../src/game/PlayerBots/WorldBotTowerPolicy.h"
 #include <cassert>
-int main(){using namespace WorldBotTowerPolicy;
+int main(){using namespace WorldBotTowerPolicy;assert(!Arrived(3.9f));assert(!Arrived(1.01f));assert(Arrived(1.f));assert(Arrived(.3f));
 // Persistent squad objective lifecycle: keep unfinished tower, advance only at
 // raw endpoint, hold guard interval, then patrol; loss invalidates idle guards.
 assert(Decide(false,false,false,false)==Action::SelectCapture);

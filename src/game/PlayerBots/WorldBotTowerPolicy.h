@@ -6,6 +6,7 @@ inline Action Decide(bool objective,bool objectiveFull,bool allFull,bool expired
  if(!allFull)return !objective||objectiveFull?Action::SelectCapture:Action::KeepCapture;
  return !objective||expired?Action::SelectGuardOrPatrol:Action::KeepGuard;
 }
+inline bool Arrived(float distance3d){return distance3d<=1.f;}
 inline bool GatherWait(bool ready,unsigned elapsed){return !ready&&elapsed<45000;}
 inline bool BarrierReady(bool anyAlive,bool allReady,unsigned online){return anyAlive||(allReady&&online==5);}
 inline bool Full(float value,float maximum,bool alliance){return maximum>0&&(alliance?value>=maximum-.01f:value<=-maximum+.01f);}
