@@ -3360,3 +3360,8 @@ BotLoot33.Enabled = 0
 # Loaded once on first query; restart to replace catalog contents.
 # Descriptions are client base text, not live character-scaled calculations.
 GmSkills.EffectsFile = "gm-skills-effects-zhCN.tsv"
+
+# Persistent Eastern Plaguelands player squads. Roster is loaded on first use.
+WorldBotTower.Enabled = 0
+WorldBotTower.File = "/workspace/vmangos/_install/etc/world-bot-towers.json"
+WorldBotTower.StatusFile = "/workspace/vmangos/run/world-bot-towers-status.json"

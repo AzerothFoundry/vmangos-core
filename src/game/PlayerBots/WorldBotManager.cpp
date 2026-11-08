@@ -60,6 +60,7 @@ void LoadRoutes(){
 void Destination(Profile& profile,Player* player){
 
  auto* ai=player->AI()?dynamic_cast<WorldBotAI*>(player->AI()):nullptr;if(!ai)return;
+ if(profile.purpose=="plaguelands_towers")return;
  if(ai->PKTaskEnabled())return;
  auto mode=WorldBotModes::Detect(player);if(mode!=WorldBotModes::Mode::World&&mode!=WorldBotModes::Mode::City)return;
  if(player->GetLevel()>=60&&profile.purpose=="grinding"){
@@ -164,7 +165,7 @@ bool Load(){auto& s=state();
  for(auto const& row:inventory.at("profiles")){
   Profile p;p.ai.id=row.at("id").get<std::string>();p.ai.characterGuid=row.at("char_guid").get<uint32>();p.ai.accountId=row.at("account_id").get<uint32>();p.ai.createdAt=row.at("created_at").get<uint64>();if(!p.ai.characterGuid)continue;
   if(!names.insert(p.ai.id).second||!ids.insert(p.ai.characterGuid).second)throw std::runtime_error("Duplicate world bot profile or character");
-  p.purpose=row.value("purpose",std::string("grinding"));p.city=row.value("city",std::string());p.ai.purpose=p.purpose;if(p.purpose!="grinding"&&p.purpose!="city_ambient"&&p.purpose!="city_production"&&p.purpose!="city_duel"&&p.purpose!="city_healer")throw std::runtime_error("Unknown world bot purpose");
+  p.purpose=row.value("purpose",std::string("grinding"));p.city=row.value("city",std::string());p.ai.purpose=p.purpose;if(p.purpose!="grinding"&&p.purpose!="city_ambient"&&p.purpose!="city_production"&&p.purpose!="city_duel"&&p.purpose!="city_healer"&&p.purpose!="plaguelands_towers")throw std::runtime_error("Unknown world bot purpose");
   p.race=row.at("race").get<unsigned>();p.cls=row.at("class_id").get<unsigned>();p.low=row.at("band_min").get<unsigned>();p.high=row.at("band_max").get<unsigned>();
   if((p.purpose=="grinding"&&(p.low<1||p.low>59||p.high<p.low||p.high>59))||(p.purpose!="grinding"&&(p.low!=60||p.high!=60)))throw std::runtime_error("Invalid world bot level band");
   p.ai.specId=row.value("spec_id",0u);p.ai.gearId=row.value("gear_id",0u);p.ai.ammoItem=row.contains("ammo_item")&&!row["ammo_item"].is_null()?row["ammo_item"].get<uint32>():0;
@@ -205,7 +206,7 @@ void Update(uint32 diff){auto& s=state();
  static std::mt19937 random(std::random_device{}());
  uint32 now=WorldTimer::getMSTime();unsigned total=0,online60=0,ready60=0;std::map<std::string,unsigned> occupied,cityClasses;
  json counts={{"registered",s.profiles.size()},{"online",0},{"loading",0},{"transferring",0},{"grinding",0},{"party",0},{"battleground",0},{"instance",0},{"city",0},{"duel",0},{"level60",0}};json rows=json::array(),deficits=json::array();
- auto target=[&](Profile const& p){if(p.withdrawn)return 0u;std::string slot=ProfileSlot(p,p.level);if(p.purpose=="grinding")return s.targets.count(slot)?s.targets[slot]:s.perSlot;
+ auto target=[&](Profile const& p){if(p.withdrawn)return 0u;if(p.purpose=="plaguelands_towers")return 5u;std::string slot=ProfileSlot(p,p.level);if(p.purpose=="grinding")return s.targets.count(slot)?s.targets[slot]:s.perSlot;
   unsigned configured=p.purpose=="city_duel"?s.cityTargets[p.city]:s.cityTargets[p.purpose];
   auto role=p.purpose=="city_duel"?WorldBotPopulation::CityRole::Gate:p.purpose=="city_ambient"?WorldBotPopulation::CityRole::Ambient:p.purpose=="city_healer"?WorldBotPopulation::CityRole::Healer:WorldBotPopulation::CityRole::Other;
   return WorldBotPopulation::CityQuota(role,configured);};
@@ -257,7 +258,7 @@ void Update(uint32 diff){auto& s=state();
    counts["online"]=counts["online"].get<unsigned>()+1;if(counts.count(key))counts[key]=counts[key].get<unsigned>()+1;
    ++total;++occupied[ProfileSlot(p,p.level)];if(p.purpose=="city_duel")++cityClasses[p.city+":r"+std::to_string(p.race)+":c"+std::to_string(p.cls)];
    if(p.level>=60){++online60;++ready60;if(!s.sessionAt.count(p.ai.characterGuid)){s.sessionAt[p.ai.characterGuid]=now;s.sessionLength[p.ai.characterGuid]=WorldBotPopulation::SessionSeconds(s.sessionMin60,s.sessionMax60,random);}row["session_seconds"]=uint32(now-s.sessionAt[p.ai.characterGuid])/1000;}
-   bool overdue=p.level>=60&&WorldBotPopulation::Expired(now,s.sessionAt[p.ai.characterGuid],s.sessionLength[p.ai.characterGuid]);
+   bool overdue=p.purpose!="plaguelands_towers"&&p.level>=60&&WorldBotPopulation::Expired(now,s.sessionAt[p.ai.characterGuid],s.sessionLength[p.ai.characterGuid]);
    row["rotation_pending"]=overdue;if(p.level>=60)row["session_limit_seconds"]=s.sessionLength[p.ai.characterGuid];
    auto safe=safety(player);
    bool excess=(p.level>=60&&online60>s.cap60)||occupied[ProfileSlot(p,p.level)]>target(p);

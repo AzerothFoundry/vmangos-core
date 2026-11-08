@@ -1,0 +1,16 @@
+#include "../src/game/PlayerBots/WorldBotTowerPolicy.h"
+#include <cassert>
+int main(){using namespace WorldBotTowerPolicy;
+// Persistent squad objective lifecycle: keep unfinished tower, advance only at
+// raw endpoint, hold guard interval, then patrol; loss invalidates idle guards.
+assert(Decide(false,false,false,false)==Action::SelectCapture);
+assert(Decide(true,false,false,false)==Action::KeepCapture);
+assert(Decide(true,true,false,false)==Action::SelectCapture);
+assert(Decide(true,true,true,false)==Action::KeepGuard);
+assert(Decide(true,true,true,true)==Action::SelectGuardOrPatrol);
+assert(Decide(true,true,false,false)==Action::SelectCapture);
+// Missing/offline corpse members cannot satisfy a five-member wipe barrier;
+// bounded timeout still releases ready ghosts individually.
+assert(!BarrierReady(false,true,4));assert(BarrierReady(false,true,5));assert(BarrierReady(true,false,3));
+assert(GatherWait(false,44000));assert(!GatherWait(false,45000));assert(!GatherWait(true,0));
+assert(!Full(250,1200,true));assert(Full(1200,1200,true));assert(!Full(1199,1200,true));assert(Full(-1200,1200,false));assert(!Full(-400,1200,false));assert(!Full(0,0,true));assert(!Reclaim(true,false,true,999999));assert(!Reclaim(false,true,true,999999));assert(!Reclaim(true,true,false,89999));assert(Reclaim(true,true,false,90000));assert(Reclaim(true,true,true,0));assert(!Engage(true,true,false,true,20));assert(!Engage(true,true,true,false,20));assert(!Engage(true,false,true,true,20));assert(!Engage(true,true,true,true,46));assert(Engage(true,true,true,true,40));assert(ObjectiveCost(300,0,0)<ObjectiveCost(100,1,0));assert(ObjectiveCost(100,0,0)<ObjectiveCost(300,0,0));}

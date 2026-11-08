@@ -1,4 +1,5 @@
 #include "WorldBotAI.h"
+#include "WorldBotTowerTask.h"
 #include "Config/Config.h"
 #include "Pet.h"
 #include "TargetedMovementGenerator.h"
@@ -158,7 +159,12 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
  if(!identity || identity->Fetch()[0].GetUInt32()!=m_profile.accountId || identity->Fetch()[1].GetUInt64()!=m_profile.createdAt)return false;
  // Validate persistent gate actors before native login: no live cross-map
  // teleport, and never reuse a center Z for a different random XY.
- if(m_profile.purpose=="city_duel"&&!PKTaskEnabled()){
+ bool towerPlacement=false;
+ if(m_profile.purpose=="plaguelands_towers"&&m_profile.initialize){
+  std::unique_ptr<QueryResult> pristine(CharacterDatabase.PQuery("SELECT level,xp,money FROM characters WHERE guid=%u AND account=%u AND create_time=%llu",m_profile.characterGuid,m_profile.accountId,(unsigned long long)m_profile.createdAt));
+  if(!pristine)return false;Field* f=pristine->Fetch();towerPlacement=f[0].GetUInt32()==1&&f[1].GetUInt32()==0&&f[2].GetUInt32()==sWorld.getConfig(CONFIG_UINT32_START_PLAYER_MONEY);
+ }
+ if((m_profile.purpose=="city_duel"&&!PKTaskEnabled())||towerPlacement){
   std::unique_ptr<QueryResult> pos(CharacterDatabase.PQuery("SELECT map,position_x,position_y,position_z,(SELECT COUNT(*) FROM group_member WHERE member_guid=%u) FROM characters WHERE guid=%u",m_profile.characterGuid,m_profile.characterGuid));
   if(!pos)return false;
   Field* fields=pos->Fetch();
@@ -705,6 +711,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  PlayerBotAI::UpdateAI(diff);
  if(m_routeHearthPending&&TryRouteHearth())return;
  m_tick+=diff;m_save+=diff;m_service+=diff;m_roam+=diff;m_fastElapsed+=diff;
+ if(WorldBotTowerTask::Tick(*this,diff))return;
  if(UpdatePKTask(diff))return;
  if(MaintainWorldPvp(diff))return;
  if(me->IsAlive()&&IsInDuel()&&me->m_duel->startTime&&WorldBotModes::Update(*this,diff))return;

@@ -19,6 +19,7 @@ struct WorldBotProfile {
 struct WorldBotNavDiagnostic {int32 type=-1;uint32 at=0,map=0,points=0;std::array<float,3> start{},goal{},end{};};
 struct WorldBotServiceObservation {uint32 at=0,entry=0,flags=0,trainerType=0,trainerClass=0,faction=0,affordable=0;float distance=0;bool alive=false,friendly=false,los=false,trainerCompatible=false;};
 class WorldBotAI : public PartyBotAI {
+ friend class WorldBotTowerTask;
 public:
  WorldBotAI() : PartyBotAI() {}
  ~WorldBotAI() override;

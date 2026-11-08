@@ -1,0 +1,146 @@
+#include "WorldBotTowerTask.h"
+#include "WorldBotTowerPolicy.h"
+#include "BotMountPolicy.h"
+#include "WorldBotCorpsePolicy.h"
+#include "WorldBotAI.h"
+#include "Player.h"
+#include "Group.h"
+#include "Map.h"
+#include "Corpse.h"
+#include "GameObject.h"
+#include "ObjectAccessor.h"
+#include "ObjectMgr.h"
+#include "ZoneScriptMgr.h"
+#include "ZoneScript.h"
+#include "PathFinder.h"
+#include "MotionMaster.h"
+#include "WorldSession.h"
+#include "Packets/Misc.h"
+#include "PlayerBotMgr.h"
+#include "GridMap.h"
+#include "MoveSpline.h"
+#include "SpellMgr.h"
+#include "Spell.h"
+#include "BattleBotTactics.h"
+#include "Config/Config.h"
+#include "Timer.h"
+#include "Log.h"
+#include "Utilities/Random.h"
+#include <nlohmann/json.hpp>
+#include <fstream>
+#include <mutex>
+#include <map>
+#include <set>
+#include <ctime>
+#include <cstdio>
+using TowerJson=nlohmann::json;
+namespace {
+struct Squad {std::string id;std::vector<uint32> members;uint32 objective=0,until=0,wipeAt=0,selections=0,reclaims=0,regroupAt=0,gatherAt=0;bool patrol=false;std::string phase="gather";};
+struct Actor {uint32 tick=0,mountAt=0,buffAt=0;std::string phase="loading";};
+std::recursive_mutex mutex;std::vector<Squad> squads;std::map<uint32,Actor> actors;uint32 statusAt=0;bool loaded=false;std::string loadError;
+void Load(){if(loaded)return;loaded=true;try{
+ std::ifstream in(sConfig.GetStringDefault("WorldBotTower.File","/workspace/vmangos/_install/etc/world-bot-towers.json"));TowerJson config;in>>config;
+ if(config.value("schema_version",0)!=1)throw std::runtime_error("unsupported tower config");std::set<uint32> seen;
+ for(auto const& row:config.at("groups")){Squad s;s.id=row.at("id");s.members=row.at("members").get<std::vector<uint32>>();if(s.members.size()!=5)throw std::runtime_error("tower squad requires 5 GUIDs");for(auto id:s.members)if(!id||!seen.insert(id).second)throw std::runtime_error("duplicate tower member");squads.push_back(s);}
+ std::ifstream saved(sConfig.GetStringDefault("WorldBotTower.StatusFile","/workspace/vmangos/run/world-bot-towers-status.json"));if(saved){TowerJson snapshot;saved>>snapshot;for(auto const& row:snapshot.value("groups",TowerJson::array()))for(auto& squad:squads)if(row.value("id",std::string())==squad.id){squad.objective=row.value("objective_guid",0u);squad.phase="restored_revalidate";}}
+ }catch(std::exception const& e){loadError=e.what();squads.clear();sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"[WorldBotTower] config rejected: %s",e.what());}}
+Player* Find(uint32 guid){return ObjectAccessor::FindPlayer(ObjectGuid(HIGHGUID_PLAYER,guid));}
+void Status(uint32 now){if(statusAt&&uint32(now-statusAt)<2000)return;statusAt=now;
+ TowerJson out={{"schema_version",1},{"at",time(nullptr)},{"error",loadError},{"groups",TowerJson::array()}};
+ for(auto const& s:squads){TowerJson row={{"id",s.id},{"objective_guid",s.objective},{"phase",s.phase},{"patrol",s.patrol},{"selections",s.selections},{"reclaims",s.reclaims},{"gatherAt",s.gatherAt},{"wipeAt",s.wipeAt},{"members",TowerJson::array()}};
+ for(auto id:s.members){TowerJson a={{"guid",id},{"phase",actors[id].phase}};if(auto p=Find(id)){a["name"]=p->GetName();a["online"]=p->IsInWorld();a["alive"]=p->IsAlive();a["map"]=p->GetMapId();a["x"]=p->GetPositionX();a["y"]=p->GetPositionY();a["z"]=p->GetPositionZ();a["hp"]=p->GetHealthPercent();a["mana"]=p->GetPowerPercent(POWER_MANA);a["combat"]=p->IsInCombat();a["moving"]=p->IsMoving();a["capture_eligible"]=p->IsOutdoorPvPActive();a["ghost"]=p->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST);a["pvp_desired"]=p->IsPvPDesired();a["motion"]=uint32(p->GetMotionMaster()->GetCurrentMovementGeneratorType());a["mounted"]=p->IsMounted();if(auto ai=dynamic_cast<WorldBotAI*>(p->AI())){a["role"]=uint32(ai->GetRole());a["preset_verified"]=ai->PresetVerified();a["nav_type"]=ai->NavDiagnostic().type;a["nav_points"]=ai->NavDiagnostic().points;}a["group"]=p->GetGroup()?p->GetGroup()->GetLeaderGuid().GetCounter():0;}row["members"].push_back(a);}out["groups"].push_back(row);}
+ auto* outdoor=dynamic_cast<OutdoorPvP*>(sZoneScriptMgr.GetZoneScript(139));out["towers"]=TowerJson::array();if(outdoor)for(auto const& cp:outdoor->CapturePoints()){TowerJson t={{"guid",cp.first},{"value",cp.second->CaptureValue()},{"maximum",cp.second->CaptureMaximum()},{"alliance_active",cp.second->CaptureActive(0)},{"horde_active",cp.second->CaptureActive(1)}};if(auto go=cp.second->CaptureObject()){t["entry"]=go->GetEntry();t["x"]=go->GetPositionX();t["y"]=go->GetPositionY();t["z"]=go->GetPositionZ();}out["towers"].push_back(t);}
+ std::string path=sConfig.GetStringDefault("WorldBotTower.StatusFile","/workspace/vmangos/run/world-bot-towers-status.json");std::ofstream f(path+".tmp");f<<out.dump(2)<<'\n';f.close();if(f)std::rename((path+".tmp").c_str(),path.c_str());}
+}
+bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
+ if(ai.m_profile.purpose!="plaguelands_towers")return false;
+ std::lock_guard<std::recursive_mutex> lock(mutex);Load();Player* p=ai.me;uint32 now=WorldTimer::getMSTime();auto& actor=actors[p->GetGUIDLow()];
+ auto pause=[&](char const* reason){actor.phase=reason;ai.m_activity=std::string("tower_")+reason;Status(now);return true;};
+ if(!sConfig.GetBoolDefault("WorldBotTower.Enabled",false))return pause("disabled");
+ Squad* squad=nullptr;for(auto& s:squads)if(std::find(s.members.begin(),s.members.end(),p->GetGUIDLow())!=s.members.end())squad=&s;
+ if(!squad)return pause("roster_missing");
+ if(p->InBattleGround()||p->InBattleGroundQueue()||p->GetMap()->IsDungeon()||p->m_duel||p->GetTradeData()||p->GetGroupInvite()){actor.phase="external_activity";Status(now);return false;}
+ if(p->GetGroup())for(auto const& member:p->GetGroup()->GetMemberSlots())if(std::find(squad->members.begin(),squad->members.end(),member.guid.GetCounter())==squad->members.end()){actor.phase="external_group";Status(now);return false;}
+ actor.tick+=diff;if(actor.tick<500)return true;actor.tick=0;
+ if(p->IsBeingTeleported())return pause("teleport_wait");if(p->GetMapId()!=0)return pause("wrong_continent_no_teleport");
+ std::vector<Player*> members;for(auto id:squad->members)if(auto member=Find(id))if(member->IsInWorld()&&member->GetMap()==p->GetMap())members.push_back(member);
+ Player* leader=Find(squad->members.front());if(!leader||!leader->IsInWorld()||leader->GetMap()!=p->GetMap()){if(members.empty())return pause("leader_offline");leader=members.front();}
+ for(auto* member:members)if(!member->IsBot()||member->GetTeam()!=p->GetTeam())return pause("invalid_roster");
+ if(p==leader||!p->GetGroup()){
+  if(p!=leader)return pause("group_join_wait");
+  Group* group=leader->GetGroup();if(!group){group=new Group;if(!group->Create(leader->GetObjectGuid(),leader->GetName())){delete group;return pause("group_create_failed");}sObjectMgr.AddGroup(group);}
+  for(auto member:members)if(member!=leader&&!member->GetGroup()&&!member->GetGroupInvite())group->AddMember(member->GetObjectGuid(),member->GetName());
+ }
+ ai.m_leaderGuid=leader->GetObjectGuid();p->SetPvPDesired(true);p->UpdatePvP(true);
+ bool anyAlive=false,allCorpseReady=true;unsigned dead=0;for(auto member:members){if(member->IsAlive())anyAlive=true;else {++dead;auto corpse=member->GetCorpse();if(!member->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST)||!corpse||!corpse->IsWithinDistInMap(member,CORPSE_RECLAIM_RADIUS,true)||corpse->GetGhostTime()+member->GetCorpseReclaimDelay(corpse->GetType()==CORPSE_RESURRECTABLE_PVP)>time(nullptr))allCorpseReady=false;}}
+ if(dead&&dead==members.size()&&!squad->wipeAt)squad->wipeAt=now;if(!dead)squad->wipeAt=0;
+ if(p->IsDead()){
+  if(!ai.m_deadAt)ai.m_deadAt=now;
+  ai.m_externalScope=false;
+  if(anyAlive&&(!squad->wipeAt)){if(!ai.m_deadAt)ai.m_deadAt=now;if(uint32(now-ai.m_deadAt)<15000)return pause("await_safe_healer_resurrection");}
+  if(!p->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST)){NullClientPacket request(CMSG_REPOP_REQUEST);p->GetSession()->HandleRepopRequestOpcode(request);return pause("native_release");}
+  Corpse* corpse=p->GetCorpse();if(!corpse)return pause(uint32(now-ai.m_deadAt)>180000?"failed_missing_corpse_group_degraded":"missing_corpse");if(corpse->GetMapId()!=p->GetMapId())return pause("corpse_cross_map");
+  bool inside=corpse->IsWithinDistInMap(p,CORPSE_RECLAIM_RADIUS,true),delay=corpse->GetGhostTime()+p->GetCorpseReclaimDelay(corpse->GetType()==CORPSE_RESURRECTABLE_PVP)<=time(nullptr);
+  if(WorldBotTowerPolicy::Reclaim(inside,delay,WorldBotTowerPolicy::BarrierReady(anyAlive,allCorpseReady,members.size()),squad->wipeAt?uint32(now-squad->wipeAt):90000)){
+   WorldPackets::Misc::ReclaimCorpse request;request.guid=corpse->GetObjectGuid();p->GetSession()->HandleReclaimCorpseOpcode(request);if(p->IsAlive()){++squad->reclaims;squad->regroupAt=now;}return pause(p->IsAlive()?"native_reclaim_success":"native_reclaim_wait");}
+  if(inside)return pause("corpse_squad_barrier");
+  PathInfo route(p);route.ExcludeSteepSlopes();route.calculate(corpse->GetPositionX(),corpse->GetPositionY(),corpse->GetPositionZ());if(route.getPath().empty())return pause("corpse_path_unreachable");auto end=route.getPath().back();float dx=end.x-corpse->GetPositionX(),dy=end.y-corpse->GetPositionY(),dz=end.z-corpse->GetPositionZ();if(!WorldBotCorpsePolicy::LegalApproach(unsigned(route.getPathType()),route.getPath().size(),std::sqrt(dx*dx+dy*dy+dz*dz),CORPSE_RECLAIM_RADIUS))return pause("corpse_path_outside_reclaim_radius");ai.Navigate(end.x,end.y,end.z);return pause("corpse_travel");
+ }
+ ai.m_deadAt=0;
+ if(p->GetGroup()!=leader->GetGroup())return pause("split_group_wait");
+ if(squad->regroupAt&&uint32(now-squad->regroupAt)<30000&&!p->IsInCombat()){
+  if(p!=leader&&leader->IsAlive()&&p->GetDistance(leader)>20){ai.Navigate(leader->GetPositionX(),leader->GetPositionY(),leader->GetPositionZ());return pause("post_reclaim_gather");}
+  if(p==leader&&dead)return pause("post_reclaim_wait_members");
+ }
+
+ if(p->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)){ai.BreakCrowdControlEffects();return pause("controlled");}
+ Unit* target=p->GetVictim();if(target&&(!target->IsAlive()||!p->IsValidAttackTarget(target)||!target->IsVisibleForOrDetect(p,p,false)||p->GetDistance(target)>60)){p->AttackStop();target=nullptr;}
+ if(!target){std::list<Unit*> enemies;p->GetEnemyListInRadiusAround(p,45,enemies);float best=46;for(auto enemy:enemies)if([&](){if(enemy->GetAffectingPlayer())return true;Unit* victim=enemy->GetVictim();Player* owner=victim?victim->GetCharmerOrOwnerPlayerOrPlayerItself():nullptr;return enemy->IsInCombat()&&owner&&owner->GetGroup()==p->GetGroup();}()&&WorldBotTowerPolicy::Engage(enemy->IsAlive(),p->IsValidAttackTarget(enemy),enemy->IsVisibleForOrDetect(p,p,false),p->IsWithinLOSInMap(enemy),p->GetDistance(enemy))){float d=p->GetDistance(enemy);if(d<best){best=d;target=enemy;}}if(target)ai.AttackStart(target);}
+ bool scope=ai.ExternalPvpScope();ai.m_externalScope=scope;ai.m_externalDuel=false;
+ if(target||p->IsInCombat()){
+  p->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
+  if(scope&&BattleBotPolicyRuntime::TickExternal(ai,ai.m_pvpPolicy,false,true))return pause("pvp_policy");
+  if(!p->IsNonMeleeSpellCasted()){if(scope&&BattleBotPolicyRuntime::TickExternal(ai,ai.m_pvpPolicy,false,false))return pause("pvp_policy");ai.UpdateInCombatAI();}
+  return pause("combat");
+ }
+ if(p->IsNonMeleeSpellCasted())return pause("casting");
+ ai.SummonPetIfNeeded();if(p->IsNonMeleeSpellCasted())return pause("pet_summoning");
+ if(!actor.buffAt||uint32(now-actor.buffAt)>5000){actor.buffAt=now;if(ai.NativePracticeBuff())return pause("native_self_buffs");}
+ if(ai.GetRole()==ROLE_HEALER&&ai.TryResurrectParty())return pause("healer_resurrection");
+ if(ai.FindAndHealInjuredAlly(65,70))return pause("group_healing");
+ if((ai.HasRationAura()||p->GetHealthPercent()<85||(p->GetMaxPower(POWER_MANA)&&p->GetPowerPercent(POWER_MANA)<70))&&ai.RecoverWithRations())return pause("recovering");
+ bool gathered=members.size()==5;for(auto member:members)if(!member->IsAlive()||member->GetDistance(leader)>60||member->GetHealthPercent()<70||(member->GetMaxPower(POWER_MANA)&&member->GetPowerPercent(POWER_MANA)<40))gathered=false;
+ if(!gathered){if(!squad->gatherAt)squad->gatherAt=now;
+  if(p!=leader&&leader->IsAlive()&&p->GetDistance(leader)>20){ai.Navigate(leader->GetPositionX(),leader->GetPositionY(),leader->GetPositionZ());return pause("squad_gather_travel");}
+  if(WorldBotTowerPolicy::GatherWait(gathered,uint32(now-squad->gatherAt)))return pause("squad_gather_wait");
+ }else squad->gatherAt=0;
+ auto* outdoor=dynamic_cast<OutdoorPvP*>(sZoneScriptMgr.GetZoneScript(139));if(!outdoor)return pause("capture_controller_unavailable");
+ auto const& points=outdoor->CapturePoints();if(points.size()!=4)return pause("capture_points_incomplete");for(auto const& cp:points)if(!cp.second->CaptureObject())return pause("capture_points_unloaded");OPvPCapturePoint* objective=nullptr;
+ if(squad->objective){auto it=points.find(squad->objective);if(it!=points.end())objective=it->second;}
+ bool allFull=true;for(auto const& cp:points)if(!WorldBotTowerPolicy::Full(cp.second->CaptureValue(),cp.second->CaptureMaximum(),p->GetTeam()==ALLIANCE))allFull=false;
+ auto decision=WorldBotTowerPolicy::Decide(objective,objective&&WorldBotTowerPolicy::Full(objective->CaptureValue(),objective->CaptureMaximum(),p->GetTeam()==ALLIANCE),allFull,int32(now-squad->until)>=0);
+ if(decision==WorldBotTowerPolicy::Action::SelectCapture||decision==WorldBotTowerPolicy::Action::SelectGuardOrPatrol){
+  float best=1e9;OPvPCapturePoint* chosen=nullptr;uint32 guid=0;
+  bool patrol=allFull&&urand(0,1);
+  for(auto const& cp:points){if(patrol&&cp.first==squad->objective)continue;auto* go=cp.second->CaptureObject();if(!go)continue;if(!allFull&&WorldBotTowerPolicy::Full(cp.second->CaptureValue(),cp.second->CaptureMaximum(),p->GetTeam()==ALLIANCE))continue;
+   PathInfo route(leader);route.ExcludeSteepSlopes();if(!route.calculate(go->GetPositionX(),go->GetPositionY(),go->GetPositionZ())||route.getPathType()!=PATHFIND_NORMAL||route.getPath().empty())continue;
+   auto end=route.getPath().back();if(std::hypot(end.x-go->GetPositionX(),end.y-go->GetPositionY())>8||std::fabs(end.z-go->GetPositionZ())>5)continue;
+   unsigned reserved=0;for(auto const& other:squads)if(&other!=squad&&other.objective==cp.first){auto owner=Find(other.members.front());if(owner&&owner->GetTeam()==p->GetTeam())++reserved;}
+   float score=WorldBotTowerPolicy::ObjectiveCost(route.Length(),reserved,leader->GetGUIDLow()+cp.first+(allFull?now/90000:0));if(score<best){best=score;chosen=cp.second;guid=cp.first;}
+  }
+  if(!chosen)return pause("no_legal_tower_route");squad->objective=guid;squad->until=now+90000;objective=chosen;squad->patrol=patrol;++squad->selections;squad->phase=allFull?(patrol?"patrol":"guard"):"capture";
+  sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"[WorldBotTower] squad=%s objective=%u phase=%s",squad->id.c_str(),guid,squad->phase.c_str());
+ }
+ auto* go=objective->CaptureObject();if(!go)return pause("capture_object_unloaded");
+ // Native capture eligibility excludes stealth/invisibility even when PvP flagged.
+ p->RemoveSpellsCausingAura(SPELL_AURA_MOD_STEALTH);p->RemoveSpellsCausingAura(SPELL_AURA_MOD_INVISIBILITY);
+ unsigned index=std::find(squad->members.begin(),squad->members.end(),p->GetGUIDLow())-squad->members.begin();float angle=float(index)*1.256637f+(p->GetGUIDLow()%7)*.1f;
+ float x=go->GetPositionX()+std::cos(angle)*5,y=go->GetPositionY()+std::sin(angle)*5,z=go->GetPositionZ();
+ p->UpdateGroundPositionZ(x,y,z);if(std::fabs(z-go->GetPositionZ())>8)return pause("formation_ground_invalid");
+ float distance=p->GetDistance(x,y,z);if(distance<4){p->StopMoving();if(p->GetMotionMaster()->GetCurrentMovementGeneratorType()!=IDLE_MOTION_TYPE)p->GetMotionMaster()->Clear();return pause(allFull?"guard_holding":"native_capture_holding");}
+ if(!p->IsMounted()&&!p->IsInWater()&&p->GetTerrain()->IsOutdoors(p->GetPositionX(),p->GetPositionY(),p->GetPositionZ())&&(!actor.mountAt||uint32(now-actor.mountAt)>15000)){
+  PathInfo route(p);route.calculate(x,y,z);auto spell=sSpellMgr.GetSpellEntry(BotMountPolicy::Select(p->GetGUIDLow(),p->GetRace(),p->GetClass(),p->GetLevel()));if(spell&&route.getPathType()==PATHFIND_NORMAL){float increase=0;for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));float speed=p->GetSpeed(MOVE_RUN)*(100+increase)/100;
+   if(BattleBotTactics::MountSavesTime(route.Length(),p->GetSpeed(MOVE_RUN),speed,BattleBotPolicyRuntime::ActualCastTime(p,spell)/1000.f)&&ai.CanTryToCastSpell(p,spell)){actor.mountAt=now;p->StopMoving();if(p->IsInDisallowedMountForm())p->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);if(ai.DoCastSpell(p,spell)==SPELL_CAST_OK)return pause("mount_casting");}}
+ }
+ ai.Navigate(x,y,z);return pause(allFull&&squad->patrol?"patrol_travel":"tower_travel");
+}
