@@ -153,16 +153,30 @@ bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
   if(actor.corpseGuid==corpse->GetGUIDLow()&&actor.corpseLegAt&&uint32(now-actor.corpseLegAt)<15000&&!WorldBotTowerPolicy::Arrived(std::sqrt(p->GetDistanceSqr(actor.corpseLegX,actor.corpseLegY,actor.corpseLegZ)))){ai.Navigate(actor.corpseLegX,actor.corpseLegY,actor.corpseLegZ);return pause("corpse_travel");}
   if(actor.corpseQueryAt&&uint32(now-actor.corpseQueryAt)<5000)return pause("corpse_route_retry_backoff");actor.corpseQueryAt=now;
   bool found=false;Movement::Vector3 end;float best=1e9;
+  // A partial path toward an isolated corpse can end on ordinary ground already
+  // inside the native reclaim sphere. Replan normally to that endpoint; never
+  // execute the incomplete corridor itself.
+  PathInfo body(p,8192);body.ExcludeSteepSlopes();body.setUseStrightPath(true);body.calculate(corpse->GetPositionX(),corpse->GetPositionY(),corpse->GetPositionZ());
+  if(!body.getPath().empty()){
+   auto point=body.getPath().back();float dx=point.x-corpse->GetPositionX(),dy=point.y-corpse->GetPositionY(),dz=point.z-corpse->GetPositionZ();
+   if(WorldBotTowerPolicy::WithinSphere(dx,dy,dz,CORPSE_RECLAIM_RADIUS-1)){
+    PathInfo reachable(p,8192);reachable.ExcludeSteepSlopes();reachable.setUseStrightPath(true);
+    if(reachable.calculate(point.x,point.y,point.z)&&reachable.getPathType()==PATHFIND_NORMAL&&!reachable.getPath().empty()){
+     auto checked=reachable.getPath().back();dx=checked.x-corpse->GetPositionX();dy=checked.y-corpse->GetPositionY();dz=checked.z-corpse->GetPositionZ();
+     if(WorldBotTowerPolicy::WithinSphere(dx,dy,dz,CORPSE_RECLAIM_RADIUS-1)){float tx=checked.x,ty=checked.y,tz=checked.z;if(NativeTravelLeg(p,tx,ty,tz)){end=checked;found=true;}}
+    }
+   }
+  }
   p->GetMap()->ForceLoadGridsAroundPosition(corpse->GetPositionX(),corpse->GetPositionY());
-  for(unsigned attempt=0;attempt<25;++attempt){float angle=attempt*.785398f;float radius=attempt==0?0:attempt<=8?10.f:attempt<=16?20.f:28.f;
+  for(unsigned attempt=0;attempt<49&&!found;++attempt){float angle=attempt*.785398f;float radius=attempt==0?0:attempt<=8?5.f:attempt<=16?10.f:attempt<=24?15.f:attempt<=32?20.f:attempt<=40?25.f:30.f;
    float x=corpse->GetPositionX()+std::cos(angle)*radius,y=corpse->GetPositionY()+std::sin(angle)*radius;
    float z=p->GetMap()->GetHeight(x,y,corpse->GetPositionZ()+5.f,true,CORPSE_RECLAIM_RADIUS);
    float dx=x-corpse->GetPositionX(),dy=y-corpse->GetPositionY(),dz=z-corpse->GetPositionZ();
-   if(!std::isfinite(z)||!WorldBotTowerPolicy::WithinSphere(dx,dy,dz,CORPSE_RECLAIM_RADIUS-3))continue;
+   if(!std::isfinite(z)||!WorldBotTowerPolicy::WithinSphere(dx,dy,dz,CORPSE_RECLAIM_RADIUS-1))continue;
    PathInfo route(p,8192);route.ExcludeSteepSlopes();route.setUseStrightPath(true);route.calculate(x,y,z);actor.corpseType=route.getPathType();actor.corpseLength=route.getPath().empty()?0.f:route.Length();
    if(route.getPathType()!=PATHFIND_NORMAL||route.getPath().empty())continue;auto point=route.getPath().back();dx=point.x-corpse->GetPositionX();dy=point.y-corpse->GetPositionY();dz=point.z-corpse->GetPositionZ();
-   if(!WorldBotCorpsePolicy::LegalApproach(unsigned(route.getPathType()),route.getPath().size(),std::sqrt(dx*dx+dy*dy+dz*dz),CORPSE_RECLAIM_RADIUS))continue;
-   if(route.Length()<best){best=route.Length();end=point;found=true;break;}
+   if(!WorldBotTowerPolicy::WithinSphere(dx,dy,dz,CORPSE_RECLAIM_RADIUS-1))continue;
+   if(route.Length()<best){float tx=point.x,ty=point.y,tz=point.z;if(!NativeTravelLeg(p,tx,ty,tz))continue;best=route.Length();end=point;found=true;break;}
   }
   if(!found)return pause("corpse_path_outside_reclaim_radius");
   float x=end.x,y=end.y,z=end.z;
