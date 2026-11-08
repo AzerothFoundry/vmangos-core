@@ -1,0 +1,27 @@
+{
+  "source": "ac8af21",
+  "verified_at": "2026-11-08T17:38:52.993633+00:00",
+  "service": {
+    "MainPID": "58207",
+    "NRestarts": "0",
+    "ExecMainStartTimestamp": "Mon 2026-11-09 01:36:02 CST",
+    "ActiveState": "active"
+  },
+  "running_binary_sha256": "0d537f7253922e473f354c3caf7551fc3e0d7f9755061ecc920c95c98204e12a",
+  "listeners": {
+    "192.168.3.15:3724": true,
+    "192.168.3.15:8085": true,
+    "127.0.0.1:7878": true
+  },
+  "release_build": "PASS",
+  "independent_review": "PASS",
+  "actual_mass_revive_adapter_regression": "PASS",
+  "addon_mass_revive_tests": 3,
+  "native_current_instance_combat_four_bots_revived": "PASS",
+  "native_wrong_context_rejected": "PASS",
+  "native_fixture_guid": 7,
+  "real_human_acceptance_e2e_verified": false,
+  "real_player_modified": false,
+  "schema_changes": false,
+  "client_binary_changes": false
+}
