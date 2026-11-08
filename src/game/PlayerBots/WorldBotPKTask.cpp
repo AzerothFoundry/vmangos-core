@@ -91,6 +91,29 @@ bool PlainRoute(Player* player,Site const& site,float x,float y,float z){
  if(!own.calculate(x,y,z)||own.getPathType()!=PATHFIND_NORMAL||own.getPath().empty())return false;
  end=own.getPath().back();return PKPlainPolicy::Endpoint(std::hypot(end.x-x,end.y-y),end.z-z);
 }
+struct PKLeg {float targetX=0,targetY=0,targetZ=0,x=0,y=0,z=0;uint32 at=0;};
+std::map<uint32,PKLeg> pkLegs;
+bool PKNativeLeg(Player* player,float& x,float& y,float& z){
+ auto& saved=pkLegs[player->GetGUIDLow()];uint32 now=WorldTimer::getMSTime();
+ if(saved.at&&uint32(now-saved.at)<12000&&std::hypot(x-saved.targetX,y-saved.targetY)<1&&std::fabs(z-saved.targetZ)<1&&std::sqrt(player->GetDistanceSqr(saved.x,saved.y,saved.z))>1){x=saved.x;y=saved.y;z=saved.z;return true;}
+ float targetX=x,targetY=y,targetZ=z;
+ if(std::sqrt(player->GetDistanceSqr(x,y,z))>40){
+  PathInfo global(player,8192);global.ExcludeSteepSlopes();global.setUseStrightPath(true);
+  if(!global.calculate(x,y,z)||global.getPathType()!=PATHFIND_NORMAL||global.getPath().size()<2)return false;
+  bool found=false;
+  for(float budget:{40.f,20.f,10.f}){float travelled=0;auto from=global.getPath().front();
+   for(unsigned i=1;i<global.getPath().size();++i){auto to=global.getPath()[i];float dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,length=std::sqrt(dx*dx+dy*dy+dz*dz);
+    if(length<.01f){from=to;continue;}
+    if(travelled+length>=budget||i+1==global.getPath().size()){
+     float ratio=std::min(1.f,(budget-travelled)/length),tx=from.x+dx*ratio,ty=from.y+dy*ratio,tz=from.z+dz*ratio;
+     float floor=player->GetMap()->GetHeight(tx,ty,tz+8.f,true,16.f);if(!std::isfinite(floor)||std::fabs(floor-tz)>8.f)break;tz=floor;
+     PathInfo leg(player);leg.ExcludeSteepSlopes();if(leg.calculate(tx,ty,tz)&&leg.getPathType()==PATHFIND_NORMAL&&!leg.getPath().empty()){auto end=leg.getPath().back();if(PKPlainPolicy::Endpoint(std::hypot(end.x-tx,end.y-ty),end.z-tz)){x=tx;y=ty;z=tz;found=true;}}break;
+    }travelled+=length;from=to;
+   }if(found)break;
+  }if(!found)return false;
+ }
+ saved={targetX,targetY,targetZ,x,y,z,now};return true;
+}
 bool Full(Player* p){return p&&p->GetHealth()==p->GetMaxHealth()&&(p->GetMaxPower(POWER_MANA)==0||p->GetPower(POWER_MANA)==p->GetMaxPower(POWER_MANA))&&(!p->GetPet()||(p->GetPet()->IsAlive()&&p->GetPet()->GetHealth()==p->GetPet()->GetMaxHealth()));}
 bool DuelArea(Player* p){auto a=AreaEntry::GetById(p->GetAreaId());return a&&(a->Flags&AREA_FLAG_DUEL);}
 }
@@ -168,16 +191,21 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
  if(protectedActivity){t.elapsed=0;t.phase="suspended";Release(me->GetGUIDLow());t.target=0;return false;}
  if(me->IsBeingTeleported()){t.phase="teleporting";return true;}
  if(me->m_duel){
+  pkLegs.erase(me->GetGUIDLow());
   t.elapsed=0;t.phase=me->m_duel->startTime?"dueling":"duel_preparing";
   if(me->m_duel->startTime&&!t.duelSeen){t.duelSeen=true;PKTaskEvent("duel_started",me->m_duel->opponent?me->m_duel->opponent->GetGUIDLow():0);}
   return false;
  }
  if(t.duelSeen){t.duelSeen=false;++t.duels;t.prepared=false;t.target=0;Release(me->GetGUIDLow());t.searchAt=WorldTimer::getMSTime()+urand(4000,10000);PKTaskEvent("duel_finished");SavePKTask();}
- if(me->IsInCombat()){t.elapsed=0;return false;}
+ if(me->IsInCombat()){pkLegs.erase(me->GetGUIDLow());t.elapsed=0;return false;}
  if(t.elapsed<750)return true;
  uint32 step=t.elapsed;t.elapsed=0;
  if(me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))return true;
- if(!t.remaining&&(!t.supplyPending||t.failed)){
+ if(t.rest&&!t.failed){t.rest=0;t.remaining=0;}
+ if(!t.remaining&&!t.failed){
+  ++t.completed;++t.sequence;t.duration=t.remaining=cfg.seconds*1000;t.rest=0;PKTaskEvent("continued_city_pk");SavePKTask();
+ }
+ if(!t.remaining&&t.failed){
   Release(me->GetGUIDLow());t.target=0;
   if(!t.rest){if(t.failed)++t.failures;else ++t.completed;t.rest=urand(30000,90000);PKTaskEvent(t.failed?"failed":"completed");SavePKTask();}
   t.rest=step>=t.rest?0:t.rest-step;t.phase="between_tasks";me->StopMoving();m_activity="pk_task_between_tasks";
@@ -186,6 +214,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
  }
  auto fail=[&](char const* reason){Release(me->GetGUIDLow());t.target=0;t.remaining=0;t.failed=true;t.error=reason;t.phase="failed";PKTaskEvent(reason);SavePKTask();};
  bool inArea=me->GetMapId()==site.map&&me->IsWithinDist3d(site.x,site.y,site.z,site.radius);
+ bool nearRegion=me->GetMapId()==site.map&&(me->GetZoneId()==(me->GetTeam()==HORDE?14u:12u)||me->GetZoneId()==(me->GetTeam()==HORDE?1637u:1519u)||me->IsWithinDist3d(site.x,site.y,site.z,1500.f));
  auto mountForTravel=[&](float x,float y,float z){
   t.mountSpell=BotMountPolicy::Select(me->GetGUIDLow(),me->GetRace(),me->GetClass(),me->GetLevel());
   auto reject=[&](char const* reason){t.mountReason=reason;return false;};
@@ -204,7 +233,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
   std::list<Unit*> enemies;me->GetEnemyListInRadiusAround(me,20.0f,enemies);
   for(auto* enemy:enemies)if(enemy->IsAlive()&&me->IsValidAttackTarget(enemy)&&enemy->IsVisibleForOrDetect(me,me,false)&&me->IsWithinLOSInMap(enemy))return reject("enemy_near");
   auto* spell=sSpellMgr.GetSpellEntry(t.mountSpell);if(!spell)return reject("no_mount_spell");
-  PathInfo route(me);route.ExcludeSteepSlopes();if(!route.calculate(x,y,z)||route.getPathType()!=PATHFIND_NORMAL)return reject("no_complete_route");
+  PathInfo route(me,8192);route.ExcludeSteepSlopes();route.setUseStrightPath(true);if(!route.calculate(x,y,z)||route.getPathType()!=PATHFIND_NORMAL)return reject("no_complete_route");
   float increase=0;for(unsigned i=0;i<3;++i)if(spell->EffectApplyAuraName[i]==SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)increase=std::max(increase,float(spell->EffectBasePoints[i]+1));
   float bonus=std::max(me->GetTotalAuraMultiplier(SPELL_AURA_MOD_MOUNTED_SPEED_ALWAYS),(100.0f+me->GetMaxPositiveAuraModifier(SPELL_AURA_MOD_MOUNTED_SPEED_NOT_STACK))/100.0f);
   float speed=(me->GetSpeed(MOVE_RUN)/std::max(0.01f,me->GetSpeedRate(MOVE_RUN)))*bonus*(100.0f+increase)/100.0f;
@@ -233,6 +262,9 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
    m_activity="pk_task_no_actual_progress";PKTaskEvent("route_no_progress");if(t.routeFailures>=5)fail("route_failed");return false;
   }
   if(allowMount&&mountForTravel(x,y,z))return true;
+  // Plan through the native polygon corridor, then execute a committed short
+  // normal movement leg. Long city walks must not exhaust smooth-point limits.
+  if(!PKNativeLeg(me,x,y,z)){m_activity="pk_task_no_legal_travel_leg";t.routeRetryAt=now+5000;return false;}
   bool ok=Navigate(x,y,z);m_activity=ok?(me->IsMounted()?"pk_task_riding":"pk_task_walking"):"pk_task_route_blocked";
   if(!ok){++t.routeFailures;t.routeRetryAt=now+5000;if(t.routeFailures>=5)fail("route_failed");}else t.routeRetryAt=0;
   return ok;
@@ -247,10 +279,10 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
    return true;
   }
  }
- if(!inArea&&!t.entryUsed&&(me->GetMapId()!=site.map||!me->IsWithinDist3d(site.x,site.y,site.z,cfg.nearby))){
+ if(!nearRegion&&!inArea&&!t.entryUsed){
   if(t.transferRetryAt&&int32(WorldTimer::getMSTime()-t.transferRetryAt)<0){t.phase="transfer_backoff";return true;}
   if(t.transferAttempts>=3){fail("transfer_failed");return true;}
-  t.transferPending=true;++t.transferAttempts;t.phase="teleporting";Release(me->GetGUIDLow());t.target=0;me->StopMoving();me->GetMotionMaster()->Clear();SavePKTask();
+  pkLegs.erase(me->GetGUIDLow());t.transferPending=true;++t.transferAttempts;t.phase="teleporting";Release(me->GetGUIDLow());t.target=0;me->StopMoving();me->GetMotionMaster()->Clear();SavePKTask();
   if(!t.valid)return true;
   PKTaskEvent("inn_transfer_requested");
   if(!me->TeleportTo(site.map,site.innX,site.innY,site.innZ,0.0f)){
