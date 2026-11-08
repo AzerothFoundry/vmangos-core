@@ -38,6 +38,7 @@
 #include <algorithm>
 
 #include "GmInstanceBossTeleport.h"
+#include "GmBossEncounterOrder.h"
 #include "InstanceData.h"
 
 extern bool RegisterPlayerToBG(WorldSession*, BattleGroundTypeId);
@@ -392,25 +393,29 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             if(words[1]=="bosses") {
                 long page=1;
                 if(words.size()>3 || (words.size()==3 && !Integer(words[2],1,10000,page))) return error("Expected tele bosses [page]");
-                std::vector<uint32> entries;
-                for(auto const& row:GmInstanceBossCatalog) if(row.map==self->GetMapId())entries.push_back(row.entry);
-                std::sort(entries.begin(),entries.end()); entries.erase(std::unique(entries.begin(),entries.end()),entries.end());
+                auto entries=GmBossEncounterOrder::Entries(self->GetMapId());
                 size_t begin=size_t(page-1)*8,finish=std::min(entries.size(),begin+8);
                 for(size_t i=begin;i<finish;++i) {
-                    uint32 id=entries[i];auto info=sObjectMgr.GetCreatureTemplate(id);
+                    uint32 id=entries[i].id;auto info=sObjectMgr.GetCreatureTemplate(id);
                     std::string name=info?info->name:std::to_string(id);
                     int locale=m_session->GetSessionDbLocaleIndex();
                     if(auto loc=sObjectMgr.GetCreatureLocale(id))
                         if(locale>=0 && size_t(locale)<loc->Name.size() && !loc->Name[locale].empty()) name=loc->Name[locale];
                     CreatureData fallback;bool scripted=GmInstanceBoss::Fallback(spawns,self->GetMapId(),id,fallback);
                     bool available=loaded.count(id) || GmInstanceBoss::Anchor(spawns,id)!=nullptr || scripted;
-                    std::ostringstream row;row<<"GMUI|BOSS|id="<<id<<"|name="<<SafeField(name)<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId()<<"|available="<<available<<"|reason="<<(loaded.count(id)?"loaded_boss":GmInstanceBoss::Anchor(spawns,id)?"static_spawn":scripted?"native_anchor":"no_static_spawn");
+                    std::ostringstream row;row<<"GMUI|BOSS|id="<<id<<"|name="<<SafeField(name)<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId()<<"|available="<<available<<"|order="<<entries[i].order<<"|fallback="<<available<<"|reason="<<(loaded.count(id)?"loaded_boss":GmInstanceBoss::Anchor(spawns,id)?"static_spawn":scripted?"native_anchor":"no_static_spawn");
                     SendSysMessage(row.str().c_str());
                 }
                 std::ostringstream meta;meta<<"GMUI|BOSSMETA|page="<<page<<"|total="<<entries.size()<<"|more="<<(finish<entries.size()?1:0)<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId();
                 SendSysMessage(meta.str().c_str());SendSysMessage("GMUI|DONE|bosses");return true;
             }
-            if(words.size()!=3 || !Integer(words[2],1,16777215,n))return error("Expected tele boss entry");
+            bool confirmedFallback=false;
+            if(words[1]=="boss"&&words.size()==6&&words[3]=="fallback"){
+                long expectedMap=0,expectedInstance=0;
+                if(!Integer(words[4],0,16777215,expectedMap)||!Integer(words[5],0,2147483647,expectedInstance)||!GmBossEncounterOrder::SameContext(self->GetMapId(),self->GetInstanceId(),uint32(expectedMap),uint32(expectedInstance)))return error("Boss fallback context changed; refresh the current instance list");
+                confirmedFallback=true;
+            }
+            if((words.size()!=3&&!confirmedFallback)||!Integer(words[2],1,16777215,n))return error("Expected tele boss entry or tele boss entry fallback map instance");
             if(!self->IsAlive() || self->IsInCombat() || self->IsBeingTeleported() || self->IsTaxiFlying() || self->GetTransport() || self->InBattleGroundQueue()) return error("Boss teleport requires alive, out of combat and off transport");
             if(auto data=self->GetMap()->GetInstanceData())
                 if(data->IsEncounterInProgress())return error("Boss teleport refused during an active encounter");
@@ -439,10 +444,18 @@ bool ChatHandler::HandleGmUiCommand(char* args)
                 SendSysMessage(route.str().c_str());
                 SendSysMessage(a.str().c_str());SendSysMessage(b.str().c_str());SendSysMessage(c.str().c_str());SendSysMessage(e.str().c_str());SendSysMessage("GMUI|DONE|bosscheck");return true;
             }
-            if(!GmInstanceBoss::SafePoint(self,*anchor,spawns,safe))return error("No verified safe Boss staging point found");
+            bool verifiedSafe=GmInstanceBoss::SafePoint(self,*anchor,spawns,safe);
+            if(!verifiedSafe&&!confirmedFallback){
+                std::ostringstream warning;warning<<"GMUI|BOSSUNSAFE|id="<<n<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId()<<"|reason=no_safe_point";
+                SendSysMessage(warning.str().c_str());SendSysMessage("GMUI|DONE|boss_unsafe");return true;
+            }
+            if(!verifiedSafe){auto const& position=anchor->data->position;
+                if(position.mapId!=self->GetMapId()||!MaNGOS::IsValidMapCoord(position.x,position.y,position.z,position.o))return error("Boss anchor coordinates are invalid");
+                safe=Movement::Vector3{position.x,position.y,position.z};
+            }
             self->SaveRecallPosition();
             if(!self->NearTeleportTo(safe.x,safe.y,safe.z,self->GetOrientation()))return error("Current instance teleport rejected");
-            return ok("Teleported to verified current-instance Boss staging point");
+            return ok(verifiedSafe?"Teleported to verified current-instance Boss staging point":"Teleported to unverified Boss anchor");
         }
         auto category = [](uint32 id, uint32 map) -> std::string {
             if (id == 67 || id == 118 || id == 225 || id == 246 || id == 309 || id == 404) return "city";
