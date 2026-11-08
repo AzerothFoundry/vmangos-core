@@ -1,0 +1,18 @@
+{
+  "source": "e2f9ed7",
+  "verified_at": "2026-11-08T17:27:54.708074+00:00",
+  "service": {
+    "MainPID": "4161",
+    "NRestarts": "0",
+    "ExecMainStartTimestamp": "Mon 2026-11-09 01:13:29 CST",
+    "ActiveState": "active"
+  },
+  "running_binary_sha256": "d28945b5ab4ea4a55608fcbe383a812a86e806b7459aaf962c8c5ef130822e61",
+  "actual_skeram_aggro_null_instance_regression": "PASS",
+  "native_outside_instance_temp_summon_enter_combat_session_survived": "PASS",
+  "native_fixture_guid": 7,
+  "native_summoned_entry": 15263,
+  "native_fixture_logged_out_and_gm_removed": true,
+  "schema_changes": false,
+  "real_player_modified": false
+}

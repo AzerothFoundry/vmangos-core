@@ -1,0 +1,33 @@
+{
+  "source": "bb40b6e",
+  "verified_at": "2026-11-08T17:04:24.893540+00:00",
+  "service": {
+    "MainPID": "4152044",
+    "NRestarts": "1",
+    "ActiveState": "active"
+  },
+  "running_binary_sha256": "497fbc919ab0b83260e26b0162f8f8d86a368f13d09a42b1beaf941682197ae1",
+  "release_build": "PASS",
+  "independent_review": "PASS",
+  "production_validate_adapter_and_geometry_tests": "PASS",
+  "native_rfc_fixture": {
+    "map": 389,
+    "instance": 105,
+    "owner_guid": 7,
+    "temporary_companions": [
+      129,
+      130,
+      131,
+      132
+    ],
+    "temporary_npc_entry": 8680,
+    "actual_spells_and_position_readback": "PASS",
+    "healer_mage_separation_yards": 5.39085,
+    "healer_tank_distance_approx_yards": 38.7,
+    "all_encounter_mechanics_verified": false,
+    "all_melee_rear_geometry_verified": false
+  },
+  "real_player_mutated": false,
+  "schema_changes": false,
+  "client_binary_changes": false
+}
