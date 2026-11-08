@@ -1,5 +1,6 @@
 #include "WorldBotAI.h"
 #include "WorldBotSupplyPolicy.h"
+#include "PKPlainPolicy.h"
 #include "Bag.h"
 #include "Item.h"
 #include "BotMountPolicy.h"
@@ -69,6 +70,26 @@ bool Protected(Player* p){
  if(p->GetMap()->IsDungeon())return true;
  if(Group* group=p->GetGroup())for(auto const& m:group->GetMemberSlots()){Player* other=ObjectAccessor::FindPlayer(m.guid);if(!other||!other->IsBot())return true;}
  return false;
+}
+// A navigable hillside is not a sensible spectator/duel gathering point.
+// Keep the configured anchor and use only nearby, locally flat native ground.
+bool PlainPoint(Player* player,Site const& site,float x,float y,float z){
+ if(player->GetMapId()!=site.map||std::hypot(x-site.x,y-site.y)>site.radius*.8f)return false;
+ Map* map=player->GetMap();float floor=map->GetHeight(x,y,site.z+6.f,true,12.f);
+ if(!PKPlainPolicy::Height(site.z,floor,z))return false;
+ for(auto delta:std::vector<std::pair<float,float>>{{2,0},{-2,0},{0,2},{0,-2}})
+  if(!PKPlainPolicy::Neighbor(floor,map->GetHeight(x+delta.first,y+delta.second,floor+4.f,true,8.f)))return false;
+ auto area=AreaEntry::GetById(player->GetTerrain()->GetAreaId(x,y,floor));
+ return area&&(area->Flags&AREA_FLAG_DUEL)&&map->isInLineOfSight(site.x,site.y,site.z+1.5f,x,y,floor+1.5f,true,false);
+}
+bool PlainRoute(Player* player,Site const& site,float x,float y,float z){
+ if(!PlainPoint(player,site,x,y,z))return false;
+ PathInfo anchor(player);anchor.ExcludeSteepSlopes();
+ if(!anchor.calculate(Movement::Vector3{site.x,site.y,site.z},Movement::Vector3{x,y,z})||anchor.getPathType()!=PATHFIND_NORMAL||anchor.getPath().empty())return false;
+ auto end=anchor.getPath().back();if(!PKPlainPolicy::Endpoint(std::hypot(end.x-x,end.y-y),end.z-z))return false;
+ PathInfo own(player);own.ExcludeSteepSlopes();
+ if(!own.calculate(x,y,z)||own.getPathType()!=PATHFIND_NORMAL||own.getPath().empty())return false;
+ end=own.getPath().back();return PKPlainPolicy::Endpoint(std::hypot(end.x-x,end.y-y),end.z-z);
 }
 bool Full(Player* p){return p&&p->GetHealth()==p->GetMaxHealth()&&(p->GetMaxPower(POWER_MANA)==0||p->GetPower(POWER_MANA)==p->GetMaxPower(POWER_MANA))&&(!p->GetPet()||(p->GetPet()->IsAlive()&&p->GetPet()->GetHealth()==p->GetPet()->GetMaxHealth()));}
 bool DuelArea(Player* p){auto a=AreaEntry::GetById(p->GetAreaId());return a&&(a->Flags&AREA_FLAG_DUEL);}
@@ -290,21 +311,36 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
   return true;
  }
  StopRationAuras();
+ // Nearby existing actors return by native walking; never relocate a saved
+ // character merely because a former random point was on a hill.
+ bool nearSite=me->GetMapId()==site.map&&me->IsWithinDist3d(site.x,site.y,site.z,cfg.nearby);
+ if(t.standChosen&&!PlainPoint(me,site,t.standX,t.standY,t.standZ)){
+  t.standChosen=false;t.prepared=false;Release(me->GetGUIDLow());t.target=0;
+ }
+ bool plainHere=nearSite&&PlainPoint(me,site,me->GetPositionX(),me->GetPositionY(),me->GetPositionZ());
+ if(nearSite&&!plainHere){t.prepared=false;Release(me->GetGUIDLow());t.target=0;}
+ if(nearSite&&!t.standChosen){
+  static std::map<uint32,uint32> retry;uint32 now=WorldTimer::getMSTime();
+  if(retry.count(me->GetGUIDLow())&&uint32(now-retry[me->GetGUIDLow()])<5000){t.phase="plain_route_backoff";return true;}retry[me->GetGUIDLow()]=now;
+  for(unsigned attempt=0;attempt<24&&!t.standChosen;++attempt){
+   float angle=attempt<16?frand(0.f,6.283185f):float(attempt-16)*.785398f;
+   float radius=attempt<16?frand(4.f,site.radius*.7f):4.f;
+   float x=site.x+std::cos(angle)*radius,y=site.y+std::sin(angle)*radius;
+   float z=me->GetMap()->GetHeight(x,y,site.z+6.f,true,12.f);
+   if(!PlainRoute(me,site,x,y,z))continue;
+   bool free=true;for(auto const& ref:me->GetMap()->GetPlayers())if(Player* other=ref.getSource())if(other!=me&&other->IsWithinDist3d(x,y,z,2.5f)){free=false;break;}
+   if(!free)continue;
+   t.standX=x;t.standY=y;t.standZ=z;t.standChosen=true;t.routeFailures=0;t.routeRetryAt=0;
+  }
+  if(!t.standChosen){t.phase="plain_stand_no_native_route";m_activity="pk_task_plain_route_blocked";return true;}
+ }
+ if(nearSite&&t.standChosen&&(!plainHere||(!t.prepared&&!me->IsWithinDist3d(t.standX,t.standY,t.standZ,2.f)))){
+  move(t.standX,t.standY,t.standZ,false);t.phase="returning_to_plain";return true;
+ }
  if(!inArea){move(site.x,site.y,site.z);return true;}
  if(me->IsMounted())me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
  if(!DuelArea(me)){t.phase="invalid_duel_area";m_activity="pk_task_duel_area_refused";if(++t.routeFailures>=5)fail("duel_area_failed");return true;}
  if(!t.arrived){t.arrived=true;t.entryUsed=true;PKTaskEvent("arrived");SavePKTask();}
- if(!t.standChosen){
-  for(unsigned attempt=0;attempt<16&&!t.standChosen;++attempt){float x,y,z;if(!me->GetRandomPoint(site.x,site.y,site.z,site.radius*0.8f,x,y,z))continue;
-   bool free=true;for(auto const& ref:me->GetMap()->GetPlayers())if(Player* p=ref.getSource())if(p!=me&&p->IsWithinDist3d(x,y,z,2.5f)){free=false;break;}
-   if(!free)continue;
-   PathInfo path(me);path.ExcludeSteepSlopes();if(!path.calculate(x,y,z)||path.getPathType()!=PATHFIND_NORMAL||path.getPath().size()<2)continue;
-   auto end=path.getPath().back();if(std::hypot(end.x-x,end.y-y)>1.0f||std::fabs(end.z-z)>1.0f)continue;
-   t.standX=x;t.standY=y;t.standZ=z;t.standChosen=true;
-  }
-  if(!t.standChosen){t.phase="stand_point_blocked";if(++t.routeFailures>=5)fail("stand_point_failed");return true;}
- }
- if(!t.prepared&&!me->IsWithinDist3d(t.standX,t.standY,t.standZ,2.0f)){move(t.standX,t.standY,t.standZ,false);t.phase="standing_position";return true;}
  if(!t.prepared){if(NativePracticeBuff()){t.phase="preparing";m_activity="pk_task_preparing";return true;}t.prepared=true;}
  if(!PKTaskReady()){t.phase="waiting_cooldowns";m_activity="pk_task_waiting_key_cooldown";return true;}
  uint32 now=WorldTimer::getMSTime();Lease lease=LeaseFor(me->GetGUIDLow());
@@ -313,7 +349,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
   Player* other=ObjectAccessor::FindPlayer(ObjectGuid(HIGHGUID_PLAYER,t.target));
   bool eligible=other&&other->IsInWorld()&&other->GetMap()==me->GetMap()&&other->IsAlive()&&!other->m_duel&&!other->IsInCombat()&&!Protected(other)&&other->IsVisibleForOrDetect(me,me,false)&&other->IsWithinDist3d(site.x,site.y,site.z,site.radius);
   auto ai=eligible&&other->AI()?dynamic_cast<WorldBotAI*>(other->AI()):nullptr;
-  if(!eligible||!ai||!ai->PKTaskCanChallenge()||!ai->PKTaskReady()||!lease.owner||uint32(now-t.approachAt)>25000){Release(me->GetGUIDLow());t.target=0;t.searchAt=now+urand(5000,10000);t.phase="retry_backoff";return true;}
+  if(!eligible||!PlainPoint(other,site,other->GetPositionX(),other->GetPositionY(),other->GetPositionZ())||!ai||!ai->PKTaskCanChallenge()||!ai->PKTaskReady()||!lease.owner||uint32(now-t.approachAt)>25000){Release(me->GetGUIDLow());t.target=0;t.searchAt=now+urand(5000,10000);t.phase="retry_backoff";return true;}
   if(!me->IsWithinDistInMap(other,8.0f)||!me->IsWithinLOSInMap(other)){move(other->GetPositionX(),other->GetPositionY(),other->GetPositionZ(),false);t.phase="approaching";return true;}
   me->StopMoving();me->SetFacingToObject(other);++t.attempts;
   auto result=me->CastSpell(other,7266,false);PKTaskEvent(result==SPELL_CAST_OK?"invitation_cast":"invitation_refused",t.target);
@@ -323,7 +359,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
  std::vector<Player*> choices;
  for(auto const& pair:me->GetMap()->GetPlayers()){
   Player* other=pair.getSource();if(!other||other==me||!other->IsBot()||other->GetTeam()!=me->GetTeam()||other->m_duel||other->IsInCombat()||Protected(other)||LeaseFor(other->GetGUIDLow()).owner||!me->IsWithinDistInMap(other,80.0f)||!other->IsVisibleForOrDetect(me,me,false)||!me->IsWithinLOSInMap(other)||!other->IsWithinDist3d(site.x,site.y,site.z,site.radius))continue;
-  auto ai=other->AI()?dynamic_cast<WorldBotAI*>(other->AI()):nullptr;if(ai&&ai->PKTaskCanChallenge()&&ai->PKTaskReady())choices.push_back(other);
+  auto ai=other->AI()?dynamic_cast<WorldBotAI*>(other->AI()):nullptr;if(PlainPoint(other,site,other->GetPositionX(),other->GetPositionY(),other->GetPositionZ())&&ai&&ai->PKTaskCanChallenge()&&ai->PKTaskReady())choices.push_back(other);
  }
  if(!choices.empty()){
   Player* other=choices[urand(0,choices.size()-1)];
