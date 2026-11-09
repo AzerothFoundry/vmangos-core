@@ -1,0 +1,19 @@
+{
+  "source": "49c63f2",
+  "verified_at": "2026-11-09T02:55:26.562826+00:00",
+  "service": {
+    "MainPID": "1180510",
+    "NRestarts": "0",
+    "ActiveState": "active"
+  },
+  "running_binary_sha256": "ac98588d0351045a59392c992ec68465c0451db6b0a65c785d5fc124d803e5ea",
+  "build": "PASS",
+  "independent_review": "PASS",
+  "actual_native_adapter_full_hp_mana": "PASS",
+  "addon_lua_tests": 4,
+  "native_four_bots_revived_in_combat_via_now": "PASS",
+  "native_wrong_instance_rejected": "PASS",
+  "real_player_mutated": false,
+  "schema_changes": false,
+  "human_acceptance_e2e_verified": false
+}
