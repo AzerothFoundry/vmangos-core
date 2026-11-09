@@ -17,11 +17,11 @@ inline Counts Run(Player* gm,bool confirm){Counts counts;
  for(auto guid:members){Player* target=ObjectAccessor::FindPlayer(guid);if(!Candidate(gm,target)){++counts.skipped;continue;}
   ++counts.eligible;if(target->IsBot())++counts.bots;else ++counts.players;if(!confirm)continue;
   if(target->IsBot()){
-   target->ResurrectPlayer(.5f);target->SetPower(POWER_MANA,target->GetMaxPower(POWER_MANA)/2);target->SpawnCorpseBones();target->AutoReSummonPet();
+   target->ResurrectPlayer(1.0f);target->SetPower(POWER_MANA,target->GetMaxPower(POWER_MANA));target->SpawnCorpseBones();target->AutoReSummonPet();
    auto* bot=target->AI()?dynamic_cast<PlayerBotAI*>(target->AI()):nullptr;
    if(bot&&bot->AllowsPersistentSave())target->SaveToDB();if(target->IsAlive())++counts.revived;
   }else if(target->GetSession()){
-   target->SetResurrectRequestData(gm->GetObjectGuid(),target->GetMapId(),target->GetInstanceId(),target->GetPositionX(),target->GetPositionY(),target->GetPositionZ(),target->GetOrientation(),std::max(1u,target->GetMaxHealth()/2),target->GetMaxPower(POWER_MANA)/2);
+   target->SetResurrectRequestData(gm->GetObjectGuid(),target->GetMapId(),target->GetInstanceId(),target->GetPositionX(),target->GetPositionY(),target->GetPositionZ(),target->GetOrientation(),std::max(1u,target->GetMaxHealth()),target->GetMaxPower(POWER_MANA));
    auto packet=std::make_unique<WorldPackets::Spell::ResurrectRequest>();packet->casterGuid=gm->GetObjectGuid();packet->sickness=false;packet->delayed=false;target->GetSession()->SendPacket(std::move(packet));++counts.offered;
   }
  }

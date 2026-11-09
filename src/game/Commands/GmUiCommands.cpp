@@ -352,14 +352,15 @@ bool ChatHandler::HandleGmUiCommand(char* args)
     }
     if(words[0]=="raidtools"&&words.size()>=3&&words[1]=="revive"){
         bool preview=words.size()==3&&words[2]=="preview";
+        bool immediate=words.size()==3&&words[2]=="now";
         bool confirm=words.size()==5&&words[2]=="confirm";long expectedMap=0,expectedInstance=0;
-        if(!preview&&!confirm)return error("Expected raidtools revive preview or confirm map instance");
+        if(!preview&&!confirm&&!immediate)return error("Expected raidtools revive now, preview or confirm map instance");
         if(!self->IsAlive()||!self->GetGroup()||!self->GetMap()->IsDungeon()||self->InBattleGround()||self->m_duel||self->IsBeingTeleported()||self->IsTaxiFlying()||self->GetTransport())return error("Mass revive requires a living administrator in the current dungeon group");
         if(confirm&&(!Integer(words[3],0,16777215,expectedMap)||!Integer(words[4],0,2147483647,expectedInstance)||!GmBossEncounterOrder::SameContext(self->GetMapId(),self->GetInstanceId(),uint32(expectedMap),uint32(expectedInstance))))return error("Mass revive context changed; preview the current instance again");
-        auto counts=GmMassRevive::Run(self,confirm);std::ostringstream row;row<<"GMUI|MASSREVIVE|eligible="<<counts.eligible<<"|bots="<<counts.bots<<"|players="<<counts.players<<"|skipped="<<counts.skipped<<"|revived="<<counts.revived<<"|offered="<<counts.offered<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId();SendSysMessage(row.str().c_str());
+        auto counts=GmMassRevive::Run(self,confirm||immediate);std::ostringstream row;row<<"GMUI|MASSREVIVE|eligible="<<counts.eligible<<"|bots="<<counts.bots<<"|players="<<counts.players<<"|skipped="<<counts.skipped<<"|revived="<<counts.revived<<"|offered="<<counts.offered<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId();SendSysMessage(row.str().c_str());
         if(preview){SendSysMessage("GMUI|DONE|massrevive_preview");return true;}
         std::ostringstream result;result<<"GMUI|MASSREVIVERESULT|bots="<<counts.revived<<"|players="<<counts.offered<<"|skipped="<<counts.skipped<<"|map="<<self->GetMapId()<<"|instance="<<self->GetInstanceId();SendSysMessage(result.str().c_str());
-        return ok("Group revival applied at 50 percent health and mana; human players receive a confirmation offer");
+        return ok("Group revival applied at 100 percent health and mana; human players receive a confirmation offer");
     }
     if (words[0] == "money" && words.size() == 2)
     {
