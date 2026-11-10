@@ -1,6 +1,7 @@
 #include "WorldBotAI.h"
 #include "WorldBotSupplyPolicy.h"
 #include "PKPlainPolicy.h"
+#include "PKRouteProgressPolicy.h"
 #include "Bag.h"
 #include "Item.h"
 #include "BotMountPolicy.h"
@@ -92,22 +93,24 @@ bool PlainRoute(Player* player,Site const& site,float x,float y,float z){
  end=own.getPath().back();return PKPlainPolicy::Endpoint(std::hypot(end.x-x,end.y-y),end.z-z);
 }
 struct PKLeg {float targetX=0,targetY=0,targetZ=0,x=0,y=0,z=0;uint32 at=0;};
+struct PKProgress {uint32 map=0;float x=0,y=0,z=0;};std::map<uint32,PKProgress> pkProgress;
 std::map<uint32,PKLeg> pkLegs;
-bool PKNativeLeg(Player* player,float& x,float& y,float& z){
+bool PKNativeLeg(Player* player,float& x,float& y,float& z,std::string& reason){
+ reason="ok";
  auto& saved=pkLegs[player->GetGUIDLow()];uint32 now=WorldTimer::getMSTime();
  if(saved.at&&uint32(now-saved.at)<12000&&std::hypot(x-saved.targetX,y-saved.targetY)<1&&std::fabs(z-saved.targetZ)<1&&std::sqrt(player->GetDistanceSqr(saved.x,saved.y,saved.z))>1){x=saved.x;y=saved.y;z=saved.z;return true;}
  float targetX=x,targetY=y,targetZ=z;
  if(std::sqrt(player->GetDistanceSqr(x,y,z))>40){
   PathInfo global(player,8192);global.ExcludeSteepSlopes();global.setUseStrightPath(true);
-  if(!global.calculate(x,y,z)||global.getPathType()!=PATHFIND_NORMAL||global.getPath().size()<2)return false;
+  if(!global.calculate(x,y,z)||global.getPathType()!=PATHFIND_NORMAL||global.getPath().size()<2){reason="global_path_type_"+std::to_string(unsigned(global.getPathType()));return false;}
   bool found=false;
-  for(float budget:{40.f,20.f,10.f}){float travelled=0;auto from=global.getPath().front();
+  for(float budget:{40.f,20.f,10.f,5.f,2.f,1.f}){float travelled=0;auto from=global.getPath().front();
    for(unsigned i=1;i<global.getPath().size();++i){auto to=global.getPath()[i];float dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,length=std::sqrt(dx*dx+dy*dy+dz*dz);
     if(length<.01f){from=to;continue;}
     if(travelled+length>=budget||i+1==global.getPath().size()){
      float ratio=std::min(1.f,(budget-travelled)/length),tx=from.x+dx*ratio,ty=from.y+dy*ratio,tz=from.z+dz*ratio;
-     float floor=player->GetMap()->GetHeight(tx,ty,tz+8.f,true,16.f);if(!std::isfinite(floor)||std::fabs(floor-tz)>8.f)break;tz=floor;
-     PathInfo leg(player);leg.ExcludeSteepSlopes();if(leg.calculate(tx,ty,tz)&&leg.getPathType()==PATHFIND_NORMAL&&!leg.getPath().empty()){auto end=leg.getPath().back();if(PKPlainPolicy::Endpoint(std::hypot(end.x-tx,end.y-ty),end.z-tz)){x=tx;y=ty;z=tz;found=true;}}break;
+     float floor=player->GetMap()->GetHeight(tx,ty,tz+8.f,true,16.f);if(!std::isfinite(floor)||std::fabs(floor-tz)>3.f){reason="ground_projection";break;}tz=floor;
+     PathInfo leg(player);leg.ExcludeSteepSlopes();if(leg.calculate(tx,ty,tz)&&leg.getPathType()==PATHFIND_NORMAL&&!leg.getPath().empty()){auto end=leg.getPath().back();if(PKPlainPolicy::Endpoint(std::hypot(end.x-tx,end.y-ty),end.z-tz)&&player->GetDistance(tx,ty,tz)>.25f){x=tx;y=ty;z=tz;found=true;}else reason="leg_endpoint";}else reason="leg_path_type_"+std::to_string(unsigned(leg.getPathType()));break;
     }travelled+=length;from=to;
    }if(found)break;
   }if(!found)return false;
@@ -188,19 +191,19 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
  t.elapsed+=diff;t.saveElapsed+=diff;
  if(t.saveElapsed>=30000)SavePKTask();
  if(m_save>=60000&&!me->IsBeingTeleported()&&!me->IsInCombat()&&!me->m_duel){me->SaveToDB();m_save=0;}
- if(protectedActivity){t.elapsed=0;t.phase="suspended";Release(me->GetGUIDLow());t.target=0;return false;}
+ if(protectedActivity){t.progressAt=0;t.elapsed=0;t.phase="suspended";Release(me->GetGUIDLow());t.target=0;return false;}
  if(me->IsBeingTeleported()){t.phase="teleporting";return true;}
  if(me->m_duel){
-  pkLegs.erase(me->GetGUIDLow());
+  t.progressAt=0;pkLegs.erase(me->GetGUIDLow());
   t.elapsed=0;t.phase=me->m_duel->startTime?"dueling":"duel_preparing";
   if(me->m_duel->startTime&&!t.duelSeen){t.duelSeen=true;PKTaskEvent("duel_started",me->m_duel->opponent?me->m_duel->opponent->GetGUIDLow():0);}
   return false;
  }
  if(t.duelSeen){t.duelSeen=false;++t.duels;t.prepared=false;t.target=0;Release(me->GetGUIDLow());t.searchAt=WorldTimer::getMSTime()+urand(4000,10000);PKTaskEvent("duel_finished");SavePKTask();}
- if(me->IsInCombat()){pkLegs.erase(me->GetGUIDLow());t.elapsed=0;return false;}
+ if(me->IsInCombat()){t.progressAt=0;pkLegs.erase(me->GetGUIDLow());t.elapsed=0;return false;}
  if(t.elapsed<750)return true;
  uint32 step=t.elapsed;t.elapsed=0;
- if(me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))return true;
+ if(me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)){t.progressAt=0;return true;}
  if(t.rest&&!t.failed){t.rest=0;t.remaining=0;}
  if(!t.remaining&&!t.failed){
   ++t.completed;++t.sequence;t.duration=t.remaining=cfg.seconds*1000;t.rest=0;PKTaskEvent("continued_city_pk");SavePKTask();
@@ -254,17 +257,25 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
  auto move=[&](float x,float y,float z,bool allowMount=true){
   t.phase="traveling";uint32 now=WorldTimer::getMSTime();
   if(t.routeRetryAt&&int32(now-t.routeRetryAt)<0){m_activity="pk_task_route_backoff";return false;}
-  bool fresh=!t.lastMoveAt||uint32(now-t.lastMoveAt)>2000;t.lastMoveAt=now;
-  if(fresh||!t.progressAt||!me->IsWithinDist3d(t.progressX,t.progressY,t.progressZ,2.0f)){
+  auto& progress=pkProgress[me->GetGUIDLow()];
+  bool changed=progress.map!=me->GetMapId()||std::hypot(x-progress.x,y-progress.y)>1.f||std::fabs(z-progress.z)>1.f;
+  progress={me->GetMapId(),x,y,z};t.lastMoveAt=now;
+  if(PKRouteProgressPolicy::Reset(changed,t.progressAt,me->IsWithinDist3d(t.progressX,t.progressY,t.progressZ,2.0f))){
    t.progressAt=now;t.progressX=me->GetPositionX();t.progressY=me->GetPositionY();t.progressZ=me->GetPositionZ();
   }else if(uint32(now-t.progressAt)>=20000){
-   ++t.routeFailures;t.progressAt=now;t.routeRetryAt=now+5000;me->StopMoving();m_navGoalValid=false;
+   ++t.routeFailures;t.progressAt=now;t.routeRetryAt=now+5000;me->StopMoving();m_navGoalValid=false;pkLegs.erase(me->GetGUIDLow());
    m_activity="pk_task_no_actual_progress";PKTaskEvent("route_no_progress");if(t.routeFailures>=5)fail("route_failed");return false;
   }
   if(allowMount&&mountForTravel(x,y,z))return true;
   // Plan through the native polygon corridor, then execute a committed short
   // normal movement leg. Long city walks must not exhaust smooth-point limits.
-  if(!PKNativeLeg(me,x,y,z)){m_activity="pk_task_no_legal_travel_leg";t.routeRetryAt=now+5000;return false;}
+  std::string routeReason;
+  if(!PKNativeLeg(me,x,y,z,routeReason)){
+   ++t.routeFailures;pkLegs.erase(me->GetGUIDLow());me->StopMoving();m_navGoalValid=false;
+   m_activity="pk_task_no_legal_travel_leg";t.routeRetryAt=now+5000;
+   sLog.Out(LOG_BASIC,LOG_LVL_DEBUG,"[WorldBotPKRoute] actor=%u failure=%u reason=%s from=%.3f,%.3f,%.3f goal=%.3f,%.3f,%.3f",me->GetGUIDLow(),t.routeFailures,routeReason.c_str(),me->GetPositionX(),me->GetPositionY(),me->GetPositionZ(),x,y,z);
+   PKTaskEvent("route_no_legal_leg");if(t.routeFailures>=5)fail("route_failed");return false;
+  }
   bool ok=Navigate(x,y,z);m_activity=ok?(me->IsMounted()?"pk_task_riding":"pk_task_walking"):"pk_task_route_blocked";
   if(!ok){++t.routeFailures;t.routeRetryAt=now+5000;if(t.routeFailures>=5)fail("route_failed");}else t.routeRetryAt=0;
   return ok;
@@ -330,7 +341,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
   t.phase="supply_travel";SetServiceDestination(site.map,site.innX,site.innY,site.innZ,site.vendor);
   if(me->IsWithinDist3d(site.innX,site.innY,site.innZ,12.0f)&&me->IsMounted())me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
   if(ServiceNearby()){t.phase="buying_supplies";return true;}
-  move(site.innX,site.innY,site.innZ);t.phase="supply_travel";return true;
+  move(site.innX,site.innY,site.innZ);if(!t.failed)t.phase="supply_travel";return true;
  }
  // Travel does not demand a full mana bar: class mount costs must not
  // cause an endless mount -> drink -> remount loop. Recover on arrival,
@@ -367,7 +378,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
   if(!t.standChosen){t.phase="plain_stand_no_native_route";m_activity="pk_task_plain_route_blocked";return true;}
  }
  if(nearSite&&t.standChosen&&(!plainHere||(!t.prepared&&!me->IsWithinDist3d(t.standX,t.standY,t.standZ,2.f)))){
-  move(t.standX,t.standY,t.standZ,false);t.phase="returning_to_plain";return true;
+  move(t.standX,t.standY,t.standZ,false);if(!t.failed)t.phase="returning_to_plain";return true;
  }
  if(!inArea){move(site.x,site.y,site.z);return true;}
  if(me->IsMounted())me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
@@ -382,7 +393,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
   bool eligible=other&&other->IsInWorld()&&other->GetMap()==me->GetMap()&&other->IsAlive()&&!other->m_duel&&!other->IsInCombat()&&!Protected(other)&&other->IsVisibleForOrDetect(me,me,false)&&other->IsWithinDist3d(site.x,site.y,site.z,site.radius);
   auto ai=eligible&&other->AI()?dynamic_cast<WorldBotAI*>(other->AI()):nullptr;
   if(!eligible||!PlainPoint(other,site,other->GetPositionX(),other->GetPositionY(),other->GetPositionZ())||!ai||!ai->PKTaskCanChallenge()||!ai->PKTaskReady()||!lease.owner||uint32(now-t.approachAt)>25000){Release(me->GetGUIDLow());t.target=0;t.searchAt=now+urand(5000,10000);t.phase="retry_backoff";return true;}
-  if(!me->IsWithinDistInMap(other,8.0f)||!me->IsWithinLOSInMap(other)){move(other->GetPositionX(),other->GetPositionY(),other->GetPositionZ(),false);t.phase="approaching";return true;}
+  if(!me->IsWithinDistInMap(other,8.0f)||!me->IsWithinLOSInMap(other)){move(other->GetPositionX(),other->GetPositionY(),other->GetPositionZ(),false);if(!t.failed)t.phase="approaching";return true;}
   me->StopMoving();me->SetFacingToObject(other);++t.attempts;
   auto result=me->CastSpell(other,7266,false);PKTaskEvent(result==SPELL_CAST_OK?"invitation_cast":"invitation_refused",t.target);
   t.searchAt=now+urand(15000,25000);t.target=0;Release(me->GetGUIDLow());SavePKTask();return true;
