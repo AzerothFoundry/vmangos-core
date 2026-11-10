@@ -375,7 +375,7 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
    if(!free)continue;
    t.standX=x;t.standY=y;t.standZ=z;t.standChosen=true;t.routeFailures=0;t.routeRetryAt=0;
   }
-  if(!t.standChosen){t.phase="plain_stand_no_native_route";m_activity="pk_task_plain_route_blocked";return true;}
+  if(!t.standChosen){++t.routeFailures;t.phase="plain_stand_no_native_route";m_activity="pk_task_plain_route_blocked";PKTaskEvent("plain_stand_no_native_route");if(t.routeFailures>=5)fail("plain_route_failed");return true;}
  }
  if(nearSite&&t.standChosen&&(!plainHere||(!t.prepared&&!me->IsWithinDist3d(t.standX,t.standY,t.standZ,2.f)))){
   move(t.standX,t.standY,t.standZ,false);if(!t.failed)t.phase="returning_to_plain";return true;
