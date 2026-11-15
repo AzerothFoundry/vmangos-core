@@ -11,6 +11,7 @@
 #include "BotMountPolicy.h"
 #include "BattleBotTactics.h"
 #include "GridMap.h"
+#include "VMapFactory.h"
 #include "Spell.h"
 #include "SpellAuras.h"
 #include "WorldBotModes.h"
@@ -121,6 +122,23 @@ bool PKNativeLeg(Player* player,float& x,float& y,float& z,std::string& reason){
  }
  saved={targetX,targetY,targetZ,x,y,z,now};return true;
 }
+float InnSupportFloor(Player* player,Site const& site){
+ if(player->GetMapId()!=site.map)return INVALID_HEIGHT;
+ auto* terrain=player->GetTerrain();
+ // Load this terrain tile through the normal lookup before querying its VMap.
+ // GetHeightStatic itself adds two yards and may choose the terrain roof.
+ terrain->GetHeightStatic(site.innX,site.innY,site.innZ,true,6.f);
+ float raw=terrain->GetHeightStatic(site.innX,site.innY,site.innZ,false,6.f);
+ auto* vmgr=VMAP::VMapFactory::createOrGetVMapManager();
+ float collision=vmgr->isHeightCalcEnabled()?vmgr->getHeight(site.map,site.innX,site.innY,site.innZ+.5f,2.5f):INVALID_HEIGHT;
+ float dynamic=player->GetMap()->GetDynamicTreeHeight(site.innX,site.innY,site.innZ+.5f,2.5f);
+ return PKRecoveryPolicy::SupportFloor(site.innZ,raw,collision,dynamic);
+}
+bool InnExitRoute(Player* player,Site const& site,float floor){
+ PathInfo exit(player,8192);exit.ExcludeSteepSlopes();exit.setUseStrightPath(true);
+ if(!exit.calculate(Movement::Vector3{site.innX,site.innY,floor},Movement::Vector3{site.x,site.y,site.z})||exit.getPathType()!=PATHFIND_NORMAL||exit.getPath().size()<2)return false;
+ auto end=exit.getPath().back();return PKPlainPolicy::Endpoint(std::hypot(end.x-site.x,end.y-site.y),end.z-site.z);
+}
 bool Full(Player* p){return p&&p->GetHealth()==p->GetMaxHealth()&&(p->GetMaxPower(POWER_MANA)==0||p->GetPower(POWER_MANA)==p->GetMaxPower(POWER_MANA))&&(!p->GetPet()||(p->GetPet()->IsAlive()&&p->GetPet()->GetHealth()==p->GetPet()->GetMaxHealth()));}
 bool DuelArea(Player* p){auto a=AreaEntry::GetById(p->GetAreaId());return a&&(a->Flags&AREA_FLAG_DUEL);}
 }
@@ -160,7 +178,7 @@ std::string WorldBotAI::PKTaskReport() const {
   auto const cfg=SettingsNow();Site site=me->GetTeam()==ALLIANCE?cfg.alliance:cfg.horde;
   bool freeGroup=true;if(Group* group=me->GetGroup())freeGroup=group->GetMembersCount()==1&&group->GetLeaderGuid()==me->GetObjectGuid();
   auto mode=WorldBotModes::Detect(me);
-  float floor=me->GetMapId()==site.map?me->GetMap()->GetHeight(site.innX,site.innY,site.innZ+3.f,true,6.f):INVALID_HEIGHT;
+  float floor=InnSupportFloor(me,site);
   recovery["mode"]=WorldBotModes::Name(mode);recovery["free_scene"]=mode==WorldBotModes::Mode::World||mode==WorldBotModes::Mode::City;recovery["free_group"]=freeGroup;
   recovery["alive"]=me->IsAlive();recovery["combat"]=me->IsInCombat();recovery["duel"]=me->m_duel!=nullptr;recovery["bg"]=me->InBattleGround();recovery["queue"]=me->InBattleGroundQueue();recovery["instance"]=me->GetMap()->IsDungeon();
   recovery["unit_state"]=me->GetUnitState();recovery["control"]=me->HasUnitState(UNIT_STATE_NO_FREE_MOVE);recovery["casting"]=me->IsNonMeleeSpellCasted();recovery["water"]=me->IsInWater();recovery["swimming"]=me->IsSwimming();recovery["falling"]=me->IsFalling();recovery["teleport"]=me->IsBeingTeleported();recovery["taxi"]=me->IsTaxiFlying();recovery["transport"]=me->GetTransport()!=nullptr;recovery["trade"]=me->GetTradeData()!=nullptr;recovery["victim"]=me->GetVictim()!=nullptr;recovery["world_pvp_target"]=!m_voluntaryPvpTarget.IsEmpty();recovery["world_pvp_returning"]=m_voluntaryPvpReturning;
@@ -243,8 +261,8 @@ bool WorldBotAI::UpdatePKTask(uint32 diff){
  recoverySafety.alive=me->IsAlive();recoverySafety.combat=me->IsInCombat();recoverySafety.duel=me->m_duel!=nullptr;recoverySafety.bg=me->InBattleGround();recoverySafety.queue=me->InBattleGroundQueue();recoverySafety.instance=me->GetMap()->IsDungeon();
  recoverySafety.control=me->HasUnitState(UNIT_STATE_NO_FREE_MOVE);recoverySafety.casting=me->IsNonMeleeSpellCasted();recoverySafety.water=me->IsInWater()||me->IsSwimming()||me->IsFalling();recoverySafety.teleport=me->IsBeingTeleported();recoverySafety.taxi=me->IsTaxiFlying();recoverySafety.transport=me->GetTransport()!=nullptr;recoverySafety.trade=me->GetTradeData()!=nullptr;recoverySafety.victim=me->GetVictim()!=nullptr||!m_voluntaryPvpTarget.IsEmpty()||m_voluntaryPvpReturning;
  if(PKRecoveryPolicy::Stranded(t.failed,routeFailure,t.recoveryWindow.since,WorldTimer::getMSTime(),t.recoveryCount,t.recoveryEpoch,epoch)&&WorldBotRouteRecovery::Safe(recoverySafety)){
-  float floor=me->GetMapId()==site.map?me->GetMap()->GetHeight(site.innX,site.innY,site.innZ+3.f,true,6.f):INVALID_HEIGHT;
-  if(std::isfinite(floor)&&std::fabs(floor-site.innZ)<2.f){
+  float floor=InnSupportFloor(me,site);
+  if(std::isfinite(floor)&&std::fabs(floor-site.innZ)<=2.f&&InnExitRoute(me,site,floor)){
    sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"[WorldBotPKRecovery] guid=%u from=%u:%.3f,%.3f,%.3f target=%u:%.3f,%.3f,%.3f failure=%s",me->GetGUIDLow(),me->GetMapId(),me->GetPositionX(),me->GetPositionY(),me->GetPositionZ(),site.map,site.innX,site.innY,floor,t.error.c_str());
    ++t.recoveryCount;t.recoveryEpoch=epoch;t.recoveryWindow.Clear();t.transferPending=true;t.failed=false;t.rest=0;t.remaining=t.duration;t.standChosen=false;t.prepared=false;t.arrived=false;t.routeFailures=0;t.routeRetryAt=0;t.progressAt=0;
    Release(me->GetGUIDLow());t.target=0;pkLegs.erase(me->GetGUIDLow());me->StopMoving();me->GetMotionMaster()->Clear();PKTaskEvent("stranded_inn_recovery_requested");SavePKTask();

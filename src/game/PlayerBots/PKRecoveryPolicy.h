@@ -1,8 +1,18 @@
 #ifndef PK_RECOVERY_POLICY_H
 #define PK_RECOVERY_POLICY_H
 #include <cstdint>
+#include <limits>
 #include "WorldBotRouteRecovery.h"
 namespace PKRecoveryPolicy {
+// Probe collision from just above the expected support, never above a room's roof.
+// Terrain can lie above an interior; it is a candidate, not an unconditional max.
+inline float SupportFloor(float expected,float terrain,float collision,float dynamic){
+ float best=std::numeric_limits<float>::quiet_NaN();
+ if(!std::isfinite(expected))return best;
+ for(float candidate:{terrain,collision,dynamic})
+  if(std::isfinite(candidate)&&candidate<=expected+.5f&&std::fabs(candidate-expected)<=2.f&&(!std::isfinite(best)||std::fabs(candidate-expected)<std::fabs(best-expected)))best=candidate;
+ return best;
+}
 struct FailureWindow {
  uint32_t since=0,map=0;bool tracking=false;WorldBotRouteRecovery::Point position{};
  void Observe(uint32_t currentMap,WorldBotRouteRecovery::Point const& here){

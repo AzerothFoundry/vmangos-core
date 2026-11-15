@@ -1,6 +1,13 @@
 #include "PKRecoveryPolicy.h"
 #include <cassert>
 int main(){
+ using PKRecoveryPolicy::SupportFloor;
+ assert(std::fabs(SupportFloor(15.5167f,20.2769f,15.5167f,-200000.f)-15.5167f)<.001f); // roof + real interior
+ assert(std::fabs(SupportFloor(15.5f,15.4f,-200000.f,-200000.f)-15.4f)<.001f); // terrain support
+ assert(std::fabs(SupportFloor(15.5f,20.f,14.f,15.45f)-15.45f)<.001f); // dynamic near expected
+ assert(!std::isfinite(SupportFloor(15.5f,20.f,20.2769f,-200000.f))); // roof is not support
+ assert(!std::isfinite(SupportFloor(15.5f,-200000.f,-200000.f,-200000.f)));
+ assert(!std::isfinite(SupportFloor(std::numeric_limits<float>::quiet_NaN(),1,2,3)));
  PKRecoveryPolicy::FailureWindow failure;
  failure.Failed(1000,1,{{0,0,0}});failure.Failed(2000,1,{{1,0,0}});assert(failure.since==1000);
  failure.Observe(1,{{4,0,0}});assert(!failure.tracking&&failure.since==0);
