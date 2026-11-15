@@ -23,6 +23,7 @@
 #include "BattleBotObjectivePolicy.h"
 #include "PlayerBotMatch.h"
 #include "BattleBotTactics.h"
+#include "BattleBotRecoveryPolicy.h"
 #include "BattleBotPolicyRuntime.h"
 
 enum BattleBotWsgWaitSpot
@@ -80,6 +81,16 @@ public:
     Unit* SelectAttackTarget(Unit* pExcept = nullptr) const;
     Unit* SelectFollowTarget() const;
     bool IsTacticalBattleGround() const;
+    bool RecoverySafe() const;
+    bool UpdateProtectionTarget();
+    uint32 m_protectionSwitchAt=0;
+    uint64 m_protectionTarget=0;
+    void ObserveRouteFailure();
+    bool UpdateStrandedRecovery();
+    Unit* SelectProtectionTarget(Unit* except = nullptr) const;
+    BattleBotRecoveryPolicy::State m_recovery;
+    Position m_recoveryPosition{};
+    std::string m_recoveryReason="idle";
     bool TacticalRank(Unit* target, BattleBotTactics::Rank& rank) const;
     Unit* SelectTacticalTarget(Unit* except = nullptr) const;
     bool UpdateTacticalTarget();

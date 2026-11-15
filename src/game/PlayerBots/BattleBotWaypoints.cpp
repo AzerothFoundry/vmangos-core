@@ -15,6 +15,7 @@
 */
 
 #include "BattleBotAI.h"
+#include "PathFinder.h"
 #include "BattleBotWaypoints.h"
 #include "SnowfallApproachPolicy.h"
 #include "WorldPacket.h"
@@ -1766,7 +1767,12 @@ void BattleBotAI::AdvanceLegacyWaypoint(uint32 options,bool allowTaskTravel)
     // Arm before replacing the native generator: its Finalize can synchronously
     // report the previous point. Only this new one-shot ticket may complete.
     uint32 ticket=BattleBotWaypointPolicy::Arm(m_waypointTicket,reinterpret_cast<std::uintptr_t>(m_currentPath),next);
-    me->GetMotionMaster()->MovePoint(ticket,point.x+frand(-1,1),point.y+frand(-1,1),point.z,options);
+    float x=point.x+frand(-1,1),y=point.y+frand(-1,1);
+    if(options&MOVE_PATHFINDING){
+        PathInfo path(me);path.ExcludeSteepSlopes();bool planned=path.calculate(x,y,point.z,false);
+        if(!planned||path.getPathType()!=PATHFIND_NORMAL||path.getPath().size()<2){ObserveRouteFailure();ClearPath();return;}
+    }
+    me->GetMotionMaster()->MovePoint(ticket,x,y,point.z,options);
 }
 
 namespace {

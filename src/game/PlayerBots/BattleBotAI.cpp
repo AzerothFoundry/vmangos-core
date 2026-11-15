@@ -322,6 +322,88 @@ struct ArathiGuardState { std::array<BattleBotTactics::AbCaptureLease,5> capture
 std::mutex arathiGuardMutex;
 std::map<std::pair<uint32,uint32>,ArathiGuardState> arathiGuards;
 }
+bool BattleBotAI::RecoverySafe() const
+{
+ auto* bg=me ? me->GetBattleGround() : nullptr;
+ if(!bg||bg->GetStatus()!=STATUS_IN_PROGRESS||me->GetTeam()!=me->GetBGTeam()||!me->IsInWorld()||!me->IsAlive()||me->IsBeingTeleported()||me->IsInCombat()||me->GetVictim()||!me->GetAttackers().empty()||me->IsNonMeleeSpellCasted()||m_isBuffing||me->HasUnitState(UNIT_STATE_NO_FREE_MOVE)||me->IsFalling()||me->IsInWater()||me->GetTransport()||me->IsTaxiFlying()||me->GetTradeData()||HasWsgFlag(me)||me->HasAura(BB_SPELL_FOOD)||me->HasAura(BB_SPELL_DRINK)||m_doingGraveyardJump||m_arathiGuardAnchorValid)return false;
+ bool demand=false;
+ if(bg->GetTypeID()==BATTLEGROUND_WS)demand=m_wsgTravel&&m_wsgGoalValid&&me->GetDistance(m_wsgGoal)>4.f;
+ else if(bg->GetTypeID()==BATTLEGROUND_AB)demand=m_arathiAdvanceValid&&me->GetDistance(m_arathiAdvanceGoal)>INTERACTION_DISTANCE;
+ else if(bg->GetTypeID()==BATTLEGROUND_AV)demand=m_currentPath!=nullptr || (m_recovery.tracking&&uint32_t(WorldTimer::getMSTime()-m_recovery.lastFailure)<=10000);
+ if(!demand)return false;
+ auto motion=me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+ return motion==IDLE_MOTION_TYPE||OwnsLegacyWaypointMovement()||OwnsWarsongMovement()||OwnsArathiAdvanceMovement();
+}
+void BattleBotAI::ObserveRouteFailure()
+{
+ if(RecoverySafe()){m_recovery.Failed(WorldTimer::getMSTime());m_recoveryReason="planning_failed";}
+}
+bool BattleBotAI::UpdateStrandedRecovery()
+{
+ auto* bg=me ? me->GetBattleGround() : nullptr;if(!bg){m_recovery.ResetObservation();return false;}
+ bool progress=me->GetDistance(m_recoveryPosition)>3.f;
+ bool safe=RecoverySafe();m_recovery.Observe(bg->GetInstanceID(),safe,progress);
+ if(progress||!safe)m_recoveryPosition=me->GetPosition();
+ uint32 now=WorldTimer::getMSTime();if(!safe||!m_recovery.Due(now))return false;
+ m_recovery.Attempt(now);
+ auto* grave=bg->GetClosestGraveYard(me);
+ if(!grave||grave->map_id!=me->GetMapId()||!std::isfinite(grave->x)||!std::isfinite(grave->y)||!std::isfinite(grave->z)){m_recoveryReason="no_friendly_graveyard";return false;}
+ float floor=me->GetMap()->GetHeight(grave->x,grave->y,grave->z+3.f,true,6.f);
+ if(!std::isfinite(floor)||std::fabs(floor-grave->z)>2.f||me->GetTerrain()->IsInWater(grave->x,grave->y,floor)){m_recoveryReason="graveyard_bad_floor";return false;}
+ // A WSG graveyard ledge is usable only if native navigation proves its exit.
+ if(bg->GetTypeID()==BATTLEGROUND_WS){
+  if(!m_wsgGoalValid){m_recoveryReason="wsg_no_exit_goal";return false;}
+  PathInfo exit(me);exit.ExcludeSteepSlopes();
+  if(!exit.calculate(Movement::Vector3{grave->x,grave->y,floor},Movement::Vector3{m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z},false)||exit.getPathType()!=PATHFIND_NORMAL||exit.getPath().size()<2||(exit.getPath().back()-Movement::Vector3{m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z}).length()>4.f){m_recoveryReason="wsg_no_legal_graveyard_exit";return false;}
+ }
+ // Re-read ownership immediately before the native same-instance teleport.
+ if(bg!=me->GetBattleGround()||bg->GetClosestGraveYard(me)!=grave){m_recoveryReason="graveyard_changed";return false;}
+ Position before=me->GetPosition();
+ ClearPath();StopMoving();
+ if(!me->NearTeleportTo(grave->x,grave->y,floor,me->GetOrientation())){m_recoveryReason="teleport_refused";return false;}
+ m_recovery.Recovered(now);m_recoveryPosition=me->GetPosition();m_arathiMoveAt=0;m_wsgProgressAt=0;m_wsgGoalValid=false;m_recoveryReason="friendly_graveyard_recovered";
+ sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"[BattleBotRecovery] guid=%u instance=%u count=%u grave=%u from=%.3f,%.3f,%.3f to=%.3f,%.3f,%.3f",me->GetGUIDLow(),bg->GetInstanceID(),m_recovery.recoveries,grave->ID,before.x,before.y,before.z,grave->x,grave->y,floor);
+ return true;
+}
+Unit* BattleBotAI::SelectProtectionTarget(Unit* except) const
+{
+ auto* bg=me->GetBattleGround();if(!bg||bg->GetStatus()!=STATUS_IN_PROGRESS||GetRole()==ROLE_HEALER||HasWsgFlag(me))return nullptr;
+ std::list<Player*> friends;me->GetAlivePlayerListInRange(me,friends,30.f);
+ Unit* best=nullptr;unsigned bestTier=99;float distance=100;
+ for(auto* friendly:friends){
+  if(friendly->GetBattleGround()!=bg||friendly->GetBGTeam()!=me->GetBGTeam())continue;
+  for(auto* enemy:friendly->GetAttackers()){
+   if(enemy==except||!Threatens(enemy,friendly)||!IsValidHostileTarget(enemy)||enemy->HasBreakableByDamageCrowdControlAura()||!me->IsWithinLOSInMap(enemy)||me->GetDistanceZ(enemy)>8.f||!me->IsWithinDistInMap(enemy,30.f))continue;
+   unsigned tier=HealingSignal(friendly)?0:enemy->IsWithinDistInMap(friendly,8.f)?1:2;if(tier==2)continue;
+   if(best&&(tier>bestTier||(tier==bestTier&&me->GetDistance(enemy)>=distance)))continue;
+   PathInfo path(me);path.ExcludeSteepSlopes();bool planned=path.calculate(enemy->GetPositionX(),enemy->GetPositionY(),enemy->GetPositionZ(),false);
+   if(!planned||path.getPathType()!=PATHFIND_NORMAL||path.getPath().size()<2)continue;
+   best=enemy;bestTier=tier;distance=me->GetDistance(enemy);
+  }
+ }
+ return best;
+}
+bool BattleBotAI::UpdateProtectionTarget()
+{
+ auto* bg=me->GetBattleGround();
+ if(!bg||bg->GetTypeID()!=BATTLEGROUND_AV||bg->GetStatus()!=STATUS_IN_PROGRESS||me->IsNonMeleeSpellCasted()||GetRole()==ROLE_HEALER||me->HasUnitState(UNIT_STATE_NO_FREE_MOVE))return false;
+ Unit* current=me->GetVictim();
+ // Never abandon an engaged AV commander/captain or other creature objective.
+ if(current&&!current->GetAffectingPlayer())return false;
+ Unit* target=SelectProtectionTarget();if(!target||target==current)return false;
+ bool urgent=false,currentUrgent=false;
+ std::list<Player*> nearby;me->GetAlivePlayerListInRange(me,nearby,30.f);
+ for(auto* ally:nearby)if(ally->GetBattleGround()==bg&&ally->GetBGTeam()==me->GetBGTeam()&&HealingSignal(ally)&&ally->GetHealthPercent()<=25.f){
+  if(Threatens(target,ally))urgent=true;
+  if(current&&Threatens(current,ally))currentUrgent=true;
+ }
+ uint32 now=WorldTimer::getMSTime();
+ // Equally urgent attackers retain the commitment; only a true emergency upgrade bypasses it.
+ if(current&&!(urgent&&!currentUrgent)&&m_protectionTarget&&uint32(now-m_protectionSwitchAt)<4000)return false;
+ if(me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))me->InterruptSpell(CURRENT_AUTOREPEAT_SPELL,true);
+ if(!AttackStart(target))return false;
+ m_protectionTarget=target->GetGUID();m_protectionSwitchAt=now;return true;
+}
 bool BattleBotAI::IsTacticalBattleGround() const
 {
     BattleGround* bg=me ? me->GetBattleGround() : nullptr;
@@ -673,7 +755,7 @@ void BattleBotAI::RefreshWarsongTask()
         }
         uint64 pick=Choose(m_wsgChoice,me->GetGUID(),uint64(task)+1,event,now,5000,m_wsgEvaluated,false,task==WsgTask::Return);
         valid=false;for(auto const& place:places)if(place.id==pick){goal=place.point;valid=true;break;}
-        if(!valid){m_wsgScenario="blocked_nav_candidates";m_wsgMotionReason="candidate_nav_unavailable";}
+        if(!valid){m_wsgScenario="blocked_nav_candidates";m_wsgMotionReason="candidate_nav_unavailable";ObserveRouteFailure();}
     }else {Forget(m_wsgChoice);m_wsgEvaluated.clear();}
     bool changed=!m_wsgGoalValid||task!=m_wsgTask||squad!=m_wsgSquad||carrier!=m_wsgCarrier||event!=m_wsgScenarioEvent;
     bool goalChanged=(previousChoice!=m_wsgChoice.candidate&&!places.empty())||(m_wsgGoalValid&&(goal.x!=m_wsgGoal.x||goal.y!=m_wsgGoal.y||goal.z!=m_wsgGoal.z)&&task==WsgTask::Return);
@@ -694,7 +776,7 @@ bool BattleBotAI::StartWarsongObjective()
     // The authored endpoint heuristic is not a shortest-path algorithm. Objective
     // movement uses the navigation mesh, without selecting a scenic whole path.
     PathInfo route(me);route.ExcludeSteepSlopes();
-    if(!route.calculate(m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z)||route.getPathType()!=PATHFIND_NORMAL||route.getPath().empty()||(route.getPath().back()-Movement::Vector3{m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z}).length()>4){m_wsgMotionReason="nav_unavailable";return false;}
+    if(!route.calculate(m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z)||route.getPathType()!=PATHFIND_NORMAL||route.getPath().empty()||(route.getPath().back()-Movement::Vector3{m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z}).length()>4){m_wsgMotionReason="nav_unavailable";ObserveRouteFailure();return false;}
     m_wsgMotionGoal=m_wsgGoal;me->GetMotionMaster()->MovePoint(0x5753474f,m_wsgGoal.x,m_wsgGoal.y,m_wsgGoal.z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);
     m_wsgMotionSpline=me->movespline->GetId();m_wsgMotionReason="native_objective";
     return true;
@@ -752,11 +834,11 @@ bool BattleBotAI::UpdateWarsongMovement()
     }
     if(me->IsNonMeleeSpellCasted(false,false,true) || me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE)){m_wsgProgressAt=0;return false;}
     // Reissue a failed navigation request even when the objective has not moved.
-    // Never teleport or change the match state to recover a blocked actor.
+    // Replan first; only the independently bounded recovery lane may relocate a stranded actor.
     if(m_wsgTravel && m_wsgProgressAt && TacticalNow()-m_wsgProgressAt>=6000){
         bool stuck=me->GetDistance(m_wsgProgressPosition)<1.0f;
         m_wsgProgressPosition=me->GetPosition();m_wsgProgressAt=TacticalNow();
-        if(stuck){ClearPath();StopMoving();StartWarsongObjective();return true;}
+        if(stuck){ObserveRouteFailure();ClearPath();StopMoving();StartWarsongObjective();return true;}
     }
     float distance=me->GetDistance(m_wsgGoal);
     // Fight a visible carrier or its attackers once in supporting distance.
@@ -1016,7 +1098,7 @@ bool BattleBotAI::UpdateArathiAdvanceMovement()
         if(motion!=IDLE_MOTION_TYPE&&motion!=CHASE_MOTION_TYPE&&motion!=FOLLOW_MOTION_TYPE&&!OwnsArathiAdvanceMovement()){m_abLandTrace="foreign_motion";return true;}
         Position moveGoal=m_abLandViaValid?m_abLandVia:m_arathiAdvanceGoal;
         if(m_abLandEscape){
-            if(!ArathiEgress(me,m_arathiAdvanceGoal,moveGoal,m_abLandEscapeLimit)){m_abLandTrace="native_egress_unavailable";m_arathiMoveAt=now+5000;return false;}
+            if(!ArathiEgress(me,m_arathiAdvanceGoal,moveGoal,m_abLandEscapeLimit)){ObserveRouteFailure();m_abLandTrace="native_egress_unavailable";m_arathiMoveAt=now+5000;return false;}
             m_abLandVia=moveGoal;m_abLandViaValid=true;
         }
         PathInfo path(me);path.ExcludeSteepSlopes();if(m_abLandRoute&&!m_abLandEscape)path.ExcludeLiquids();
@@ -1045,7 +1127,7 @@ bool BattleBotAI::UpdateArathiAdvanceMovement()
                 if(!dry(actual)){ClearPath();StopMoving();m_abLandTrace="launch_wet_rejected";}
             }
             m_arathiProgress=me->GetPosition();m_arathiProgressAt=now;
-        }else {m_abLandTrace="no_dry_path";m_abLandViaValid=false;if(m_abLandRoute&&point&&point->GetId()==0x41424c44&&me->movespline->GetId()==m_abLandSpline){ClearPath();StopMoving();}}
+        }else {ObserveRouteFailure();m_abLandTrace="no_dry_path";m_abLandViaValid=false;if(m_abLandRoute&&point&&point->GetId()==0x41424c44&&me->movespline->GetId()==m_abLandSpline){ClearPath();StopMoving();}}
         m_arathiMoveAt=now+5000;
     }
     return true;
@@ -1065,7 +1147,7 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
     if(m_arathiGuardAnchorValid)range=std::min(range,30.0f);
     if(!me->IsWithinDistInMap(target,range) || me->GetDistanceZ(target)>10.0f || !me->IsWithinLOSInMap(target))return false;
     if(m_arathiGuardAnchorValid && !BattleBotTactics::InGuardLeash(target->GetDistance(m_arathiGuardAnchor)))return false;
-    bool humanThreat=false,carrierThreat=false,capper=false;
+    bool humanThreat=false,carrierThreat=false,capper=false,healerThreat=false,incursion=false;
     std::list<Player*> nearby;me->GetAlivePlayerListInRange(me,nearby,80.0f);
     for(Player* friendly:nearby)
     {
@@ -1073,6 +1155,8 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
         if(Threatens(target,friendly))
         {
             if(!friendly->IsBot())humanThreat=true;
+            if(HealingSignal(friendly))healerThreat=true;
+            if(target->IsWithinDistInMap(friendly,8.f))incursion=true;
             if(bg->GetTypeID()==BATTLEGROUND_WS && HasWsgFlag(friendly))carrierThreat=true;
         }
     }
@@ -1082,9 +1166,15 @@ bool BattleBotAI::TacticalRank(Unit* target,BattleBotTactics::Rank& rank) const
     if(bg->GetTypeID()==BATTLEGROUND_WS && m_wsgGoalValid &&
         !BattleBotTactics::WsgObjectiveCombatAllowed(m_wsgTask,target->GetDistance(m_wsgGoal),me->GetDistance(m_wsgGoal),Threatens(target,me)))return false;
     if(bg->GetTypeID()==BATTLEGROUND_AB && !capper && !m_arathiGuardAnchorValid && m_arathiAdvanceValid && !BattleBotTactics::AbAdvanceAttackAllowed(target->GetDistance(m_arathiAdvanceGoal),Threatens(target,me)))return false;
+    if(healerThreat||incursion){
+        PathInfo route(me);route.ExcludeSteepSlopes();
+        if(!route.calculate(target->GetPositionX(),target->GetPositionY(),target->GetPositionZ(),false)||route.getPathType()!=PATHFIND_NORMAL||route.getPath().size()<2)return false;
+    }
     rank.guid=target->GetObjectGuid().GetRawValue();
     rank.playerBody=target->IsPlayer();
     rank.tier=bg->GetTypeID()!=BATTLEGROUND_WS ? (capper ? 0 : humanThreat ? 1 : 2) : BattleBotTactics::WsgPriority(enemyCarrier,carrierThreat,humanThreat);
+    bool strategic=bg->GetTypeID()==BATTLEGROUND_WS ? (enemyCarrier||carrierThreat) : capper;
+    rank.tier=strategic ? rank.tier : healerThreat ? 2 : incursion ? 3 : humanThreat ? 4 : 5;
     rank.distanceBucket=BattleBotTactics::DistanceBucket(me->GetDistance(target));
     rank.healer=enemy && HealingSignal(enemy);
     rank.damage=bg->GetTypeID()==BATTLEGROUND_AB ? BattleBotTactics::Damage15(target) : 0;
@@ -1144,7 +1234,7 @@ bool BattleBotAI::IsValidHostileTarget(Unit const* target) const
 }
 bool BattleBotAI::FindAndHealInjuredAlly(float selfHealPercent,float groupHealPercent)
 {
-    if(!IsTacticalBattleGround())return CombatBotBaseAI::FindAndHealInjuredAlly(selfHealPercent,groupHealPercent);
+    if(!me->GetBattleGround() || me->GetBattleGround()->GetStatus()!=STATUS_IN_PROGRESS)return CombatBotBaseAI::FindAndHealInjuredAlly(selfHealPercent,groupHealPercent);
     std::list<Player*> nearby;me->GetAlivePlayerListInRange(me,nearby,30.0f);nearby.push_back(me);
     Player* best=nullptr;unsigned bestTier=99;float bestHealth=101;
     for(Player* candidate:nearby)
@@ -1152,8 +1242,10 @@ bool BattleBotAI::FindAndHealInjuredAlly(float selfHealPercent,float groupHealPe
         if(candidate->GetBattleGround()!=me->GetBattleGround() || candidate->GetBGTeam()!=me->GetBGTeam() || candidate->IsGameMaster())continue;
         float threshold=candidate==me ? selfHealPercent : groupHealPercent;
         if(!IsValidHealTarget(candidate,threshold))continue;
+        if(!me->IsWithinLOSInMap(candidate)||me->GetDistanceZ(candidate)>8.f)continue;
         bool threatened=!candidate->GetAttackers().empty();
-        unsigned tier=candidate->GetHealthPercent()<=25 ? 0 : !candidate->IsBot() && threatened ? 1 : HasWsgFlag(candidate) ? 2 : !candidate->IsBot() ? 3 : 4;
+        bool frontline=threatened && candidate->GetVictim() && candidate->IsWithinDistInMap(candidate->GetVictim(),8.f);
+        unsigned tier=candidate->GetHealthPercent()<=25 ? 0 : !candidate->IsBot() && threatened ? 1 : HasWsgFlag(candidate) ? 2 : frontline ? 3 : HealingSignal(candidate) ? 4 : !candidate->IsBot() ? 5 : 6;
         if(!best || tier<bestTier || (tier==bestTier && (candidate->GetHealthPercent()<bestHealth || (candidate->GetHealthPercent()==bestHealth && candidate->GetObjectGuid()<best->GetObjectGuid()))))
         {best=candidate;bestTier=tier;bestHealth=candidate->GetHealthPercent();}
     }
@@ -1185,6 +1277,8 @@ Unit* BattleBotAI::SelectAttackTarget(Unit* pExcept) const
     // Ignore attackers while carrying flag, just keep running.
     if (ShouldIgnoreCombat())
         return nullptr;
+
+    if(Unit* protection=SelectProtectionTarget(pExcept))return protection;
 
     // 1. Check units we are currently in combat with.
 
@@ -1347,7 +1441,7 @@ Unit* BattleBotAI::SelectFollowTarget() const
            (pTarget->IsMounted() == me->IsMounted()) &&
            (me->GetDistance2d(pTarget) <= 20.0f) &&
            (me->GetDistanceZ(pTarget) <= 3.0f))
-            pHealerFollowTarget = pTarget;
+            if(me->IsWithinLOSInMap(pTarget) && (!pHealerFollowTarget || me->GetDistance(pTarget)<me->GetDistance(pHealerFollowTarget)))pHealerFollowTarget = pTarget;
     }
 
     return pHealerFollowTarget;
@@ -1420,7 +1514,7 @@ void BattleBotAI::OnPlayerLogin()
 std::string BattleBotAI::AvRouteStatus() const
 {
  auto* follow=dynamic_cast<FollowMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent());
- std::ostringstream out;out<<"role="<<uint32(m_role)<<"|victim="<<(me->GetVictim()?me->GetVictim()->GetGUIDLow():0)<<"|follow="<<(follow&&follow->GetTarget()?follow->GetTarget()->GetGUIDLow():0)<<"|alive="<<me->IsAlive()<<"|deadObserved="<<m_wasDead<<"|motion="<<uint32(me->GetMotionMaster()->GetCurrentMovementGeneratorType())<<"|path="<<(m_currentPath?m_currentPath->size():0)<<"|point="<<m_currentPoint<<"|ticket="<<m_waypointTicket.pending<<"|owned="<<OwnsLegacyWaypointMovement()<<"|splineFinal="<<me->movespline->Finalized()<<"|staleAt="<<m_avRouteStaleAt<<"|buffing="<<m_isBuffing<<"|casting="<<me->IsNonMeleeSpellCasted()<<"|food="<<me->HasAura(BB_SPELL_FOOD)<<"|drink="<<me->HasAura(BB_SPELL_DRINK)<<"|stand="<<uint32(me->GetStandState())<<"|mana="<<me->GetPowerPercent(POWER_MANA)<<"|controlled="<<me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)<<"|jump="<<m_doingGraveyardJump;
+ std::ostringstream out;out<<"role="<<uint32(m_role)<<"|victim="<<(me->GetVictim()?me->GetVictim()->GetGUIDLow():0)<<"|follow="<<(follow&&follow->GetTarget()?follow->GetTarget()->GetGUIDLow():0)<<"|alive="<<me->IsAlive()<<"|deadObserved="<<m_wasDead<<"|motion="<<uint32(me->GetMotionMaster()->GetCurrentMovementGeneratorType())<<"|path="<<(m_currentPath?m_currentPath->size():0)<<"|point="<<m_currentPoint<<"|ticket="<<m_waypointTicket.pending<<"|owned="<<OwnsLegacyWaypointMovement()<<"|splineFinal="<<me->movespline->Finalized()<<"|staleAt="<<m_avRouteStaleAt<<"|buffing="<<m_isBuffing<<"|casting="<<me->IsNonMeleeSpellCasted()<<"|food="<<me->HasAura(BB_SPELL_FOOD)<<"|drink="<<me->HasAura(BB_SPELL_DRINK)<<"|stand="<<uint32(me->GetStandState())<<"|mana="<<me->GetPowerPercent(POWER_MANA)<<"|controlled="<<me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)<<"|jump="<<m_doingGraveyardJump<<"|recoveryFailures="<<m_recovery.failures<<"|recoveryCount="<<m_recovery.recoveries<<"|recoveryReason="<<m_recoveryReason;
  return out.str();
 }
 
@@ -1434,7 +1528,7 @@ void BattleBotAI::UpdateWaypointMovement()
         bool ours=motion==IDLE_MOTION_TYPE || (OwnsLegacyWaypointMovement()&&motion==POINT_MOTION_TYPE);
         bool protectedAction=me->IsInCombat()||me->IsNonMeleeSpellCasted()||me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE)||me->HasAura(BB_SPELL_FOOD)||me->HasAura(BB_SPELL_DRINK)||me->GetBattleGround()->GetStatus()!=STATUS_IN_PROGRESS;
         uint32 now=WorldTimer::getMSTime();
-        if(AvRouteRecoveryPolicy::Observe(stopped,ours,protectedAction,now,m_avRouteStaleAt))ClearPath();
+        if(AvRouteRecoveryPolicy::Observe(stopped,ours,protectedAction,now,m_avRouteStaleAt)){ObserveRouteFailure();ClearPath();}
     }
     if (m_currentPath)
         return;
@@ -1569,11 +1663,14 @@ void BattleBotAI::UpdateAI(uint32 const diff)
     // break stale-route observation rather than counting as stationary travel.
     if(me && (!me->IsInWorld()||me->IsBeingTeleported()||!me->IsAlive()||me->IsInCombat()||me->IsNonMeleeSpellCasted()||m_isBuffing||me->HasUnitState(UNIT_STATE_CAN_NOT_MOVE|UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)||me->HasAura(BB_SPELL_FOOD)||me->HasAura(BB_SPELL_DRINK)||!me->GetBattleGround()||me->GetBattleGround()->GetStatus()!=STATUS_IN_PROGRESS||me->IsMoving()||!me->movespline->Finalized()||(me->GetMotionMaster()->GetCurrentMovementGeneratorType()!=IDLE_MOTION_TYPE&&!OwnsLegacyWaypointMovement())))m_avRouteStaleAt=0;
 
+    if(m_initialized && !RecoverySafe())m_recovery.ResetObservation();
+
     // A native AB capture owns the whole action lane, including the 200ms policy prefix.
     // Incoming damage/control is still processed by the native Spell system.
     if(m_initialized&&botEntry&&!botEntry->requestRemoval&&me&&me->IsInWorld()&&!me->IsBeingTeleported()&&me->IsAlive()&&me->GetBattleGround()&&me->GetBattleGround()->GetTypeID()==BATTLEGROUND_AB&&me->GetBattleGround()->GetStatus()==STATUS_IN_PROGRESS)
         for(CurrentSpellTypes lane:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL})
             if(Spell* opening=me->GetCurrentSpell(lane))if(opening->m_spellInfo->Id==21651||opening->m_spellInfo->Id==23932||IsArathiOpening(me,me,opening))return;
+    if(m_initialized && UpdateStrandedRecovery())return;
     m_updateTimer.Update(diff);
     if(BattleBotPolicyRuntime::Tick(*this,true))return;
     if (m_updateTimer.Passed())
@@ -1774,6 +1871,7 @@ void BattleBotAI::UpdateAI(uint32 const diff)
 
     if(UpdateWarsongMovement())return;
     if(UpdateTacticalTarget())return;
+    if(UpdateProtectionTarget())return;
     if(me->IsInCombat() && CheckForUnreachableTarget())return;
 
     if(BattleBotPolicyRuntime::Tick(*this,false))return;
