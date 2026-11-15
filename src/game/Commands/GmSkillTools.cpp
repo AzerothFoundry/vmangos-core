@@ -1,5 +1,6 @@
 #include "GmSkillTools.h"
 #include "GmSkillQueryPolicy.h"
+#include "GmSkillSourcePolicy.h"
 #include "CharacterOverrides.h"
 #include "Player.h"
 #include "Pet.h"
@@ -46,6 +47,25 @@ bool PlayerAbility(Player* p,SpellEntry const* s){
     return cls && s->spellLevel>0 && s->SpellFamilyName==cls->spellfamily && p->IsSpellFitByClassAndRace(s->Id) &&
         !PetAbility(s->Id) && !Teaching(s) && !ProfessionSkill(s->Id) && GetTalentSpellCost(sSpellMgr.GetFirstSpellInChain(s->Id))==0 &&
         sSpellMgr.GetSkillLineAbilityMapBoundsBySpellId(s->Id).first!=sSpellMgr.GetSkillLineAbilityMapBoundsBySpellId(s->Id).second;
+}
+std::vector<GmSkillSourcePolicy::Row> const& Sources(){
+ static auto rows=[](){std::ifstream in(sConfig.GetStringDefault("GmSkills.SourcesFile","gm-skill-sources.tsv"));return GmSkillSourcePolicy::Read(in);}();return rows;
+}
+bool SourceAbility(SpellEntry const* s,std::string const& kind,unsigned selected){
+ auto bounds=sSpellMgr.GetSkillLineAbilityMapBoundsBySpellId(s->Id);
+ if(kind=="class"){
+  if(PetAbility(s->Id)||Teaching(s)||ProfessionSkill(s->Id))return false;
+  for(unsigned c:{1u,2u,3u,4u,5u,7u,8u,9u,11u})if(!selected||c==selected){
+   auto cls=sChrClassesStore.LookupEntry(c);if(!cls||cls->spellfamily!=s->SpellFamilyName)continue;
+   for(auto i=bounds.first;i!=bounds.second;++i)if(!i->second->classmask||(i->second->classmask&(1u<<(c-1))))return true;
+  }
+ }else if(kind=="racial"){
+  for(auto i=bounds.first;i!=bounds.second;++i)for(unsigned race=1;race<=8;++race)
+   if((!selected||selected==race)&&i->second->skillId==GmSkillSourcePolicy::RacialSkill(race))return true;
+ }else if(kind=="profession"){
+  auto skill=ProfessionSkill(s->Id);return skill&&(!selected||skill==selected)&&!Teaching(s);
+ }
+ return false;
 }
 std::map<unsigned,std::pair<std::string,std::string>> const& Chinese(){
     static auto rows=[](){std::map<unsigned,std::pair<std::string,std::string>> result;
@@ -138,10 +158,34 @@ bool Execute(Player* p,std::vector<std::string> const& w,std::vector<std::string
   LearnClass(p);if(p->GetPet())p->PetSpellInitialize();
   p->SaveToDB();lines.push_back("GMUI|CLEANUP|count=0|removed="+std::to_string(ids.size()));lines.push_back("GMUI|OK|Mistaught demon spells removed from player");return true;
  }
+ if(w[1]=="sourcemaps"&&w.size()==2){
+  std::map<unsigned,std::string> maps;for(auto const& row:Sources())if(row.category=="dungeon"&&maps.size()<100)maps.emplace(row.map,row.mapName);
+  for(auto const& row:maps)lines.push_back("GMUI|SOURCEMAP|id="+std::to_string(row.first)+"|name="+Safe(row.second));
+  lines.push_back("GMUI|DONE|skill_maps");return true;
+ }
+ if(w[1]=="sources"&&w.size()>=4){
+  unsigned page;if(!GmSkillSourcePolicy::Category(w[2])||!Number(w[3],10000,page)||!page)return fail("Invalid skill source search");
+  unsigned selectedMap=0;size_t queryStart=4;
+  if(w.size()>4&&w[4].compare(0,5,"@map:")==0){if(!Number(w[4].substr(5),1000000,selectedMap))return fail("Invalid skill source map");queryStart=5;}
+  std::string query;for(size_t i=queryStart;i<w.size();++i){if(!query.empty())query+=' ';query+=w[i];}
+  std::wstring needle;if(!Utf8toWStr(query,needle))return fail("Invalid skill source search");wstrToLower(needle);
+  struct Source{unsigned npc;std::string name,map,evidence;unsigned mapId;std::set<unsigned> spells;};std::map<unsigned,Source> combined;
+  for(auto const& row:Sources())if(row.category==w[2]&&(!selectedMap||row.map==selectedMap)){
+   auto i=combined.find(row.npc);if(i==combined.end())i=combined.emplace(row.npc,Source{row.npc,row.name,row.mapName,row.evidence,row.map,{}}).first;
+   if(row.spell&&sSpellMgr.GetSpellEntry(row.spell))i->second.spells.insert(row.spell);
+   if(i->second.map.find(row.mapName)==std::string::npos)i->second.map+=" / "+row.mapName;
+  }
+  std::vector<Source> matches;for(auto const& pair:combined){auto const& row=pair.second;if(query.empty()||query==std::to_string(row.npc)||query==std::to_string(row.mapId)||Utf8FitTo(row.name,needle)||Utf8FitTo(row.map,needle))matches.push_back(row);}
+  size_t first=(page-1)*6,last=std::min(first+6,matches.size());
+  for(size_t i=first;i<last;++i){auto const& row=matches[i];lines.push_back("GMUI|SKILLSOURCE|id="+std::to_string(row.npc)+"|name="+Safe(row.name)+"|map="+Safe(row.map)+"|mapId="+std::to_string(row.mapId)+"|category="+w[2]+"|count="+std::to_string(row.spells.size())+"|evidence="+Safe(row.evidence));}
+  lines.push_back("GMUI|SOURCEMETA|page="+std::to_string(page)+"|total="+std::to_string(matches.size())+"|more="+(last<matches.size()?"1":"0"));lines.push_back("GMUI|DONE|skill_sources");return true;
+ }
  if(w[1]=="search"&&w.size()>=4){
-  auto const& scope=w[2];unsigned page;
-  if((scope!="player"&&scope!="pet"&&scope!="profession"&&scope!="known"&&scope!="mistaught"&&scope!="all")||!Number(w[3],10000,page)||!page)return fail("Invalid skill search");
+  auto const& scope=w[2];unsigned page,sourceId=0;std::string sourceKind;
+  bool sourceScope=GmSkillSourcePolicy::Scope(scope,sourceKind,sourceId);
+  if((scope!="player"&&scope!="pet"&&scope!="profession"&&scope!="known"&&scope!="mistaught"&&scope!="all"&&!sourceScope)||!Number(w[3],10000,page)||!page)return fail("Invalid skill search");
   auto mistakes=Mistaught(p);
+  auto sourceSpells=sourceKind=="source"?GmSkillSourcePolicy::Spells(Sources(),sourceId):std::set<unsigned>{};
   GmSkillFilterPolicy::Filter filter;size_t queryStart=4;
   if(w.size()>4&&!w[4].empty()&&w[4][0]=='@'){if(!GmSkillFilterPolicy::Parse(w[4],filter))return fail("Invalid skill filter");queryStart=5;}
   std::string query;for(size_t i=queryStart;i<w.size();++i){if(!query.empty())query+=' ';query+=w[i];}
@@ -152,6 +196,7 @@ bool Execute(Player* p,std::vector<std::string> const& w,std::vector<std::string
    if(!query.empty()&&query!=std::to_string(n)&&!Utf8FitTo(Name(s,chinese),needle)&&!Utf8FitTo(Name(s,true),needle)&&!Utf8FitTo(s->SpellName[0],needle))continue;
    bool pet=PetAbility(n),prof=ProfessionSkill(n)!=0,teach=Teaching(s);
    if(!GmSkillFilterPolicy::Match(filter,SkillTags(s,teach)))continue;
+   if(sourceScope&&(sourceKind=="source"?!sourceSpells.count(n):!SourceAbility(s,sourceKind,sourceId)))continue;
    if(scope=="known"&&!p->HasSpell(n))continue;
    if(scope=="mistaught"&&std::find(mistakes.begin(),mistakes.end(),n)==mistakes.end())continue;
    if(scope=="player"&&!PlayerAbility(p,s))continue;
@@ -164,7 +209,7 @@ bool Execute(Player* p,std::vector<std::string> const& w,std::vector<std::string
   for(size_t i=first;i<last;++i){auto r=matches[i];auto s=r.spell;std::ostringstream out;
    bool petTarget=scope=="pet";bool known=petTarget?p->GetPet()->HasSpell(s->Id):p->HasSpell(s->Id);
    bool learnable=!r.teach&&GetTalentSpellCost(sSpellMgr.GetFirstSpellInChain(s->Id))==0&&(petTarget?p->GetPet()->CanLearnPetSpell(s->Id):PlayerAbility(p,s)||r.prof);
-   out<<"GMUI|SKILL|id="<<s->Id<<"|name="<<Safe(Name(s,chinese))<<"|rank="<<Safe(Name(s,chinese,true))<<"|level="<<s->spellLevel<<"|scope="<<(petTarget?"pet":"player")<<"|kind="<<(r.teach?"teaching":r.pet?"pet":r.prof?"profession":"spell")<<"|known="<<known<<"|learnable="<<learnable<<"|forceable="<<Forceable(p,s);auto tags=SkillTags(s,r.teach);out<<"|recordType="<<(r.teach?"teaching":"skill")<<"|schoolMask="<<tags.schoolMask<<"|effectTags="<<GmSkillFilterPolicy::Join(tags.effects)<<"|targetTags="<<GmSkillFilterPolicy::Join(tags.targets);bool client=false;auto effect=EffectDescription(s,client);out<<"|effectSource="<<(client?"client_base":"server_base_fields")<<"|effect="<<GmSkillQueryPolicy::Clip(GmSkillQueryPolicy::Clean(effect),100);lines.push_back(out.str());}
+   out<<"GMUI|SKILL|id="<<s->Id<<"|name="<<Safe(Name(s,chinese))<<"|rank="<<Safe(Name(s,chinese,true))<<"|level="<<s->spellLevel<<"|scope="<<(petTarget?"pet":"player")<<"|kind="<<(r.teach?"teaching":r.pet?"pet":r.prof?"profession":"spell")<<"|known="<<known<<"|learnable="<<learnable<<"|forceable="<<Forceable(p,s);auto tags=SkillTags(s,r.teach);out<<"|recordType="<<(r.teach?"teaching":"skill")<<"|schoolMask="<<tags.schoolMask<<"|effectTags="<<GmSkillFilterPolicy::Join(tags.effects)<<"|targetTags="<<GmSkillFilterPolicy::Join(tags.targets);bool client=false;auto effect=EffectDescription(s,client);out<<"|effectSource="<<(client?"client_base":"server_base_fields")<<"|effect="<<GmSkillQueryPolicy::Clip(GmSkillQueryPolicy::Clean(effect),100);if(sourceKind=="source"){std::string evidence;for(auto const& row:Sources())if(row.npc==sourceId&&row.spell==s->Id){if(!evidence.empty())evidence+=" / ";evidence+=row.evidence;}out<<"|sourceId="<<sourceId<<"|sourceEvidence="<<Safe(evidence);}lines.push_back(out.str());}
   lines.push_back("GMUI|SKILLMETA|page="+std::to_string(page)+"|total="+std::to_string(matches.size())+"|more="+(last<matches.size()?"1":"0"));lines.push_back("GMUI|DONE|skills");return true;
  }
  if((w[1]=="learn"||w[1]=="forget")&&(w.size()==4||(w.size()==5&&w[4]=="all"))){
