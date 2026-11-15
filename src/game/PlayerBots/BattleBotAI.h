@@ -81,10 +81,11 @@ public:
     Unit* SelectAttackTarget(Unit* pExcept = nullptr) const;
     Unit* SelectFollowTarget() const;
     bool IsTacticalBattleGround() const;
-    bool RecoverySafe() const;
+    bool RecoverySafe();
     bool UpdateProtectionTarget();
     uint32 m_protectionSwitchAt=0;
     uint64 m_protectionTarget=0;
+    std::string m_protectionReason="not_evaluated";
     void ObserveRouteFailure();
     bool UpdateStrandedRecovery();
     Unit* SelectProtectionTarget(Unit* except = nullptr) const;

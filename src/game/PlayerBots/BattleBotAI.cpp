@@ -322,7 +322,7 @@ struct ArathiGuardState { std::array<BattleBotTactics::AbCaptureLease,5> capture
 std::mutex arathiGuardMutex;
 std::map<std::pair<uint32,uint32>,ArathiGuardState> arathiGuards;
 }
-bool BattleBotAI::RecoverySafe() const
+bool BattleBotAI::RecoverySafe()
 {
  auto* bg=me ? me->GetBattleGround() : nullptr;
  if(!bg||bg->GetStatus()!=STATUS_IN_PROGRESS||me->GetTeam()!=me->GetBGTeam()||!me->IsInWorld()||!me->IsAlive()||me->IsBeingTeleported()||me->IsInCombat()||me->GetVictim()||!me->GetAttackers().empty()||me->IsNonMeleeSpellCasted()||m_isBuffing||me->HasUnitState(UNIT_STATE_NO_FREE_MOVE)||me->IsFalling()||me->IsInWater()||me->GetTransport()||me->IsTaxiFlying()||me->GetTradeData()||HasWsgFlag(me)||me->HasAura(BB_SPELL_FOOD)||me->HasAura(BB_SPELL_DRINK)||m_doingGraveyardJump||m_arathiGuardAnchorValid)return false;
@@ -386,11 +386,11 @@ Unit* BattleBotAI::SelectProtectionTarget(Unit* except) const
 bool BattleBotAI::UpdateProtectionTarget()
 {
  auto* bg=me->GetBattleGround();
- if(!bg||bg->GetTypeID()!=BATTLEGROUND_AV||bg->GetStatus()!=STATUS_IN_PROGRESS||me->IsNonMeleeSpellCasted()||GetRole()==ROLE_HEALER||me->HasUnitState(UNIT_STATE_NO_FREE_MOVE))return false;
+ if(!bg||bg->GetTypeID()!=BATTLEGROUND_AV||bg->GetStatus()!=STATUS_IN_PROGRESS||me->IsNonMeleeSpellCasted()||GetRole()==ROLE_HEALER||me->HasUnitState(UNIT_STATE_NO_FREE_MOVE)){m_protectionReason="protected_or_other_map";return false;}
  Unit* current=me->GetVictim();
  // Never abandon an engaged AV commander/captain or other creature objective.
- if(current&&!current->GetAffectingPlayer())return false;
- Unit* target=SelectProtectionTarget();if(!target||target==current)return false;
+ if(current&&!current->GetAffectingPlayer()){m_protectionReason="strategic_creature";return false;}
+ Unit* target=SelectProtectionTarget();if(!target||target==current){m_protectionReason=target?"holding_protection":"no_threat_candidate";return false;}
  bool urgent=false,currentUrgent=false;
  std::list<Player*> nearby;me->GetAlivePlayerListInRange(me,nearby,30.f);
  for(auto* ally:nearby)if(ally->GetBattleGround()==bg&&ally->GetBGTeam()==me->GetBGTeam()&&HealingSignal(ally)&&ally->GetHealthPercent()<=25.f){
@@ -399,9 +399,10 @@ bool BattleBotAI::UpdateProtectionTarget()
  }
  uint32 now=WorldTimer::getMSTime();
  // Equally urgent attackers retain the commitment; only a true emergency upgrade bypasses it.
- if(current&&!(urgent&&!currentUrgent)&&m_protectionTarget&&uint32(now-m_protectionSwitchAt)<4000)return false;
+ if(current&&!(urgent&&!currentUrgent)&&m_protectionTarget&&uint32(now-m_protectionSwitchAt)<4000){m_protectionReason="commitment";return false;}
  if(me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))me->InterruptSpell(CURRENT_AUTOREPEAT_SPELL,true);
- if(!AttackStart(target))return false;
+ if(!AttackStart(target)){m_protectionReason="native_attack_rejected";return false;}
+ m_protectionReason=urgent&&!currentUrgent?"critical_healer_upgrade":"protect_ally";
  m_protectionTarget=target->GetGUID();m_protectionSwitchAt=now;return true;
 }
 bool BattleBotAI::IsTacticalBattleGround() const
@@ -1515,6 +1516,8 @@ std::string BattleBotAI::AvRouteStatus() const
 {
  auto* follow=dynamic_cast<FollowMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent());
  std::ostringstream out;out<<"role="<<uint32(m_role)<<"|victim="<<(me->GetVictim()?me->GetVictim()->GetGUIDLow():0)<<"|follow="<<(follow&&follow->GetTarget()?follow->GetTarget()->GetGUIDLow():0)<<"|alive="<<me->IsAlive()<<"|deadObserved="<<m_wasDead<<"|motion="<<uint32(me->GetMotionMaster()->GetCurrentMovementGeneratorType())<<"|path="<<(m_currentPath?m_currentPath->size():0)<<"|point="<<m_currentPoint<<"|ticket="<<m_waypointTicket.pending<<"|owned="<<OwnsLegacyWaypointMovement()<<"|splineFinal="<<me->movespline->Finalized()<<"|staleAt="<<m_avRouteStaleAt<<"|buffing="<<m_isBuffing<<"|casting="<<me->IsNonMeleeSpellCasted()<<"|food="<<me->HasAura(BB_SPELL_FOOD)<<"|drink="<<me->HasAura(BB_SPELL_DRINK)<<"|stand="<<uint32(me->GetStandState())<<"|mana="<<me->GetPowerPercent(POWER_MANA)<<"|controlled="<<me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)<<"|jump="<<m_doingGraveyardJump<<"|recoveryFailures="<<m_recovery.failures<<"|recoveryCount="<<m_recovery.recoveries<<"|recoveryReason="<<m_recoveryReason;
+ auto* generic=me->GetCurrentSpell(CURRENT_GENERIC_SPELL);auto* channel=me->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+ out<<"|castSpell="<<(generic?generic->m_spellInfo->Id:0)<<"|castTarget="<<(generic?generic->m_targets.getUnitTargetGuid().GetRawValue():0)<<"|channelSpell="<<(channel?channel->m_spellInfo->Id:0)<<"|channelTarget="<<(channel?channel->m_targets.getUnitTargetGuid().GetRawValue():0)<<"|protectionTarget="<<m_protectionTarget<<"|protectionLastSwitch="<<m_protectionSwitchAt<<"|protectionReason="<<(IsTacticalBattleGround()?"tactical_rank":m_protectionReason);
  return out.str();
 }
 

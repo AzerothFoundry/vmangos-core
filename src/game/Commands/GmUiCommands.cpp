@@ -207,6 +207,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
         SendSysMessage((std::string("GMUI|BGPREP|name=")+SafeField(actor->GetName())+"|"+ai->PreparationStatus()).c_str());
         SendSysMessage((std::string("GMUI|BGMOUNT|name=")+SafeField(actor->GetName())+"|"+ai->MountStatus()).c_str());
         if(actor->GetBattleGround()&&actor->GetBattleGround()->GetTypeID()==BATTLEGROUND_WS)SendSysMessage((std::string("GMUI|WSGSCENE|name=")+SafeField(actor->GetName())+"|"+ai->WarsongStatus()).c_str());
+        if(actor->GetBattleGround())SendSysMessage((std::string("GMUI|BGROUTE|name=")+SafeField(actor->GetName())+"|"+ai->AvRouteStatus()).c_str());
         if(actor->GetBattleGround()&&actor->GetBattleGround()->GetTypeID()==BATTLEGROUND_AV)SendSysMessage((std::string("GMUI|AVROUTE|name=")+SafeField(actor->GetName())+"|"+ai->AvRouteStatus()).c_str());
         SendSysMessage("GMUI|DONE|bg_actor");return true;
     }
