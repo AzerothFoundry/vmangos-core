@@ -124,7 +124,7 @@ bool Update(PartyBotAI& ai){
     if(!customer || customer->IsBot() || customer->GetGroup()!=ai.me->GetGroup() || customer->GetMap()!=ai.me->GetMap())return false;
     if(state.trader!=customer->GetGUID()){state={};state.trader=customer->GetGUID();}
     state.ready=false;
-    if(!ai.me->IsAlive()||ai.me->IsInCombat()||customer->IsInCombat())return true;
+    if(!ai.me->IsAlive()||ai.me->IsInCombat()||customer->IsInCombat()||ai.PartyEngaged())return false;
     if(ai.me->IsNonMeleeSpellCasted())return true;
     ai.me->StopMoving();
     if(ai.me->GetClass()==CLASS_MAGE){

@@ -12,6 +12,7 @@
 #include "Pet.h"
 #include "Player.h"
 #include "RaidCoordinationPolicy.h"
+#include "PartyBotEngagementPolicy.h"
 #include "Server/Packets/Group.h"
 #include "Spell.h"
 #include "Timer.h"
@@ -264,13 +265,19 @@ Unit *TankTarget(PartyBotAI const &ai)
             ++i;
     }
     Unit *best = nullptr;
+    unsigned bestTier=~0u;
     for (Unit *e : enemies)
         if (AssignedTank(p, e) == p)
         {
-            if (!best || e == p->GetVictim())
-                best = e;
-            if (e->GetVictim() != p)
-                return e;
+            // Preserve ownership; only prioritize leaks already assigned to this tank.
+            Unit* victim=e->GetVictim();Player* player=victim?victim->GetCharmerOrOwnerPlayerOrPlayerItself():nullptr;
+            unsigned tier=3;
+            if(player && player!=p && player->GetGroup()==p->GetGroup()){
+                auto* actor=dynamic_cast<PartyBotAI*>(player->AI());
+                bool healer=actor?actor->GetRole()==ROLE_HEALER:PartyPreset::PreferredRole(player)==ROLE_HEALER;
+                tier=PartyBotEngagementPolicy::RescueTier(victim->GetHealthPercent()<35.f,healer);
+            }
+            if(!best || tier<bestTier || (tier==bestTier && e==p->GetVictim())){best=e;bestTier=tier;}
         }
     return best;
 }

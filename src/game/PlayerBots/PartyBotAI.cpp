@@ -27,6 +27,9 @@
 #include <mutex>
 #include "BotMountPolicy.h"
 #include "PartyBotRecoveryPolicy.h"
+#include "PartyBotEngagementPolicy.h"
+#include "PartyBotFormationPolicy.h"
+#include "Totem.h"
 #include "PathFinder.h"
 #include "PointMovementGenerator.h"
 #include "MoveSpline.h"
@@ -1233,11 +1236,31 @@ void PartyBotAI::OnPlayerLogin()
         me->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_SPAWNING);
 }
 
+// A resurrected healer may not yet be on the threat list. Observe actual engaged
+// group enemies, never synthesize combat flags just to enter the class decision loop.
+bool PartyBotAI::PartyEngaged() const
+{
+    if(!me || !me->GetGroup() || !me->GetMap()->IsDungeon() || me->InBattleGround() || IsInDuel())return false;
+    for(GroupReference* ref=me->GetGroup()->GetFirstMember();ref;ref=ref->next())if(Player* member=ref->getSource()){
+        if(!member->IsInWorld() || member->GetMap()!=me->GetMap() || !member->IsAlive())continue;
+        for(Unit* enemy:member->GetAttackers())
+            if(enemy && enemy->IsAlive() && enemy->GetTypeId()==TYPEID_UNIT && !enemy->GetCharmerOrOwnerPlayerOrPlayerItself() && enemy->IsInCombat() && enemy->GetVictim()){
+                Player* owner=enemy->GetVictim()->GetCharmerOrOwnerPlayerOrPlayerItself();
+                if(owner && owner->GetGroup()==me->GetGroup() && IsValidHostileTarget(enemy) && me->IsWithinDistInMap(enemy,60.f))return true;
+            }
+        Unit* enemy=member->GetVictim();Unit* victim=enemy?enemy->GetVictim():nullptr;
+        Player* owner=victim?victim->GetCharmerOrOwnerPlayerOrPlayerItself():nullptr;
+        if(enemy && enemy->IsAlive() && enemy->GetTypeId()==TYPEID_UNIT && !enemy->GetCharmerOrOwnerPlayerOrPlayerItself() && enemy->IsInCombat() && owner && owner->GetGroup()==me->GetGroup() && IsValidHostileTarget(enemy) && me->IsWithinDistInMap(enemy,60.f))return true;
+    }
+    return false;
+}
+
 void PartyBotAI::UpdateAI(uint32 const diff)
 {
     // Removal is a registry request, including not-yet-initialized avatars.
     // Do not configure/join a group after an owner cancelled a pending bot.
     if (botEntry && botEntry->requestRemoval) { StopResurrectionApproach(); return; }
+    if(me && me->IsDead())m_wasDead=true;
     m_updateTimer.Update(diff);
     if (m_updateTimer.Passed())
         m_updateTimer.Reset(PB_UPDATE_INTERVAL);
@@ -1412,7 +1435,15 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         return;
     }
 
-    bool recoveryBlocked = me->IsInCombat() || !me->GetGroup() || m_preventCasting;
+    if(m_wasDead){
+        m_wasDead=false;m_isBuffing=false;StopResurrectionApproach();m_failedResurrectionTargets.clear();
+        if(me->GetVictim() && !IsValidHostileTarget(me->GetVictim()))me->AttackStop();
+        sLog.Out(LOG_BASIC,LOG_LVL_BASIC,"[PartyRecovery] actor=%u role=%u hp=%u mana=%u motion=%u prevent=%u engaged=%u",me->GetGUIDLow(),unsigned(m_role),me->GetHealth(),me->GetPower(POWER_MANA),unsigned(me->GetMotionMaster()->GetCurrentMovementGeneratorType()),m_preventCasting,PartyEngaged());
+    }
+    bool const partyCombat=PartyBotEngagementPolicy::Combat(me->IsInCombat(),PartyEngaged());
+    if(partyCombat){m_isBuffing=false;me->RemoveAurasDueToSpell(PB_SPELL_FOOD);me->RemoveAurasDueToSpell(PB_SPELL_DRINK);}
+    UpdatePartyTotems(partyCombat);
+    bool recoveryBlocked = partyCombat || !me->GetGroup() || m_preventCasting;
     if (Group* group = me->GetGroup())
         for (GroupReference* it = group->GetFirstMember(); it; it = it->next())
             if (Player* member = it->getSource())
@@ -1449,7 +1480,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
     }
     if(me->GetTradeData())m_isBuffing=false;
     if(DungeonTank::GuardAoe(*this))return;
-    if(PartyBotServices::Update(*this))return;
+    if(!partyCombat && PartyBotServices::Update(*this))return;
 
     if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL)&&PartyBotFormation::Update(*this))return;
     if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
@@ -1494,7 +1525,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
     if (DungeonTank::Protect(*this))return;
     if (DungeonTank::Assist(*this))return;
 
-    if (!me->IsInCombat())
+    if (!partyCombat)
     {
         if (TryEmergencyHeal()) return;
         if (TryResurrectParty()) return;
@@ -1532,7 +1563,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
     if (me->GetSheath() == SHEATH_STATE_UNARMED && !me->IsMounted())
         me->SetSheath(SHEATH_STATE_MELEE);
 
-    if (!me->IsInCombat() && !me->IsMounted())
+    if (!partyCombat && !me->IsMounted())
     {
         UpdateOutOfCombatAI();
 
@@ -1543,7 +1574,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
             return;
     }
 
-    if(DungeonLoot::Update(*this,pLeader))return;
+    if(!partyCombat && DungeonLoot::Update(*this,pLeader))return;
 
     Unit* pVictim = me->GetVictim();
 
@@ -1562,7 +1593,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         }
     }
 
-    if (!me->IsInCombat())
+    if (!partyCombat)
     {
         // Mount if leader is mounted and we don't have a target.
         if (pLeader->IsMounted() && !me->GetVictim())
@@ -1595,10 +1626,11 @@ void PartyBotAI::UpdateAI(uint32 const diff)
             me->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
     }
 
-    if (me->IsInCombat()) {
+    if (partyCombat) {
         if (TryEmergencyHeal()) return;
         if (CheckForDispelTargets()) return;
     }
+    if (TryRegroupWithTank())return;
     if (PartyBotFormation::Update(*this)) return;
     if (!me->IsMoving()&&!PartyBotFormation::Holding(*this))
     {
@@ -1625,7 +1657,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         }
     }
 
-    if (me->IsInCombat())
+    if (partyCombat)
         UpdateInCombatAI();
 }
 
@@ -1897,18 +1929,126 @@ SpellEntry const* KnownSupport(Player* player,char const* name) {
     }
     return best;
 }
+uint32 TotemAura(SpellEntry const* summon){
+    if(!summon)return 0;
+    for(unsigned i=0;i<3;++i)if(summon->Effect[i]==SPELL_EFFECT_SUMMON_TOTEM || (summon->Effect[i]>=SPELL_EFFECT_SUMMON_TOTEM_SLOT1 && summon->Effect[i]<=SPELL_EFFECT_SUMMON_TOTEM_SLOT4))
+        if(auto* creature=sObjectMgr.GetCreatureTemplate(summon->EffectMiscValue[i]))return creature->totem_spell_id;
+    return 0;
 }
+bool SameTotemFamily(uint32 a,uint32 b){
+    auto* x=sSpellMgr.GetSpellEntry(a);auto* y=sSpellMgr.GetSpellEntry(b);
+    return x && y && x->SpellName[0]==y->SpellName[0];
+}
+SpellEntry const* SelectPartyTotem(PartyBotAI& ai,TotemSlot slot,char const* preferred,char const* alternate){
+    std::vector<Player*> shamans;std::vector<uint32> covered;
+    for(GroupReference* ref=ai.me->GetGroup()->GetFirstMember();ref;ref=ref->next())if(Player* p=ref->getSource()){
+        if(!p->IsInWorld() || !p->IsAlive() || p->IsBeingTeleported() || p->GetMap()!=ai.me->GetMap() || p->GetSubGroup()!=ai.me->GetSubGroup() || p->GetClass()!=CLASS_SHAMAN || !ai.me->IsWithinDistInMap(p,20.f) || !ai.me->IsWithinLOSInMap(p))continue;
+        if(dynamic_cast<PartyBotAI*>(p->AI()))shamans.push_back(p);
+        else if(auto* totem=p->GetTotem(slot))if(totem->IsAlive() && totem->GetTotemDuration()>2000 && ai.me->IsWithinDistInMap(totem,20.f) && ai.me->IsWithinLOSInMap(totem))covered.push_back(totem->GetSpell());
+    }
+    std::sort(shamans.begin(),shamans.end(),[](Player* a,Player* b){return a->GetGUID()<b->GetGUID();});
+    for(Player* p:shamans){
+        SpellEntry const* choice=nullptr;
+        for(char const* name:{preferred,alternate})if(auto* spell=KnownSupport(p,name)){
+            uint32 aura=TotemAura(spell);if(!aura)continue;
+            bool exists=false;for(uint32 other:covered)if(SameTotemFamily(other,aura)){exists=true;break;}
+            if(!exists){choice=spell;covered.push_back(aura);break;}
+        }
+        if(p==ai.me)return choice;
+    }
+    return nullptr;
+}
+}
+bool PartyBotAI::TryRegroupWithTank()
+{
+    if(!me->GetGroup() || !me->GetMap()->IsDungeon() || me->InBattleGround() || IsInDuel() || me->IsBeingTeleported() || m_preventCasting || me->IsTaxiFlying() || me->GetTransport())return false;
+    constexpr uint32 motionId=0x50565247;
+    auto* point=dynamic_cast<PointMovementGenerator<Player> const*>(me->GetMotionMaster()->GetCurrent());
+    bool own=point && point->GetId()==motionId;
+    auto motion=me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+    bool pursued=false;
+    for(Unit* enemy:me->GetAttackers())if(enemy && enemy->IsAlive() && enemy->GetTypeId()==TYPEID_UNIT && !enemy->GetCharmerOrOwnerPlayerOrPlayerItself() && enemy->GetVictim()==me && enemy->IsWithinDistInMap(me,12.f) && IsValidHostileTarget(enemy)){pursued=true;break;}
+    Player* tank=nullptr;
+    for(GroupReference* ref=me->GetGroup()->GetFirstMember();ref;ref=ref->next())if(Player* p=ref->getSource())
+        if(p!=me && p->IsInWorld() && p->IsAlive() && !p->IsBeingTeleported() && p->GetMap()==me->GetMap() && DungeonTank::Tank(p) && me->IsWithinDistInMap(p,30.f) && (!tank||me->GetDistance(p)<me->GetDistance(tank)))tank=p;
+    bool foreign=motion!=IDLE_MOTION_TYPE && motion!=FOLLOW_MOTION_TYPE && motion!=CHASE_MOTION_TYPE && !own;
+    if(!PartyBotEngagementPolicy::Regroup(m_role==ROLE_HEALER||m_role==ROLE_RANGE_DPS,pursued,me->IsNonMeleeSpellCasted(),me->HasUnitState(UNIT_STATE_NO_FREE_MOVE),foreign,tank&&me->IsWithinDistInMap(tank,7.f)) || !tank){
+        // A retreat owns movement only while it is useful and permitted. Arrival,
+        // a live heal or control must not keep swallowing the role's next update.
+        if(own){me->StopMoving();me->GetMotionMaster()->Clear();}
+        return false;
+    }
+    if(own && !me->movespline->Finalized())return true;
+    uint32 now=WorldTimer::getMSTime();if(m_regroupAt && uint32(now-m_regroupAt)<3000)return false;m_regroupAt=now;
+    float angle=tank->GetAngle(me),x=tank->GetPositionX()+std::cos(angle)*5.f,y=tank->GetPositionY()+std::sin(angle)*5.f;
+    float z=me->GetMap()->GetHeight(x,y,tank->GetPositionZ()+5.f,true,10.f);
+    if(!std::isfinite(z)||std::fabs(z-tank->GetPositionZ())>3.f||!tank->IsWithinLOS(x,y,z))return false;
+    PathInfo path(me);path.ExcludeSteepSlopes();
+    if(!path.calculate(x,y,z)||path.getPathType()!=PATHFIND_NORMAL||path.getPath().size()<2||path.Length()>40.f)return false;
+    auto const& route=path.getPath();auto end=route.back();if(std::hypot(end.x-x,end.y-y)>2.f||std::fabs(end.z-z)>2.f)return false;
+    std::list<Unit*> enemies;me->GetEnemyListInRadiusAround(me,100.f,enemies);
+    for(Unit* enemy:enemies)if(enemy && enemy->IsAlive() && enemy->GetTypeId()==TYPEID_UNIT && !enemy->GetCharmerOrOwnerPlayerOrPlayerItself() && !enemy->IsInCombat()){
+        float radius=static_cast<Creature*>(enemy)->GetAttackDistance(me)+enemy->GetCombatReach()+3.f;
+        for(size_t i=1;i<route.size();++i)if(!PartyBotRecoveryPolicy::ClearSegment({route[i-1].x,route[i-1].y,route[i-1].z},{route[i].x,route[i].y,route[i].z},{enemy->GetPositionX(),enemy->GetPositionY(),enemy->GetPositionZ()},radius))return false;
+    }
+    me->GetMotionMaster()->MovePoint(motionId,x,y,z,MOVE_PATHFINDING|MOVE_EXCLUDE_STEEP_SLOPES);
+    sLog.Out(LOG_BASIC,LOG_LVL_DEBUG,"[PartyRegroup] actor=%u tank=%u xyz=%.2f,%.2f,%.2f",me->GetGUIDLow(),tank->GetGUIDLow(),x,y,z);
+    return true;
+}
+
+void PartyBotAI::UpdatePartyTotems(bool engaged)
+{
+    if(me->GetClass()!=CLASS_SHAMAN || !me->GetGroup() || me->InBattleGround() || IsInDuel())return;
+    Player* leader=GetPartyLeader();
+    bool away=leader && leader->GetMap()==me->GetMap() && (leader->IsMoving() || !me->IsWithinDistInMap(leader,10.f));
+    // An abandoned offensive totem may be the owner's only combat reference.
+    // Require an actual departing group, no player/pet engagement and a distant
+    // old totem; never clear combat flags or another owner's summon.
+    bool orphan=leader && leader->GetMap()==me->GetMap() && !me->GetVictim() && me->GetAttackers().empty() && !PartyEngaged() && !me->IsNonMeleeSpellCasted() && !me->HasUnitState(UNIT_STATE_NO_FREE_MOVE);
+    for(GroupReference* ref=me->GetGroup()->GetFirstMember();ref && orphan;ref=ref->next())if(Player* p=ref->getSource())
+        if(p->GetMap()==me->GetMap() && ((p!=me && p->IsInCombat()) || (p->GetPet() && p->GetPet()->IsInCombat())))orphan=false;
+    bool distantActive=false;
+    for(unsigned i=0;i<MAX_TOTEM_SLOT;++i)if(auto* totem=me->GetTotem(TotemSlot(i)))
+        if(totem->GetTotemType()==TOTEM_ACTIVE && !me->IsWithinDistInMap(totem,20.f) && leader && !leader->IsWithinDistInMap(totem,30.f))distantActive=true;
+    if(orphan && distantActive){
+        uint32 now=WorldTimer::getMSTime();if(!m_orphanTotemAt)m_orphanTotemAt=now;
+        if(uint32(now-m_orphanTotemAt)>=5000){
+            for(unsigned i=0;i<MAX_TOTEM_SLOT;++i)if(auto* totem=me->GetTotem(TotemSlot(i)))
+                if(totem->GetTotemType()==TOTEM_ACTIVE && !me->IsWithinDistInMap(totem,20.f) && !leader->IsWithinDistInMap(totem,30.f))totem->UnSummon();
+            m_orphanTotemAt=0;sLog.Out(LOG_BASIC,LOG_LVL_DEBUG,"[PartyTotems] actor=%u abandoned_offensive_removed",me->GetGUIDLow());
+        }
+    }else m_orphanTotemAt=0;
+    if(PartyBotEngagementPolicy::TotemLeaving(engaged,me->IsMoving(),away)){
+        bool any=false;for(unsigned i=0;i<MAX_TOTEM_SLOT;++i)if(me->GetTotem(TotemSlot(i)))any=true;
+        if(any){me->UnsummonAllTotems();sLog.Out(LOG_BASIC,LOG_LVL_DEBUG,"[PartyTotems] actor=%u cleared_for_departure",me->GetGUIDLow());}
+        m_totemsLeaving=true;
+    }else if(!me->IsMoving())m_totemsLeaving=false;
+}
+
+bool PartyBotAI::SummonPartyTotems()
+{
+    if(m_totemsLeaving || me->IsMoving())return false;
+    // Match native totem aura families, including different ranks. Keep temporary
+    // Mana Tide until it expires rather than replacing it with ordinary support.
+    for(auto row:{std::make_pair(TOTEM_SLOT_AIR,m_spells.shaman.pAirTotem),std::make_pair(TOTEM_SLOT_EARTH,m_spells.shaman.pEarthTotem),std::make_pair(TOTEM_SLOT_WATER,m_spells.shaman.pWaterTotem)})
+        if(auto* totem=me->GetTotem(row.first)){
+            bool tide=row.first==TOTEM_SLOT_WATER && m_spells.shaman.pManaTideTotem && SameTotemFamily(totem->GetSpell(),TotemAura(m_spells.shaman.pManaTideTotem));
+            if(!tide && (!me->IsWithinDistInMap(totem,20.f) || !SameTotemFamily(totem->GetSpell(),TotemAura(row.second))))totem->UnSummon();
+        }
+    return CombatBotBaseAI::SummonShamanTotems();
+}
+
 void PartyBotAI::ConfigureRaidSupport() {
-    if(!m_quickRaid || !me->GetGroup())return;
+    if(!me->GetGroup() || (!m_quickRaid && me->GetClass()!=CLASS_SHAMAN))return;
     bool melee=false,tank=false;
-    for(GroupReference* itr=me->GetGroup()->GetFirstMember();itr;itr=itr->next())if(Player* p=itr->getSource())if(p->GetSubGroup()==me->GetSubGroup()){
+    for(GroupReference* itr=me->GetGroup()->GetFirstMember();itr;itr=itr->next())if(Player* p=itr->getSource())if(p->IsInWorld() && p->IsAlive() && p->GetMap()==me->GetMap() && p->GetSubGroup()==me->GetSubGroup()){
         unsigned role=PartyPreset::PreferredRole(p);tank=tank||role==ROLE_TANK;melee=melee||role==ROLE_TANK||role==ROLE_MELEE_DPS||p->GetClass()==CLASS_ROGUE||p->GetClass()==CLASS_WARRIOR;
     }
     if(me->GetClass()==CLASS_PALADIN){if(auto spell=KnownSupport(me,tank?"Devotion Aura":"Concentration Aura"))m_spells.paladin.pAura=spell;}
     if(me->GetClass()==CLASS_SHAMAN){
-        m_spells.shaman.pAirTotem=KnownSupport(me,melee?"Windfury Totem":"Tranquil Air Totem");
-        m_spells.shaman.pEarthTotem=KnownSupport(me,melee?"Strength of Earth Totem":"Stoneskin Totem");
-        m_spells.shaman.pWaterTotem=KnownSupport(me,"Mana Spring Totem");
+        m_spells.shaman.pAirTotem=SelectPartyTotem(*this,TOTEM_SLOT_AIR,melee?"Windfury Totem":"Tranquil Air Totem",melee?"Tranquil Air Totem":"Windfury Totem");
+        m_spells.shaman.pEarthTotem=SelectPartyTotem(*this,TOTEM_SLOT_EARTH,melee?"Strength of Earth Totem":"Stoneskin Totem",melee?"Stoneskin Totem":"Strength of Earth Totem");
+        m_spells.shaman.pWaterTotem=SelectPartyTotem(*this,TOTEM_SLOT_WATER,"Mana Spring Totem","Healing Stream Totem");
         // Never let a randomly selected offensive fire totem pull idle mobs.
         m_spells.shaman.pFireTotem=nullptr;
     }
@@ -2185,7 +2325,7 @@ void PartyBotAI::UpdateOutOfCombatAI_Shaman()
 
     if (me->GetVictim())
     {
-        if (SummonShamanTotems())
+        if (SummonPartyTotems())
             return;
 
         UpdateInCombatAI_Shaman();
@@ -2195,7 +2335,7 @@ void PartyBotAI::UpdateOutOfCombatAI_Shaman()
 void PartyBotAI::UpdateInCombatAI_Shaman()
 {
     ConfigureRaidSupport();
-    if(m_quickRaid && SummonShamanTotems())return;
+    if(SummonPartyTotems())return;
     if (m_spells.shaman.pManaTideTotem &&
        (me->GetPowerPercent(POWER_MANA) < 50.0f) &&
         CanTryToCastSpell(me, m_spells.shaman.pManaTideTotem))
@@ -2271,7 +2411,7 @@ void PartyBotAI::UpdateInCombatAI_Shaman()
         }
     }
 
-    if (SummonShamanTotems())
+    if (SummonPartyTotems())
         return;
 
     if (GetRole() == ROLE_HEALER)
@@ -3192,6 +3332,12 @@ void PartyBotAI::UpdateInCombatAI_Warrior()
         auto cast=[&](Unit* target,SpellEntry const* spell){return spell&&CanTryToCastSpell(target,spell)&&DoCastSpell(target,spell)==SPELL_CAST_OK;};
         if(me->GetShapeshiftForm()!=FORM_DEFENSIVESTANCE){cast(me,m_spells.warrior.pDefensiveStance);return;}
         Unit* target=me->GetVictim();if(!target)return;
+        uint32 now=WorldTimer::getMSTime();
+        if(uint32(now-m_tankDiagnosticAt)>=5000){
+            m_tankDiagnosticAt=now;auto* sunder=m_spells.warrior.pSunderArmor;
+            auto* aura=sunder?target->GetSpellAuraHolder(sunder->Id):nullptr;
+            sLog.Out(LOG_BASIC,LOG_LVL_DEBUG,"[PartyTank] actor=%u target=%u victim=%u stacks=%u remain=%d rage=%u gcd=%u",me->GetGUIDLow(),target->GetGUIDLow(),target->GetVictim()?target->GetVictim()->GetGUIDLow():0,aura?aura->GetStackAmount():0,aura?aura->GetAuraDuration():0,me->GetPower(POWER_RAGE),sunder&&me->HasGCD(sunder));
+        }
         if(me->GetHealthPercent()<20 && cast(me,m_spells.warrior.pLastStand))return;
         if(me->GetHealthPercent()<40 && IsWearingShield(me) && cast(me,m_spells.warrior.pShieldWall))return;
         if(target->IsNonMeleeSpellCasted(false,false,true)&&IsWearingShield(me)&&cast(target,m_spells.warrior.pShieldBash))return;

@@ -73,6 +73,13 @@ public:
     bool TryRecoveryDispel(Unit* target, SpellEntry const* spell);
     bool BuffRaidBlessings();
     void ConfigureRaidSupport();
+    bool PartyEngaged() const;
+    bool TryRegroupWithTank();
+    void UpdatePartyTotems(bool engaged);
+    bool SummonPartyTotems();
+    bool m_wasDead=false,m_totemsLeaving=false;
+    uint32 m_regroupAt=0,m_tankDiagnosticAt=0,m_orphanTotemAt=0;
+
     bool ShouldAutoRevive() const;
     bool IsValidDistancingTarget(Unit* pTarget, Unit* pEnemy);
     Unit* GetDistancingTarget(Unit* pEnemy);
