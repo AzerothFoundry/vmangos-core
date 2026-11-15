@@ -9,6 +9,7 @@
 #include "World.h"
 #include "Group.h"
 #include "Map.h"
+#include "GridMap.h"
 #include "MotionMaster.h"
 #include "Spell.h"
 #include "Bag.h"
@@ -17,6 +18,7 @@
 #include "Formulas.h"
 #include "WorldBotAmbientPolicy.h"
 #include "WorldBotPopulation.h"
+#include "WorldBotZonePolicy.h"
 #include <random>
 #include "Config/Config.h"
 #include "Database/DatabaseEnv.h"
@@ -35,7 +37,7 @@
 #include <sys/stat.h>
 using json=nlohmann::json;
 namespace WorldBotManager {namespace {
-struct Profile {uint32 serviceChecked=0,campChecked=0;WorldBotProfile ai;unsigned race=0,cls=0,low=1,high=9,level=1;unsigned destinationLevel=0;bool withdrawn=false;std::string routeWarning;std::string identity,purpose="grinding",city;};
+struct Profile {uint32 serviceChecked=0,campChecked=0;WorldBotProfile ai;unsigned race=0,cls=0,low=1,high=9,level=1;unsigned destinationLevel=0,fixedZone=0;bool withdrawn=false;std::string routeWarning;std::string identity,purpose="grinding",city;};
 struct State {uint32 elapsed=5000,revision=0;bool enabled=false;unsigned cap=320,perSlot=1,loginBatch=1,cap60=50,sessionMin60=10800,sessionMax60=18000,cooldown60=1800;std::string error;std::vector<Profile> profiles;std::set<uint32> managed;json seeded=json::object();bool seedLoaded=false,ledgerDirty=false;std::string inventorySignature;std::set<std::string> legalSlots;std::map<std::string,unsigned> targets,cityTargets;std::map<uint32,std::string> lastFailure;std::map<uint32,uint32> loadingAt,retryAt,sessionAt,cooldownAt,sessionLength;};
 State& state(){static State s;return s;}
 std::string ConfigPath(){return sConfig.GetStringDefault("WorldBot.ConfigFile","/workspace/vmangos/_install/etc/world-bots.json");}
@@ -44,7 +46,7 @@ std::string StatusPath(){return sConfig.GetStringDefault("WorldBot.StatusFile","
 std::string SeedPath(){return sConfig.GetStringDefault("WorldBot.InitializedFile","/workspace/vmangos/run/world-bots-initialized.json");}
 json Read(std::string const& path){std::ifstream f(path);if(!f)throw std::runtime_error("Missing world bot file: "+path);json j;f>>j;return j;}
 void Write(std::string const& path,json const& j){std::string temporary=path+".tmp";{std::ofstream f(temporary,std::ios::trunc);if(!f)throw std::runtime_error("Cannot write world bot state");f<<j.dump(2)<<'\n';if(!f)throw std::runtime_error("Incomplete world bot state");}if(std::rename(temporary.c_str(),path.c_str()))throw std::runtime_error("Cannot publish world bot state");}
-std::string ProfileSlot(Profile const& p,unsigned level){if(p.purpose!="grinding")return p.purpose+":"+p.city;unsigned band=level<10?1:(level/10)*10;return "r"+std::to_string(p.race)+"-c"+std::to_string(p.cls)+"-b"+std::to_string(band);}
+std::string ProfileSlot(Profile const& p,unsigned level){if(p.purpose!="grinding")return p.purpose+":"+p.city;unsigned band=level<10?1:(level/10)*10;return WorldBotZonePolicy::Slot(p.fixedZone,p.ai.id,"r"+std::to_string(p.race)+"-c"+std::to_string(p.cls)+"-b"+std::to_string(band));}
 std::string Slot(unsigned race,unsigned cls,unsigned level){unsigned band=level<10?1:(level/10)*10;return "r"+std::to_string(race)+"-c"+std::to_string(cls)+"-b"+std::to_string(band);}
 struct Camp {unsigned zone,map,minimum,maximum,entry;float x,y,z,radius;};
 struct Support {unsigned entry,map,zone,flags,cls,faction;float x,y,z,orientation;};
@@ -60,6 +62,9 @@ void LoadRoutes(){
 void Destination(Profile& profile,Player* player){
 
  auto* ai=player->AI()?dynamic_cast<WorldBotAI*>(player->AI()):nullptr;if(!ai)return;
+ if(WorldBotZonePolicy::Retire(profile.fixedZone,player->GetLevel(),profile.high)){
+  profile.withdrawn=true;profile.routeWarning="fixed_zone_band_finished_safe_withdrawal";return;
+ }
  if(profile.purpose=="plaguelands_towers")return;
  if(ai->PKTaskEnabled())return;
  auto mode=WorldBotModes::Detect(player);if(mode!=WorldBotModes::Mode::World&&mode!=WorldBotModes::Mode::City)return;
@@ -122,13 +127,16 @@ void Destination(Profile& profile,Player* player){
  uint32 campNow=WorldTimer::getMSTime();if(profile.campChecked&&uint32(campNow-profile.campChecked)<60000)return;profile.campChecked=campNow;
 
  std::vector<unsigned> desired;
- if(routes.is_object()&&routes.count("routes"))for(auto const& route:routes["routes"])if(route.value("race",0u)==profile.race&&route.value("class_id",0u)==profile.cls)for(auto const& stage:route["stages"])if(stage.value("min_level",1u)<=player->GetLevel()&&stage.value("max_level",0u)>=player->GetLevel()){
+ if(!profile.fixedZone&&routes.is_object()&&routes.count("routes"))for(auto const& route:routes["routes"])if(route.value("race",0u)==profile.race&&route.value("class_id",0u)==profile.cls)for(auto const& stage:route["stages"])if(stage.value("min_level",1u)<=player->GetLevel()&&stage.value("max_level",0u)>=player->GetLevel()){
   if(stage.value("map",0u)!=player->GetMapId()){profile.routeWarning="cross_continent_transport_not_implemented";return;}
   for(auto const& zone:stage["candidates"])desired.push_back(zone.get<unsigned>());
  }
+ if(profile.fixedZone)desired={profile.fixedZone};
  std::vector<std::pair<float,Camp const*>> campChoices;
  for(auto const& c:camps){auto representative=sObjectMgr.GetCreatureTemplate(c.entry);if(!representative||representative->level_max<=MaNGOS::XP::GetGrayLevel(player->GetLevel())||representative->level_min>player->GetLevel()+1)continue;
   if(stalled&&std::fabs(c.x-stall.goal[0])<1&&std::fabs(c.y-stall.goal[1])<1&&std::fabs(c.z-stall.goal[2])<1)continue;
+  if(!WorldBotZonePolicy::Camp(profile.fixedZone,c.zone))continue;
+  if(profile.fixedZone&&player->GetTerrain()->IsSwimmable(c.x,c.y,c.z))continue;
   if(c.map!=player->GetMapId()||player->GetLevel()<c.minimum||player->GetLevel()>c.maximum)continue;
   auto found=std::find(desired.begin(),desired.end(),c.zone);float cost=player->GetDistance(c.x,c.y,c.z)+(found==desired.end()?10000000.0f:float(found-desired.begin())*1000000.0f);
   campChoices.push_back({cost,&c});
@@ -177,9 +185,16 @@ bool Load(){auto& s=state();
   p.ai.seedLevel=uint8(row.value("seed_level",p.low));p.ai.allowLevel60=p.purpose!="grinding";if(p.ai.seedLevel!=p.low)throw std::runtime_error("Seed level must equal band start");
   p.ai.map=row.at("map").get<uint32>();p.ai.x=row.at("x").get<float>();p.ai.y=row.at("y").get<float>();p.ai.z=row.at("z").get<float>();p.ai.radius=row.value("radius",120.0f);
   if(p.ai.map>1||!std::isfinite(p.ai.x)||!std::isfinite(p.ai.y)||!std::isfinite(p.ai.z)||!std::isfinite(p.ai.radius)||p.ai.radius<5||p.ai.radius>500)throw std::runtime_error("Invalid grind coordinates/radius");
+  p.fixedZone=row.value("fixed_zone",0u);p.ai.fixedZone=p.fixedZone;p.ai.starterGearId=row.value("starter_gear_id",0u);p.withdrawn=!row.value("enabled",true);
+  if(!WorldBotZonePolicy::Valid(p.fixedZone,p.ai.map,p.low,p.high,p.purpose=="grinding")||(p.fixedZone&&(p.ai.specId||p.ai.gearId)))throw std::runtime_error("Invalid fixed-zone profile or level60 preset");
+  if(p.ai.starterGearId){
+   auto const& gears=sObjectMgr.GetPlayerPremadeGearTemplates();auto gear=gears.find(p.ai.starterGearId);
+   if(!p.fixedZone||gear==gears.end()||gear->second.requiredClass!=p.cls||gear->second.level>p.ai.seedLevel||gear->second.level>=60)throw std::runtime_error("Invalid native starter gear template");
+  }
+  if(p.fixedZone&&!p.ai.starterGearId)throw std::runtime_error("Fixed zone needs declared starter gear");
   auto result=std::unique_ptr<QueryResult>(CharacterDatabase.PQuery("SELECT account,level,race,class,name,create_time FROM characters WHERE guid=%u",p.ai.characterGuid));
   if(!result){throw std::runtime_error("Configured bot character does not exist");}
-  auto fields=result->Fetch();uint32 account=fields[0].GetUInt32();p.level=fields[1].GetUInt32();if(account!=p.ai.accountId||fields[5].GetUInt64()!=p.ai.createdAt)throw std::runtime_error("Account or birth identity mismatch");
+  auto fields=result->Fetch();uint32 account=fields[0].GetUInt32();p.level=fields[1].GetUInt32();if(WorldBotZonePolicy::Retire(p.fixedZone,p.level,p.high))p.withdrawn=true;if(account!=p.ai.accountId||fields[5].GetUInt64()!=p.ai.createdAt)throw std::runtime_error("Account or birth identity mismatch");
   std::unique_ptr<QueryResult> identity(LoginDatabase.PQuery("SELECT a.username,COALESCE((SELECT MAX(x.gmlevel) FROM account_access x WHERE x.id=a.id AND x.RealmID IN(-1,%u)),0) FROM account a WHERE a.id=%u",realmID,account));
   if(!identity)throw std::runtime_error("Missing bot account");
   std::string username=identity->Fetch()[0].GetCppString();
@@ -206,7 +221,7 @@ void Update(uint32 diff){auto& s=state();
  static std::mt19937 random(std::random_device{}());
  uint32 now=WorldTimer::getMSTime();unsigned total=0,online60=0,ready60=0;std::map<std::string,unsigned> occupied,cityClasses;
  json counts={{"registered",s.profiles.size()},{"online",0},{"loading",0},{"transferring",0},{"grinding",0},{"party",0},{"battleground",0},{"instance",0},{"city",0},{"duel",0},{"level60",0}};json rows=json::array(),deficits=json::array();
- auto target=[&](Profile const& p){if(p.withdrawn)return 0u;if(p.purpose=="plaguelands_towers")return 5u;std::string slot=ProfileSlot(p,p.level);if(p.purpose=="grinding")return s.targets.count(slot)?s.targets[slot]:s.perSlot;
+ auto target=[&](Profile const& p){if(p.withdrawn)return 0u;if(p.purpose=="plaguelands_towers")return 5u;std::string slot=ProfileSlot(p,p.level);if(p.fixedZone)return 1u;if(p.purpose=="grinding")return s.targets.count(slot)?s.targets[slot]:s.perSlot;
   unsigned configured=p.purpose=="city_duel"?s.cityTargets[p.city]:s.cityTargets[p.purpose];
   auto role=p.purpose=="city_duel"?WorldBotPopulation::CityRole::Gate:p.purpose=="city_ambient"?WorldBotPopulation::CityRole::Ambient:p.purpose=="city_healer"?WorldBotPopulation::CityRole::Healer:WorldBotPopulation::CityRole::Other;
   return WorldBotPopulation::CityQuota(role,configured);};
@@ -214,7 +229,7 @@ void Update(uint32 diff){auto& s=state();
  auto retire=[&](uint32 guid){sPlayerBotMgr.RequestBotRemoval(guid);s.managed.erase(guid);s.sessionAt.erase(guid);s.sessionLength.erase(guid);s.cooldownAt[guid]=now;};
  for(auto& p:s.profiles){
   Player* player=ObjectAccessor::FindPlayerNotInWorld(ObjectGuid(HIGHGUID_PLAYER,p.ai.characterGuid));
-  json row={{"id",p.ai.id},{"char_guid",p.ai.characterGuid},{"race",p.race},{"class_id",p.cls},{"purpose",p.purpose},{"effective_purpose",p.purpose=="grinding"&&p.level>=60?"city_ambient":p.purpose},{"city",p.city},{"band_min",p.low},{"band_max",p.high},{"withdrawn",p.withdrawn},{"level",p.level},{"state","offline"},{"spec_id",p.ai.specId},{"gear_id",p.ai.gearId}};
+  json row={{"id",p.ai.id},{"char_guid",p.ai.characterGuid},{"race",p.race},{"class_id",p.cls},{"purpose",p.purpose},{"effective_purpose",p.purpose=="grinding"&&p.level>=60?"city_ambient":p.purpose},{"city",p.city},{"band_min",p.low},{"band_max",p.high},{"withdrawn",p.withdrawn},{"fixed_zone",p.fixedZone},{"starter_gear_id",p.ai.starterGearId},{"quota_slot",ProfileSlot(p,p.level)},{"level",p.level},{"state","offline"},{"spec_id",p.ai.specId},{"gear_id",p.ai.gearId}};
   if(s.lastFailure.count(p.ai.characterGuid))row["last_error"]=s.lastFailure[p.ai.characterGuid];
   if(player){
    // Never adopt or mutate an ordinary session merely because a profile mentions it.

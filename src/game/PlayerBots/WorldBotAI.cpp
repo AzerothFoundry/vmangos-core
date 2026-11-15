@@ -160,7 +160,7 @@ bool WorldBotAI::OnSessionLoaded(PlayerBotEntry* entry,WorldSession* session){
  // Validate persistent gate actors before native login: no live cross-map
  // teleport, and never reuse a center Z for a different random XY.
  bool towerPlacement=false;
- if(m_profile.purpose=="plaguelands_towers"&&m_profile.initialize){
+ if((m_profile.purpose=="plaguelands_towers"||m_profile.fixedZone)&&m_profile.initialize){
   std::unique_ptr<QueryResult> pristine(CharacterDatabase.PQuery("SELECT level,xp,money FROM characters WHERE guid=%u AND account=%u AND create_time=%llu",m_profile.characterGuid,m_profile.accountId,(unsigned long long)m_profile.createdAt));
   if(!pristine)return false;Field* f=pristine->Fetch();towerPlacement=f[0].GetUInt32()==1&&f[1].GetUInt32()==0&&f[2].GetUInt32()==sWorld.getConfig(CONFIG_UINT32_START_PLAYER_MONEY);
  }
@@ -440,13 +440,68 @@ bool WorldBotAI::TrySpiritRecovery(){
  }
  m_activity="corpse_and_spirit_routes_unavailable";return false;
 }
+bool WorldBotAI::InitializeStarterGear(){
+ auto const& templates=sObjectMgr.GetPlayerPremadeGearTemplates();auto found=templates.find(m_profile.starterGearId);
+ if(!m_profile.fixedZone||found==templates.end()||found->second.requiredClass!=me->GetClass()||found->second.level>me->GetLevel()){m_activity="starter_template_rejected";return false;}
+ unsigned equipped=0,rejected=0;std::set<uint8> used;
+ auto legal=[&](ItemPrototype const* proto){return proto&&proto->RequiredLevel<=me->GetLevel()&&!proto->RequiredHonorRank&&me->CanUseItem(proto,true)==EQUIP_ERR_OK;};
+ auto equip=[&](ItemPrototype const* proto,uint8 wanted){
+  if(!legal(proto))return false;
+  uint8 slots[4];proto->GetAllowedEquipSlots(slots,me->GetClass(),me->CanDualWield());
+  for(uint8 slot:slots){
+   if(slot>=EQUIPMENT_SLOT_END||(wanted!=NULL_SLOT&&slot!=wanted)||used.count(slot))continue;
+   Item* old=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);
+   if(old&&old->GetEntry()==proto->ItemId){used.insert(slot);return true;}
+   uint16 dest=0;if(me->CanEquipItem(slot,dest,proto,nullptr,true,true)!=EQUIP_ERR_OK)continue;
+   // Do not mint another copy when owned stock awaits a manual inventory repair.
+   uint32 equippedCopies=0;for(uint8 usedSlot:used)if(Item* current=me->GetItemByPos(INVENTORY_SLOT_BAG_0,usedSlot))if(current->GetEntry()==proto->ItemId)++equippedCopies;
+   if(me->GetItemCount(proto->ItemId,true)>equippedCopies)return false;
+   if(old){
+    ItemPosCountVec storage;uint8 bagSlot=0;
+    if(me->CanUnequipItem(old->GetPos(),false)!=EQUIP_ERR_OK||me->CanStoreItem(NULL_BAG,NULL_SLOT,storage,old,bagSlot,false)!=EQUIP_ERR_OK||storage.empty())continue;
+    me->SwapItem(old->GetPos(),storage.front().pos);if(me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))continue;
+   }
+   if(me->CanEquipNewItem(slot,dest,proto->ItemId,false)!=EQUIP_ERR_OK)continue;
+   Item* item=me->EquipNewItem(dest,proto->ItemId,true);
+   if(item&&me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot)==item){used.insert(slot);++equipped;return true;}
+  }
+  return false;
+ };
+ // Premade rows are candidates, not permission to acquire professions, rank,
+ // reputation, weapon skills or enchants. Reject individual unusable candidates.
+ for(auto const& row:found->second.items){
+  if(row.requiredTeam&&row.requiredTeam!=uint32(me->GetTeam()))continue;
+  if(!equip(sObjectMgr.GetItemPrototype(row.itemId),NULL_SLOT)){
+   ++rejected;sLog.Out(LOG_BASIC,LOG_LVL_DEBUG,"[WorldBotStarter] guid=%u item=%u skipped=native_requirements_or_slot",me->GetGUIDLow(),row.itemId);
+  }
+ }
+ auto critical=[&](uint8 slot){Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);return item&&legal(item->GetProto())&&item->GetProto()->ItemLevel+8>=m_profile.seedLevel;};
+ // Use only discovered obtainable common/uncommon basics the player can already
+ // equip. This path never teaches missing weapon proficiency or raises rank.
+ for(uint8 slot:{uint8(EQUIPMENT_SLOT_MAINHAND),uint8(EQUIPMENT_SLOT_CHEST),uint8(EQUIPMENT_SLOT_LEGS)})if(!critical(slot)){
+  used.erase(slot);std::vector<ItemPrototype const*> choices;
+  for(auto const& entry:sObjectMgr.GetItemPrototypeMap()){
+   auto const* proto=&entry.second;
+   if(!proto->Discovered||proto->HasExtraFlag(ITEM_EXTRA_NOT_OBTAINABLE)||proto->Quality<ITEM_QUALITY_NORMAL||proto->Quality>ITEM_QUALITY_UNCOMMON||proto->ItemLevel+8<m_profile.seedLevel||proto->ItemLevel>m_profile.seedLevel+5||!legal(proto))continue;
+   uint16 dest=0;if(me->CanEquipItem(slot,dest,proto,nullptr,true,true)==EQUIP_ERR_OK)choices.push_back(proto);
+  }
+  std::sort(choices.begin(),choices.end(),[](ItemPrototype const* a,ItemPrototype const* b){return a->ItemLevel==b->ItemLevel?a->ItemId<b->ItemId:a->ItemLevel>b->ItemLevel;});
+  for(auto* proto:choices)if(equip(proto,slot))break;
+ }
+ bool ready=critical(EQUIPMENT_SLOT_MAINHAND)&&critical(EQUIPMENT_SLOT_CHEST)&&critical(EQUIPMENT_SLOT_LEGS);
+ m_activity=ready?"starter_native_equipment_verified":"starter_native_equipment_incomplete";
+ sLog.Out(LOG_BASIC,ready?LOG_LVL_BASIC:LOG_LVL_ERROR,"[WorldBotStarter] guid=%u template=%u level=%u equipped=%u skipped=%u mainhand=%u chest=%u legs=%u",me->GetGUIDLow(),m_profile.starterGearId,me->GetLevel(),equipped,rejected,critical(EQUIPMENT_SLOT_MAINHAND),critical(EQUIPMENT_SLOT_CHEST),critical(EQUIPMENT_SLOT_LEGS));
+ return ready;
+}
+
 bool WorldBotAI::Bootstrap(){
  if(!m_profile.initialize)return true;
  bool alreadySeeded=WorldBotPopulation::SeedSnapshot(me->GetLevel(),m_profile.seedLevel,me->GetMoney(),me->GetUInt32Value(PLAYER_XP));
  // Existing inventory is preserved. WorldBot bootstrap no longer creates or requires four 16-slot bags.
- if(alreadySeeded){m_profile.initialize=false;if(m_profile.initializedCallback)m_profile.initializedCallback();return true;}
- if(me->GetLevel()!=1||me->GetUInt32Value(PLAYER_XP)!=0||me->GetMoney()!=sWorld.getConfig(CONFIG_UINT32_START_PLAYER_MONEY)||m_profile.seedLevel<1||m_profile.seedLevel>(m_profile.allowLevel60?60:59)){m_activity="bootstrap_refused_nonpristine";return false;}
- me->GiveLevel(m_profile.seedLevel);me->InitTalentForLevel();me->SetUInt32Value(PLAYER_XP,0);me->SetMoney(20000000);
+ if(alreadySeeded && !m_profile.fixedZone){m_profile.initialize=false;if(m_profile.initializedCallback)m_profile.initializedCallback();return true;}
+ if(!alreadySeeded&&(me->GetLevel()!=1||me->GetUInt32Value(PLAYER_XP)!=0||me->GetMoney()!=sWorld.getConfig(CONFIG_UINT32_START_PLAYER_MONEY)||m_profile.seedLevel<1||m_profile.seedLevel>(m_profile.allowLevel60?60:59))){m_activity="bootstrap_refused_nonpristine";return false;}
+ if(!alreadySeeded){me->GiveLevel(m_profile.seedLevel);me->InitTalentForLevel();me->SetUInt32Value(PLAYER_XP,0);me->SetMoney(20000000);}
+ if(m_profile.fixedZone){RefreshGrowth();if(!InitializeStarterGear())return false;}
  me->UpdateSkillsToMaxSkillsForLevel();if(!me->SaveToDB(true,false,true)){m_activity="seed_commit_failed";return false;}m_profile.initialize=false;
  if(m_profile.initializedCallback)m_profile.initializedCallback();
  return true;

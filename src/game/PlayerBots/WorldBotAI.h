@@ -12,6 +12,7 @@
 #include <deque>
 struct WorldBotProfile {
  std::string purpose="grinding";
+ uint32 fixedZone=0,starterGearId=0;
  std::string id; uint32 characterGuid=0,accountId=0; uint64 createdAt=0; uint8 seedLevel=1; uint32 map=0;
  float x=0,y=0,z=0,radius=120; bool initialize=false,allowLevel60=false; uint32 specId=0,gearId=0,ammoItem=0; bool presetInitialize=false;
  std::function<void()> initializedCallback,presetInitializedCallback;
@@ -94,7 +95,8 @@ private:
  WorldBotRouteRecovery::Stall m_routeStall;bool m_routeHearthPending=false;uint32 m_routeHearthCastMs=0;
  std::string m_routeRecoveryReason="idle";
  bool Navigate(float x,float y,float z);
- bool Bootstrap();  void RefreshGrowth(); bool ServiceNearby(); bool LootNearby();
+ bool Bootstrap();
+ bool InitializeStarterGear();  void RefreshGrowth(); bool ServiceNearby(); bool LootNearby();
  mutable BattleBotPolicyRuntime::State m_pvpPolicy;
  bool m_externalScope=false,m_externalDuel=false;uint32 m_fastElapsed=0;
  uint32 m_navRetryAt=0,m_navProgressAt=0;float m_navProgressX=0,m_navProgressY=0,m_navProgressZ=0;
