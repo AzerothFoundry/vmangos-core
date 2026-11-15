@@ -261,7 +261,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
             else
             {
                 unsigned count=0;
-                for(uint32 entry:{11671u,11672u,11988u,12056u})
+                for(uint32 entry:{8680u,11671u,11672u,11988u,12056u})
                 {
                     std::list<Creature*> nearby;
                     self->GetCreatureListWithEntryInGrid(nearby,entry,80.0f);
