@@ -15,6 +15,7 @@
 #include "Chat.h"
 #include "CharacterDatabaseCache.h"
 #include "Utilities/Random.h"
+#include "Timer.h"
 
 #include <random>
 
@@ -2934,6 +2935,10 @@ bool CombatBotBaseAI::CanTryToCastSpell(Unit const* pTarget, SpellEntry const* p
 
 SpellCastResult CombatBotBaseAI::DoCastSpell(Unit* pTarget, SpellEntry const* pSpellEntry)
 {
+    m_lastCastObservation.at=WorldTimer::getMSTime();
+    m_lastCastObservation.spell=pSpellEntry?pSpellEntry->Id:0;
+    m_lastCastObservation.target=pTarget?pTarget->GetObjectGuid().GetRawValue():0;
+    m_lastCastObservation.result=SPELL_FAILED_DONT_REPORT;
     if (m_preventCasting || !AllowLegacySpell(pSpellEntry))
         return SPELL_FAILED_DONT_REPORT;
 
@@ -2945,6 +2950,7 @@ SpellCastResult CombatBotBaseAI::DoCastSpell(Unit* pTarget, SpellEntry const* pS
 
     me->SetTargetGuid(pTarget->GetObjectGuid());
     auto result = me->CastSpell(pTarget, pSpellEntry, false);
+    m_lastCastObservation.result=uint32(result);
 
     //printf("cast %s result %u\n", pSpellEntry->SpellName[0].c_str(), result);
 

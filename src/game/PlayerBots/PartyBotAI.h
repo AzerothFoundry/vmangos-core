@@ -77,6 +77,8 @@ public:
     bool TryRegroupWithTank();
     void UpdatePartyTotems(bool engaged);
     bool SummonPartyTotems();
+    char const* m_decisionReason="not_updated";
+    uint32 m_decisionAt=0;
     bool m_wasDead=false,m_totemsLeaving=false;
     uint32 m_regroupAt=0,m_tankDiagnosticAt=0,m_orphanTotemAt=0;
 

@@ -12,8 +12,12 @@
 #include "Chat.h"
 #include "Log.h"
 #include "SpellMgr.h"
+#include "Spell.h"
+#include "MotionMaster.h"
+#include "Camera.h"
 #include "DBCStores.h"
 #include "World.h"
+#include "WorldSession.h"
 #include "Utilities/Random.h"
 #include <map>
 #include <set>
@@ -440,6 +444,25 @@ void SendStatus(Player* owner)
         if(live)
         {
             Player const* bot=ai->me;
+            // Owned actor snapshot only: no visibility refresh, target selection or AI tick.
+            Spell const* cast=bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+            std::ostringstream actor;
+            actor<<"GMUI|PARTYACTOR|guid="<<bot->GetGUIDLow()
+                 <<"|map="<<bot->GetMapId()<<"|instance="<<bot->GetInstanceId()
+                 <<"|x="<<bot->GetPositionX()<<"|y="<<bot->GetPositionY()<<"|z="<<bot->GetPositionZ()
+                 <<"|security="<<uint32(bot->GetSession()->GetSecurity())<<"|resetSpells="<<ai->m_resetSpellData
+                 <<"|inworld="<<bot->IsInWorld()<<"|isGM="<<bot->IsGameMaster()<<"|gmVisible="<<bot->IsGMVisible()
+                 <<"|visibility="<<uint32(bot->GetVisibility())<<"|visibleToOwner="<<bot->IsVisibleGloballyFor(owner)
+                 <<"|knownToOwner="<<owner->IsInVisibleList(bot)<<"|unitFlags="<<bot->GetUInt32Value(UNIT_FIELD_FLAGS)
+                 <<"|buffing="<<ai->m_isBuffing<<"|prevent="<<ai->m_preventCasting<<"|initialized="<<ai->m_initialized
+                 <<"|role="<<uint32(role)<<"|partyCombat="<<ai->PartyEngaged()<<"|ownCombat="<<bot->IsInCombat()
+                 <<"|victim="<<(bot->GetVictim()?bot->GetVictim()->GetGUIDLow():0)
+                 <<"|castSpell="<<(cast?cast->m_spellInfo->Id:0)<<"|castTarget="<<(cast?cast->m_targets.getUnitTargetGuid().GetRawValue():0)
+                 <<"|directHeals="<<ai->m_spellListDirectHeal.size()<<"|motion="<<uint32(bot->GetMotionMaster()->GetCurrentMovementGeneratorType())
+                 <<"|decision="<<ai->m_decisionReason<<"|decisionAt="<<ai->m_decisionAt
+                 <<"|lastCast="<<ai->m_lastCastObservation.spell<<"|lastCastTarget="<<ai->m_lastCastObservation.target
+                 <<"|lastCastResult="<<ai->m_lastCastObservation.result<<"|lastCastAt="<<ai->m_lastCastObservation.at;
+            ChatHandler(owner).SendSysMessage(actor.str().c_str());
             // Attribute inspection only. This is the server's yellow-attack
             // miss formula against a standing level-63 NPC with defense 315,
             // without target auras or spell-specific hit modifiers. It is not

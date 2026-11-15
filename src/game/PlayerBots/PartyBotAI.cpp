@@ -1257,9 +1257,10 @@ bool PartyBotAI::PartyEngaged() const
 
 void PartyBotAI::UpdateAI(uint32 const diff)
 {
+    auto decide=[&](char const* reason){m_decisionReason=reason;m_decisionAt=WorldTimer::getMSTime();};
     // Removal is a registry request, including not-yet-initialized avatars.
     // Do not configure/join a group after an owner cancelled a pending bot.
-    if (botEntry && botEntry->requestRemoval) { StopResurrectionApproach(); return; }
+    if (botEntry && botEntry->requestRemoval) { decide("removal");StopResurrectionApproach(); return; }
     if(me && me->IsDead())m_wasDead=true;
     m_updateTimer.Update(diff);
     if (m_updateTimer.Passed())
@@ -1268,10 +1269,12 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         return;
 
     if (!me->IsInWorld() || me->IsBeingTeleported())
-    { StopResurrectionApproach(); return; }
+    { decide("world_or_teleport");StopResurrectionApproach(); return; }
+    decide("evaluate");
 
     if (!m_initialized)
     {
+        decide("initializing");
         AddToPlayerGroup();
 
         if (m_race && m_class) // temporary character
@@ -1347,7 +1350,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         me->GetZoneAndAreaId(newzone, newarea);
         me->UpdateZone(newzone, newarea);
 
-        m_initialized = true;
+        m_initialized = true;decide("initialized");
         if(m_quickRaid)PartyPreset::ArrangeRaid(GetPartyLeader());
         return;
     }
@@ -1362,19 +1365,21 @@ void PartyBotAI::UpdateAI(uint32 const diff)
     Player* pLeader = GetPartyLeader();
     if (!pLeader)
     {
+        decide("leader_missing");
         StopResurrectionApproach();
         botEntry->requestRemoval = true;
         return;
     }
 
     if (!pLeader->IsInWorld())
-    { StopResurrectionApproach(); return; }
+    { decide("leader_not_in_world");StopResurrectionApproach(); return; }
 
     if(m_quickRaid)PartyPreset::ArrangeRaid(pLeader);
 
     if (pLeader->InBattleGround() &&
         !me->InBattleGround())
     {
+        decide("waiting_bg");
         StopResurrectionApproach();
         if (m_receivedBgInvite)
         {
@@ -1390,6 +1395,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
     if (pLeader->IsTaxiFlying())
     {
+        decide("leader_taxi");
         StopResurrectionApproach();
         if (me->GetMotionMaster()->GetCurrentMovementGeneratorType())
         {
@@ -1406,6 +1412,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
     if (me->HasUnitState(UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL))
     {
+        decide("controlled");
         StopResurrectionApproach();
         BreakCrowdControlEffects();
         return;
@@ -1413,6 +1420,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
     if (me->IsDead())
     {
+        decide("dead");
         StopResurrectionApproach();
         if (me->InBattleGround())
         {
@@ -1451,8 +1459,8 @@ void PartyBotAI::UpdateAI(uint32 const diff)
                     (member->GetPet() && member->GetPet()->IsInCombat())))
                     recoveryBlocked = true;
     if (recoveryBlocked) StopResurrectionApproach();
-    if(RaidCoordination::UpdatePull(*this))return;
-    if(McBotTactics::Update(*this))return;
+    if(RaidCoordination::UpdatePull(*this)){decide("raid_pull");return;}
+    if(McBotTactics::Update(*this)){decide("mc_mechanic");return;}
     if(RaidCoordination::Enabled(me))
         for(auto slot:{CURRENT_GENERIC_SPELL,CURRENT_CHANNELED_SPELL,CURRENT_AUTOREPEAT_SPELL})
             if(Spell* current=me->GetCurrentSpell(slot))
@@ -1479,12 +1487,13 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         if(Pet* pet=me->GetPet()){pet->AttackStop();pet->GetMotionMaster()->MoveFollow(me,2.0f,0.0f);}
     }
     if(me->GetTradeData())m_isBuffing=false;
-    if(DungeonTank::GuardAoe(*this))return;
-    if(!partyCombat && PartyBotServices::Update(*this))return;
+    if(DungeonTank::GuardAoe(*this)){decide("guard_aoe");return;}
+    if(!partyCombat && PartyBotServices::Update(*this)){decide("services");return;}
 
     if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL)&&PartyBotFormation::Update(*this))return;
     if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
     {
+        decide("autorepeat");
         // Stop auto shot if no target.
         if (!me->GetVictim())
             me->InterruptSpell(CURRENT_AUTOREPEAT_SPELL, true);
@@ -1515,23 +1524,23 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         }
     }
 
-    if (me->IsNonMeleeSpellCasted(false, false, true))
-        return;
+    if (me->IsNonMeleeSpellCasted(false, false, true)){decide("casting");return;}
 
     if (me->GetTargetGuid() == me->GetObjectGuid())
         me->ClearTarget();
 
-    if (DungeonTank::MassTaunt(*this))return;
-    if (DungeonTank::Protect(*this))return;
-    if (DungeonTank::Assist(*this))return;
+    if (DungeonTank::MassTaunt(*this)){decide("mass_taunt");return;}
+    if (DungeonTank::Protect(*this)){decide("tank_protect");return;}
+    if (DungeonTank::Assist(*this)){decide("tank_assist");return;}
 
     if (!partyCombat)
     {
-        if (TryEmergencyHeal()) return;
-        if (TryResurrectParty()) return;
-        if (CheckForDispelTargets()) return;
+        if (TryEmergencyHeal()){decide("emergency_heal");return;}
+        if (TryResurrectParty()){decide("resurrect_party");return;}
+        if (CheckForDispelTargets()){decide("dispel");return;}
         if (DrinkAndEat())
         {
+            decide("eat_drink");
             if (!me->IsWithinDistInMap(pLeader, 100.0f))
             {
                 me->SetHealth(me->GetMaxHealth());
@@ -1567,14 +1576,12 @@ void PartyBotAI::UpdateAI(uint32 const diff)
     {
         UpdateOutOfCombatAI();
 
-        if (m_isBuffing)
-            return;
+        if (m_isBuffing){decide("buffing");return;}
 
-        if (me->IsNonMeleeSpellCasted())
-            return;
+        if (me->IsNonMeleeSpellCasted()){decide("ooc_casting");return;}
     }
 
-    if(!partyCombat && DungeonLoot::Update(*this,pLeader))return;
+    if(!partyCombat && DungeonLoot::Update(*this,pLeader)){decide("loot");return;}
 
     Unit* pVictim = me->GetVictim();
 
@@ -1587,7 +1594,7 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
             if (Unit* pVictim = SelectAttackTarget(pLeader))
             {
-                AttackStart(pVictim);
+                AttackStart(pVictim);decide("acquire_target");
                 return;
             }
         }
@@ -1627,11 +1634,11 @@ void PartyBotAI::UpdateAI(uint32 const diff)
     }
 
     if (partyCombat) {
-        if (TryEmergencyHeal()) return;
-        if (CheckForDispelTargets()) return;
+        if (TryEmergencyHeal()){decide("emergency_heal");return;}
+        if (CheckForDispelTargets()){decide("dispel");return;}
     }
-    if (TryRegroupWithTank())return;
-    if (PartyBotFormation::Update(*this)) return;
+    if (TryRegroupWithTank()){decide("regroup");return;}
+    if (PartyBotFormation::Update(*this)){decide("formation");return;}
     if (!me->IsMoving()&&!PartyBotFormation::Holding(*this))
     {
         if (!pVictim)
@@ -1657,8 +1664,8 @@ void PartyBotAI::UpdateAI(uint32 const diff)
         }
     }
 
-    if (partyCombat)
-        UpdateInCombatAI();
+    if (partyCombat){decide("class_combat");UpdateInCombatAI();}
+    else decide("follow_or_idle");
 }
 
 

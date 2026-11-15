@@ -123,6 +123,8 @@ public:
     bool AreOthersOnSameTarget(ObjectGuid guid, bool checkMelee = true, bool checkSpells = true) const;
 
     virtual bool AllowLegacySpell(SpellEntry const*) const { return true; }
+    struct CastObservation {uint32 at=0,spell=0;uint64 target=0;uint32 result=SPELL_FAILED_DONT_REPORT;};
+    CastObservation m_lastCastObservation;
     SpellCastResult DoCastSpell(Unit* pTarget, SpellEntry const* pSpellEntry);
     virtual bool CanTryToCastSpell(Unit const* pTarget, SpellEntry const* pSpellEntry) const;
     bool IsWearingShield(Player* pPlayer) const;
