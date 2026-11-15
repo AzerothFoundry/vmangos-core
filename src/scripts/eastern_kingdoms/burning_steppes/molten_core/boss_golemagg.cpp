@@ -336,6 +336,12 @@ struct mob_core_ragerAI : public ScriptedAI
                 }
                 case EVENT_CHECK_LEASH:
                 {
+                    // GM summons may run outside Molten Core; there is no raid controller there.
+                    if (!m_pInstance || !m_pInstance->instance)
+                    {
+                        m_CombatEvents.Repeat(Seconds(3));
+                        return;
+                    }
                     if (Creature* pGolemagg = m_pInstance->instance->GetCreature(m_pInstance->GetData64(DATA_GOLEMAGG)))
                     {
                         if (m_creature->GetDistance2d(pGolemagg) > 100.f)

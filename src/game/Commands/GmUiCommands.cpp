@@ -240,7 +240,7 @@ bool ChatHandler::HandleGmUiCommand(char* args)
     if(words.size()==2 && words[0]=="raidai"){
         if(words[1]=="nearby" || words[1]=="target")
         {
-            if(self->GetMapId()!=409)return error("该目标诊断仅在熔火之心可用");
+            if(!self->GetMap()->IsDungeon())return error("该目标诊断仅在副本内可用");
             auto emit=[&](Creature* creature,uint64 guid)
             {
                 std::ostringstream row;
