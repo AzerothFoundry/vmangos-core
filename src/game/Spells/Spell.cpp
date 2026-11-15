@@ -6573,10 +6573,10 @@ SpellCastResult Spell::CheckPetCast(Unit* target)
 
 SpellCastResult Spell::CheckCasterAuras() const
 {
-    return CheckCasterAurasFor(m_casterUnit,m_spellInfo,m_casttime);
+    return CheckCasterAurasFor(m_casterUnit,m_spellInfo,m_casttime,m_isClientStarted);
 }
 
-SpellCastResult Spell::CheckCasterAurasFor(Unit* m_casterUnit,SpellEntry const* m_spellInfo,uint32 m_casttime)
+SpellCastResult Spell::CheckCasterAurasFor(Unit* m_casterUnit,SpellEntry const* m_spellInfo,uint32 m_casttime,bool clientStarted)
 {
     if (!m_casterUnit)
         return SPELL_CAST_OK;
@@ -6627,7 +6627,7 @@ SpellCastResult Spell::CheckCasterAurasFor(Unit* m_casterUnit,SpellEntry const* 
         prevented_reason = SPELL_FAILED_FLEEING;
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_10_2
     // While charmed client shouldn't be able to cast anything except spells that remove the charm.
-    else if ((unitflag & UNIT_FLAG_POSSESSED) && !(mechanic_immune & (1 << (MECHANIC_CHARM - 1u))) && m_isClientStarted)
+    else if ((unitflag & UNIT_FLAG_POSSESSED) && !(mechanic_immune & (1 << (MECHANIC_CHARM - 1u))) && clientStarted)
         prevented_reason = SPELL_FAILED_CHARMED;
 #endif
     // Silence check seems to only be performed if not stunned.

@@ -239,7 +239,7 @@ class Spell
         SpellCastResult CheckRange(bool strict);
         SpellCastResult CheckPower() const;
         SpellCastResult CheckCasterAuras() const;
-        static SpellCastResult CheckCasterAurasFor(Unit* caster, SpellEntry const* info, uint32 castTime);
+        static SpellCastResult CheckCasterAurasFor(Unit* caster, SpellEntry const* info, uint32 castTime, bool clientStarted = false);
         uint64 GetCastInstanceId() const { return m_castInstanceId; }
     private:
         static uint64 NextCastInstanceId();
