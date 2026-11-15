@@ -634,7 +634,8 @@ Item* WorldBotAI::StackHearth(){
 bool WorldBotAI::ServiceNearby(){
  for(Creature* npc:Nearby(me,30)){
   if(npc->GetEntry()==m_serviceEntry){auto const* info=npc->GetCreatureInfo();m_serviceObservation.at=WorldTimer::getMSTime();m_serviceObservation.entry=npc->GetEntry();m_serviceObservation.flags=npc->GetUInt32Value(UNIT_NPC_FLAGS);m_serviceObservation.trainerType=info->trainer_type;m_serviceObservation.trainerClass=info->trainer_class;m_serviceObservation.faction=npc->GetFactionTemplateId();m_serviceObservation.distance=me->GetDistance(npc);m_serviceObservation.alive=npc->IsAlive();m_serviceObservation.friendly=npc->IsFriendlyTo(me);m_serviceObservation.los=me->IsWithinLOSInMap(npc);m_serviceObservation.trainerCompatible=false;m_serviceObservation.affordable=0;}
-  if(!npc->IsAlive() || !npc->IsFriendlyTo(me))continue;
+  if(!npc->IsAlive())continue;
+  // Neutral vendors are usable too; the native interaction/buy handler is authoritative.
   if(NeedsPracticeSupplies()&&npc->IsVendor()&&me->GetNPCIfCanInteractWith(npc->GetObjectGuid(),UNIT_NPC_FLAG_VENDOR)){
    for(uint32 item:{PKFoodItem(),PKWaterItem()}){if(item==PKWaterItem()&&me->GetMaxPower(POWER_MANA)==0)continue;
     uint32 before=me->GetItemCount(item,false);auto proto=sObjectMgr.GetItemPrototype(item);if(!proto||!proto->BuyCount)continue;
@@ -647,6 +648,7 @@ bool WorldBotAI::ServiceNearby(){
     return true;
    }
   }
+  if(!npc->IsFriendlyTo(me))continue;
   // Fixed practice kits use this pass only for actual nearby ration purchases;
   // never divert a supply journey to unrelated training or shop upgrades.
   if(m_profile.gearId)continue;
