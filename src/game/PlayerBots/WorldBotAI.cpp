@@ -22,6 +22,7 @@
 #include "World.h"
 #include "Utilities/Random.h"
 #include "Map.h"
+#include "GridMap.h"
 #include "MapManager.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
@@ -246,6 +247,10 @@ bool WorldBotAI::TryRouteHearth(){
   auto const& home=me->GetHomeBindLocation();
   m_routeRecoveryReason=me->GetMapId()==me->GetHomeBindMap()&&me->IsWithinDist3d(home.x,home.y,home.z,20)?"hearth_at_home":"hearth_interrupted_or_unconfirmed";
  }
+ if(m_profile.fixedZone){
+  auto const& home=me->GetHomeBindLocation();
+  if(ZoneServiceCooling()||me->GetHomeBindMap()!=me->GetMapId()||me->GetTerrain()->GetZoneId(home.x,home.y,home.z)!=m_profile.fixedZone){m_routeRecoveryReason="fixed_zone_hearth_home_or_service_gate";return false;}
+ }
  uint32 now=WorldTimer::getMSTime();
  m_routeStall.Progress(me->GetMapId(),{{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}});
  if(!m_routeStall.Due(now))return false;
@@ -440,11 +445,20 @@ bool WorldBotAI::TrySpiritRecovery(){
  }
  m_activity="corpse_and_spirit_routes_unavailable";return false;
 }
-bool WorldBotAI::InitializeStarterGear(){
+bool WorldBotAI::InitializeStarterGear(bool repairOnly){
  auto const& templates=sObjectMgr.GetPlayerPremadeGearTemplates();auto found=templates.find(m_profile.starterGearId);
  if(!m_profile.fixedZone||found==templates.end()||found->second.requiredClass!=me->GetClass()||found->second.level>me->GetLevel()){m_activity="starter_template_rejected";return false;}
  unsigned equipped=0,rejected=0;std::set<uint8> used;
- auto legal=[&](ItemPrototype const* proto){return proto&&proto->RequiredLevel<=me->GetLevel()&&!proto->RequiredHonorRank&&me->CanUseItem(proto,true)==EQUIP_ERR_OK;};
+ auto legal=[&](ItemPrototype const* proto){return proto&&proto->RequiredLevel<=me->GetLevel()&&!proto->RequiredHonorRank&&(!proto->RequiredReputationFaction||uint32(me->GetReputationRank(proto->RequiredReputationFaction))>=proto->RequiredReputationRank)&&me->CanUseItem(proto,true)==EQUIP_ERR_OK;};
+ // Existing canaries from the earlier prototype check keep every rejected item
+ // in their own bags. No reputation/rank changes and no blanket equipment reset.
+ for(uint8 slot=EQUIPMENT_SLOT_START;slot<EQUIPMENT_SLOT_END;++slot)if(Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))if(!legal(item->GetProto())||me->CanUseItem(item,true)!=EQUIP_ERR_OK){
+  ItemPosCountVec storage;uint8 bagSlot=0;
+  if(me->CanUnequipItem(item->GetPos(),false)!=EQUIP_ERR_OK||me->CanStoreItem(NULL_BAG,NULL_SLOT,storage,item,bagSlot,false)!=EQUIP_ERR_OK||storage.empty()){m_activity="starter_illegal_item_bag_space_required";return false;}
+  uint32 entry=item->GetEntry();me->SwapItem(item->GetPos(),storage.front().pos);
+  if(me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot)){m_activity="starter_illegal_item_move_refused";return false;}
+  sLog.Out(LOG_BASIC,LOG_LVL_BASIC,"[WorldBotStarter] guid=%u item=%u illegal_seed_preserved_in_bag",me->GetGUIDLow(),entry);
+ }
  auto equip=[&](ItemPrototype const* proto,uint8 wanted){
   if(!legal(proto))return false;
   uint8 slots[4];proto->GetAllowedEquipSlots(slots,me->GetClass(),me->CanDualWield());
@@ -469,13 +483,13 @@ bool WorldBotAI::InitializeStarterGear(){
  };
  // Premade rows are candidates, not permission to acquire professions, rank,
  // reputation, weapon skills or enchants. Reject individual unusable candidates.
- for(auto const& row:found->second.items){
+ if(!repairOnly)for(auto const& row:found->second.items){
   if(row.requiredTeam&&row.requiredTeam!=uint32(me->GetTeam()))continue;
   if(!equip(sObjectMgr.GetItemPrototype(row.itemId),NULL_SLOT)){
    ++rejected;sLog.Out(LOG_BASIC,LOG_LVL_DEBUG,"[WorldBotStarter] guid=%u item=%u skipped=native_requirements_or_slot",me->GetGUIDLow(),row.itemId);
   }
  }
- auto critical=[&](uint8 slot){Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);return item&&legal(item->GetProto())&&item->GetProto()->ItemLevel+8>=m_profile.seedLevel;};
+ auto critical=[&](uint8 slot){Item* item=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);return item&&legal(item->GetProto())&&me->CanUseItem(item,true)==EQUIP_ERR_OK&&item->GetProto()->ItemLevel+8>=m_profile.seedLevel;};
  // Use only discovered obtainable common/uncommon basics the player can already
  // equip. This path never teaches missing weapon proficiency or raises rank.
  for(uint8 slot:{uint8(EQUIPMENT_SLOT_MAINHAND),uint8(EQUIPMENT_SLOT_CHEST),uint8(EQUIPMENT_SLOT_LEGS)})if(!critical(slot)){
@@ -501,7 +515,7 @@ bool WorldBotAI::Bootstrap(){
  if(alreadySeeded && !m_profile.fixedZone){m_profile.initialize=false;if(m_profile.initializedCallback)m_profile.initializedCallback();return true;}
  if(!alreadySeeded&&(me->GetLevel()!=1||me->GetUInt32Value(PLAYER_XP)!=0||me->GetMoney()!=sWorld.getConfig(CONFIG_UINT32_START_PLAYER_MONEY)||m_profile.seedLevel<1||m_profile.seedLevel>(m_profile.allowLevel60?60:59))){m_activity="bootstrap_refused_nonpristine";return false;}
  if(!alreadySeeded){me->GiveLevel(m_profile.seedLevel);me->InitTalentForLevel();me->SetUInt32Value(PLAYER_XP,0);me->SetMoney(20000000);}
- if(m_profile.fixedZone){RefreshGrowth();if(!InitializeStarterGear())return false;}
+ if(m_profile.fixedZone){RefreshGrowth();if(!m_zoneKitReady||!InitializeStarterGear())return false;}
  me->UpdateSkillsToMaxSkillsForLevel();if(!me->SaveToDB(true,false,true)){m_activity="seed_commit_failed";return false;}m_profile.initialize=false;
  if(m_profile.initializedCallback)m_profile.initializedCallback();
  return true;
@@ -514,6 +528,7 @@ void WorldBotAI::CompleteWorldLogin(){
  m_initialized=true;
  if(!Bootstrap()){if(botEntry)botEntry->requestRemoval=true;return;}
  RefreshGrowth();
+ if(m_profile.fixedZone&&(!m_zoneKitReady||!InitializeStarterGear(true))){me->SaveToDB();botEntry->requestRemoval=true;return;}
  if(m_profile.specId || m_profile.gearId){
   auto const& specs=sObjectMgr.GetPlayerPremadeSpecTemplates();auto const& gears=sObjectMgr.GetPlayerPremadeGearTemplates();
   auto spec=specs.find(m_profile.specId);auto gear=gears.find(m_profile.gearId);
@@ -652,8 +667,63 @@ void WorldBotAI::HandleWorldPacket(WorldPacket const* packet){
  // Never call the inherited trade-complete autoequipper: it destroys old gear.
  CombatBotBaseAI::OnPacketReceived(packet);
 }
+bool WorldBotAI::SeedZoneClassKit(){
+ if(!m_profile.fixedZone)return false;
+ auto* cls=sChrClassesStore.LookupEntry(me->GetClass());if(!cls)return false;
+ // Unspawned debug templates include neutral "World Portal" trainers that
+ // expose both factions' teleports. They are not legitimate class-kit sources.
+ static auto const spawned=[](){std::set<uint32> entries;auto collect=[&](CreatureDataPair const& spawn){for(uint32 id:spawn.second.creature_id)if(id)entries.insert(id);return false;};sObjectMgr.DoCreatureData(collect);return entries;}();
+ std::map<uint32,TrainerSpell> lessons;
+ for(auto const& entry:sObjectMgr.GetCreatureInfoMap()){
+  auto const* npc=entry.second.get();
+  if(!spawned.count(entry.first)||!npc||npc->trainer_type!=TRAINER_TYPE_CLASS||npc->trainer_class!=me->GetClass())continue;
+  auto* faction=sObjectMgr.GetFactionTemplateEntry(npc->faction);
+  if(!faction||WorldObject::GetFactionReactionTo(faction,me)<REP_NEUTRAL)continue;
+  for(auto* data:{sObjectMgr.GetNpcTrainerSpells(entry.first),sObjectMgr.GetNpcTrainerTemplateSpells(npc->trainer_id)})if(data)
+   for(auto const& row:data->spellList)lessons.emplace(row.first,row.second);
+ }
+ unsigned candidates=0,granted=0;bool failed=false,settled=false;
+ for(unsigned pass=0;pass<64;++pass){unsigned changed=0;candidates=0;
+  for(auto const& entry:lessons){auto const& lesson=entry.second;
+   auto* wrapper=sSpellMgr.GetSpellEntry(lesson.spell);
+   auto* spell=wrapper&&wrapper->Effect[0]==SPELL_EFFECT_LEARN_SPELL?sSpellMgr.GetSpellEntry(wrapper->EffectTriggerSpell[0]):nullptr;
+   if(!spell||!spell->spellLevel||spell->spellLevel>me->GetLevel()||spell->SpellFamilyName!=cls->spellfamily||!me->IsSpellFitByClassAndRace(spell->Id)||GetTalentSpellCost(sSpellMgr.GetFirstSpellInChain(spell->Id))||spell->HasEffect(SPELL_EFFECT_LEARN_SPELL)||spell->HasEffect(SPELL_EFFECT_LEARN_PET_SPELL)||spell->HasEffect(SPELL_EFFECT_SKILL)||!SpellMgr::IsSpellValid(spell,me,false))continue;
+   ++candidates;
+   if(me->GetTrainerSpellState(&lesson)!=TRAINER_SPELL_GREEN)continue;
+   me->LearnSpell(spell->Id,false);
+   if(me->HasSpell(spell->Id)){++changed;++granted;}else failed=true;
+  }
+  if(!changed){settled=true;break;}
+ }
+ // Explicit minimum combat kit avoids reporting complete from a merely nonempty trainer table.
+ uint32 basic=me->GetClass()==CLASS_WARRIOR?78:me->GetClass()==CLASS_ROGUE?1752:me->GetClass()==CLASS_PRIEST?585:me->GetClass()==CLASS_MAGE?133:me->GetClass()==CLASS_WARLOCK?686:0;
+ bool ready=candidates&&!failed&&settled&&basic&&me->HasSpell(basic);
+ m_zoneKitLevel=me->GetLevel();m_zoneKitGranted+=granted;
+ sLog.Out(LOG_BASIC,ready?LOG_LVL_BASIC:LOG_LVL_ERROR,"[WorldBotClassKit] guid=%u class=%u level=%u initialization_grants=%u candidates=%u ready=%u",me->GetGUIDLow(),me->GetClass(),me->GetLevel(),granted,candidates,ready);
+ return ready;
+}
+bool WorldBotAI::ZoneServiceCooling() const{
+ return m_profile.fixedZone&&m_zoneServiceUntil&&int32(WorldTimer::getMSTime()-m_zoneServiceUntil)<0;
+}
+void WorldBotAI::UpdateZoneServiceBudget(){
+ if(!m_profile.fixedZone)return;
+ bool need=m_needsVendor||m_needsTrainer;
+ if(!need||me->IsInCombat()||me->m_duel||!me->IsAlive()||me->HasUnitState(UNIT_STATE_NO_FREE_MOVE)||me->IsNonMeleeSpellCasted()){m_zoneServiceSince=0;return;}
+ if(ZoneServiceCooling())return;
+ uint32 now=WorldTimer::getMSTime();WorldBotRouteRecovery::Point position{{me->GetPositionX(),me->GetPositionY(),me->GetPositionZ()}};
+ if(!m_zoneServiceSince||m_zoneServiceMap!=me->GetMapId()||WorldBotRouteRecovery::Changed(m_zoneServicePosition,position,3.f)){m_zoneServiceSince=now;m_zoneServiceMap=me->GetMapId();m_zoneServicePosition=position;return;}
+ if(uint32(now-m_zoneServiceSince)<60000)return;
+ m_zoneServiceUntil=now+60000;m_zoneServiceSince=0;ClearServiceDestination();m_navGoalValid=false;
+ sLog.Out(LOG_BASIC,LOG_LVL_BASIC,"[WorldBotZoneService] guid=%u no_progress_60s cooldown_60s vendor=%u trainer=%u",me->GetGUIDLow(),m_needsVendor,m_needsTrainer);
+}
 void WorldBotAI::RefreshGrowth(){
- if(m_knownLevel==me->GetLevel())return;
+ if(m_knownLevel==me->GetLevel()){
+  if(m_profile.fixedZone&&!m_zoneKitReady&&(!m_zoneKitRetryAt||int32(WorldTimer::getMSTime()-m_zoneKitRetryAt)>=0)){
+   m_zoneKitRetryAt=WorldTimer::getMSTime()+60000;m_zoneKitReady=SeedZoneClassKit();m_needsTrainer=!m_zoneKitReady;
+   if(m_zoneKitReady){ResetSpellData();PopulateSpellData();}
+  }
+  return;
+ }
  m_knownLevel=me->GetLevel();m_needsTrainer=true;me->InitTalentForLevel();
  // Only class skill-line spells and their current ranks; exclude pet abilities,
  // talents, professions and explicit teaching records.
@@ -679,6 +749,7 @@ void WorldBotAI::RefreshGrowth(){
   }
   if(before==me->GetFreeTalentPoints())break;
  }
+ if(m_profile.fixedZone){m_zoneKitRetryAt=WorldTimer::getMSTime()+60000;m_zoneKitReady=SeedZoneClassKit();m_needsTrainer=!m_zoneKitReady;}
  LearnArmorProficiencies();ResetSpellData();PopulateSpellData();AddAllSpellReagents();if(!m_profile.gearId)SummonPetIfNeeded();
 }
 Item* WorldBotAI::StackHearth(){
@@ -703,7 +774,7 @@ bool WorldBotAI::ServiceNearby(){
     return true;
    }
   }
-  if(!npc->IsFriendlyTo(me))continue;
+  if(m_profile.fixedZone?npc->IsHostileTo(me):!npc->IsFriendlyTo(me))continue;
   // Fixed practice kits use this pass only for actual nearby ration purchases;
   // never divert a supply journey to unrelated training or shop upgrades.
   if(m_profile.gearId)continue;
@@ -719,17 +790,17 @@ bool WorldBotAI::ServiceNearby(){
    uint8 slot=me->FindEquipSlot(item,NULL_SLOT,true);if(slot==NULL_SLOT)continue;Item* current=me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);
    if(!current || item->ItemLevel>current->GetProto()->ItemLevel){purchase=item->ItemId;break;}
   }
-  if(trainer&&!train)m_needsTrainer=false;
+  if(trainer&&!train&&(!m_profile.fixedZone||m_zoneKitReady))m_needsTrainer=false;
   if(!train&&!(vendor&&junk)&&!purchase)continue;
   if(!me->IsWithinDistInMap(npc,INTERACTION_DISTANCE)){
    if(m_hasService&&npc->GetEntry()!=m_serviceEntry)continue;
    m_activity="service_travel";Navigate(m_hasService?m_serviceX:npc->GetPositionX(),m_hasService?m_serviceY:npc->GetPositionY(),m_hasService?m_serviceZ:npc->GetPositionZ());return true;
   }
-  if(trainer && npc->IsTrainerOf(me,false)){
+  if(trainer && npc->IsTrainerOf(me,false) && (!m_profile.fixedZone||me->GetNPCIfCanInteractWith(npc->GetObjectGuid(),UNIT_NPC_FLAG_TRAINER))){
    for(TrainerSpellData const* data:{npc->GetTrainerSpells(),npc->GetTrainerTemplateSpells()})if(data)for(auto const& row:data->spellList)if(me->GetTrainerSpellState(&row.second)==TRAINER_SPELL_GREEN){
     WorldPackets::Npc::TrainerBuySpell buy;buy.guid=npc->GetObjectGuid();buy.spellId=row.first;me->GetSession()->HandleTrainerBuySpellOpcode(buy);
    }
-   ResetSpellData();PopulateSpellData();
+   ResetSpellData();PopulateSpellData();if(m_profile.fixedZone)m_zoneKitRetryAt=0;
   }
   if(purchase && me->BuyItemFromVendor(npc->GetObjectGuid(),purchase,1,NULL_BAG,NULL_SLOT)){m_activity="bought_level_gear";return true;}
   if(vendor){
@@ -781,6 +852,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  if(m_tick<750)return;
  m_tick=0;
  if(me->IsBeingTeleported())return;
+ UpdateZoneServiceBudget();
  if(TryRouteHearth())return;
  if(me->m_duel&&!me->m_duel->startTime){if(me->m_duel->startTimer)PrepareDuel();WorldBotModes::Update(*this,diff);return;}
  if(WorldBotModes::Update(*this,diff))return;
@@ -846,7 +918,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
  for(uint8 slot=INVENTORY_SLOT_ITEM_START;slot<INVENTORY_SLOT_ITEM_END;++slot)if(!me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot))++free;
  for(uint8 slot=INVENTORY_SLOT_BAG_START;slot<INVENTORY_SLOT_BAG_END;++slot)if(Bag* bag=dynamic_cast<Bag*>(me->GetItemByPos(INVENTORY_SLOT_BAG_0,slot)))free+=bag->GetFreeSlots();
  m_needsVendor=free<4;
- if(free<4){
+ if(free<4&&!ZoneServiceCooling()){
   if(ServiceNearby())return;
   SpellEntry const* hearth=sSpellMgr.GetSpellEntry(8690);
   if(m_hasService && m_serviceMap==me->GetMapId() && me->GetHomeBindMap()==m_serviceMap && std::hypot(me->GetHomeBindLocation().x-m_serviceX,me->GetHomeBindLocation().y-m_serviceY)<500 && me->GetDistance(m_serviceX,m_serviceY,m_serviceZ)>1000 && hearth && me->IsSpellReady(hearth)){
@@ -855,7 +927,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
   if(m_hasService && me->GetMapId()==m_serviceMap){m_activity="vendor_travel";Navigate(m_serviceX,m_serviceY,m_serviceZ);return;}
   m_activity="inventory_full_needs_vendor_route";return;
  }
- if(LootNearby())return;
+ if((!m_profile.fixedZone||free>=4)&&LootNearby())return;
  if(me->GetVictim()&&!me->GetVictim()->IsAlive())me->AttackStop();
  if(me->GetLevel()==60&&m_profile.gearId){
   if(NativePracticeBuff()){m_activity="native_practice_buff";return;}
@@ -869,7 +941,7 @@ void WorldBotAI::UpdateWorld(uint32 diff){
   if(!old||proto->ItemLevel>old->GetProto()->ItemLevel){WorldPackets::Item::AutoEquipItem equip;equip.srcbag=INVENTORY_SLOT_BAG_0;equip.srcslot=slot;me->GetSession()->HandleAutoEquipItemOpcode(equip);m_activity="equip_upgrade_preserving_old_item";return;}
  }
 
- if(!cityDuel && (m_service>=30000 || m_needsTrainer)){m_service=0;if(ServiceNearby())return;}
+ if(!cityDuel && !ZoneServiceCooling() && (m_service>=30000 || m_needsTrainer)){m_service=0;if(ServiceNearby())return;}
  if(!cityDuel && NeedsService()){
   if(!m_hasService){m_activity="needs_service_destination";return;}
   if(me->GetMapId()!=m_serviceMap){m_activity="blocked_cross_map_service";return;}

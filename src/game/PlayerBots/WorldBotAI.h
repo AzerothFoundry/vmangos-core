@@ -56,7 +56,11 @@ public:
  bool NeedsPracticeSupplies() const;
  bool ApplyIdlePreset(WorldBotProfile const& desired);
  bool PresetMigrationPending() const{return m_profile.presetInitialize;}
- bool NeedsService() const{return m_needsVendor||m_needsTrainer||NeedsPracticeSupplies();}
+ bool ZoneServiceCooling() const;
+ bool ZoneKitReady() const{return m_zoneKitReady;}
+ uint32 ZoneKitLevel() const{return m_zoneKitLevel;}
+ uint32 ZoneKitGranted() const{return m_zoneKitGranted;}
+ bool NeedsService() const{return (m_profile.fixedZone&&!m_zoneKitReady)||((m_needsVendor||m_needsTrainer||NeedsPracticeSupplies())&&!ZoneServiceCooling());}
  bool NeedsVendor() const{return m_needsVendor;}
  bool NeedsTrainer() const{return m_needsTrainer;}
  void SetServiceDestination(uint32 map,float x,float y,float z,uint32 entry=0){if(!m_hasService||entry!=m_serviceEntry||map!=m_serviceMap||WorldBotRouteRecovery::Changed({{x,y,z}},{{m_serviceX,m_serviceY,m_serviceZ}},1))m_routeStall.Clear();m_serviceEntry=entry;m_serviceMap=map;m_serviceX=x;m_serviceY=y;m_serviceZ=z;m_hasService=true;}
@@ -96,13 +100,16 @@ private:
  std::string m_routeRecoveryReason="idle";
  bool Navigate(float x,float y,float z);
  bool Bootstrap();
- bool InitializeStarterGear();  void RefreshGrowth(); bool ServiceNearby(); bool LootNearby();
+ bool InitializeStarterGear(bool repairOnly=false);
+ bool SeedZoneClassKit();
+ void UpdateZoneServiceBudget();  void RefreshGrowth(); bool ServiceNearby(); bool LootNearby();
  mutable BattleBotPolicyRuntime::State m_pvpPolicy;
  bool m_externalScope=false,m_externalDuel=false;uint32 m_fastElapsed=0;
  uint32 m_navRetryAt=0,m_navProgressAt=0;float m_navProgressX=0,m_navProgressY=0,m_navProgressZ=0;
  bool m_navGoalValid=false;float m_navX=0,m_navY=0,m_navZ=0;
  WorldBotNavDiagnostic m_navDiagnostic;WorldBotServiceObservation m_serviceObservation;uint32 m_serviceEntry=0;
  bool m_needsVendor=false,m_needsTrainer=true,m_hasService=false;uint32 m_serviceMap=0;float m_serviceX=0,m_serviceY=0,m_serviceZ=0;
+ uint32 m_zoneKitLevel=0,m_zoneKitGranted=0,m_zoneKitRetryAt=0,m_zoneServiceSince=0,m_zoneServiceUntil=0;bool m_zoneKitReady=false;uint32 m_zoneServiceMap=0;WorldBotRouteRecovery::Point m_zoneServicePosition{};
  WorldBotProfile m_profile; uint32 m_tick=0,m_save=0,m_service=0,m_roam=0,m_patrolDelay=8000;uint8 m_knownLevel=0;
  std::string m_activity="loading";ObjectGuid m_looting;
 };
