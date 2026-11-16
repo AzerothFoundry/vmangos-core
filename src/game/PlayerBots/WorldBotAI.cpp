@@ -82,7 +82,8 @@ bool ProtectedWorldPvp(Player* p){
 }
 std::string WorldBotAI::WorldPvpFlavorReport() const {
  auto const& c=WorldPvpSettings();
- return std::string("worldPvp enabled=")+(c.enabled?"1":"0")+" config_cache=world_1s valid="+(c.valid?"1":"0")+" intervalMs="+std::to_string(c.intervalMs)+" chance="+std::to_string(c.chance)+" checks="+std::to_string(m_worldPvpClock.checks)+" rolls="+std::to_string(m_worldPvpClock.rolls)+" initiatedTarget="+std::to_string(m_voluntaryPvpTarget.GetRawValue())+" returning="+(m_voluntaryPvpReturning?"1":"0");
+ auto* area=me?AreaEntry::GetById(me->GetAreaId()):nullptr;auto* zone=me?AreaEntry::GetById(me->GetZoneId()):nullptr;
+ return std::string("worldPvp enabled=")+(c.enabled?"1":"0")+" config_cache=world_1s valid="+(c.valid?"1":"0")+" intervalMs="+std::to_string(c.intervalMs)+" chance="+std::to_string(c.chance)+" checks="+std::to_string(m_worldPvpClock.checks)+" rolls="+std::to_string(m_worldPvpClock.rolls)+" initiatedTarget="+std::to_string(m_voluntaryPvpTarget.GetRawValue())+" returning="+(m_voluntaryPvpReturning?"1":"0")+" map="+std::to_string(me?me->GetMapId():0)+" zone="+std::to_string(me?me->GetZoneId():0)+" area="+std::to_string(me?me->GetAreaId():0)+" pvp="+std::to_string(me&&me->IsPvP())+" immune="+std::to_string(me&&me->IsTotalImmune())+" protected="+std::to_string(ProtectedWorldPvp(me))+" service="+std::to_string(NeedsService()||m_hasService)+" victim="+std::to_string(me&&me->GetVictim()!=nullptr)+" gates="+std::to_string(m_worldPvpGates.busy)+","+std::to_string(m_worldPvpGates.own)+","+std::to_string(m_worldPvpGates.pvp)+","+std::to_string(m_worldPvpGates.target)+","+std::to_string(m_worldPvpGates.lawful)+","+std::to_string(m_worldPvpGates.protectedTarget)+","+std::to_string(m_worldPvpGates.visibility)+","+std::to_string(m_worldPvpGates.los)+","+std::to_string(m_worldPvpGates.levelHealth)+","+std::to_string(m_worldPvpGates.accepted);
 }
 bool WorldBotAI::MaybeStartWorldPvp(){
  auto const& c=WorldPvpSettings();WorldPvpFlavor::Readiness r;
@@ -94,14 +95,15 @@ bool WorldBotAI::MaybeStartWorldPvp(){
  me->UpdatePvP(true); // Legitimate self opt-in only; native five-minute timer remains authoritative.
  std::list<Player*> nearby;me->GetAlivePlayerListInRange(me,nearby,c.radius);std::vector<Player*> candidates;
  for(Player* p:nearby){
-  if(p==me||!p->IsInWorld()||p->GetMap()!=me->GetMap()||p->InBattleGround()||p->GetMap()->IsDungeon()||p->GetTransport()||p->IsTaxiFlying()||p->m_duel||p->IsInCombat()||p->GetVictim()||p->IsNonMeleeSpellCasted()||(p->GetGroup()&&p->GetGroup()->GetMembersCount()>1))continue;
-  bool protectedTarget=ProtectedWorldPvp(p);
+  if(p==me){++m_worldPvpGates.own;continue;} if(!p->IsInWorld()||p->GetMap()!=me->GetMap()||p->InBattleGround()||p->GetMap()->IsDungeon()||p->GetTransport()||p->IsTaxiFlying()||p->m_duel||p->IsInCombat()||p->GetVictim()||p->IsNonMeleeSpellCasted()||(p->GetGroup()&&p->GetGroup()->GetMembersCount()>1)){++m_worldPvpGates.busy;continue;}
+  if(!p->IsPvP()){++m_worldPvpGates.pvp;continue;}
+  bool protectedTarget=ProtectedWorldPvp(p);if(protectedTarget)++m_worldPvpGates.protectedTarget;
   if(p->IsBot()){
    auto* bot=p->AI()?dynamic_cast<WorldBotAI*>(p->AI()):nullptr;
    if(!bot||!bot->AllowsPersistentSave()||WorldBotModes::Detect(p)!=WorldBotModes::Mode::World||bot->NeedsService()||bot->m_hasService)continue;
   }
-  bool lawful=me->IsPvP()&&p->IsPvP()&&me->IsValidAttackTarget(p)&&!p->IsTotalImmune()&&p->IsVisibleForOrDetect(me,me,false)&&me->IsWithinLOSInMap(p);
-  if(WorldPvpFlavor::Target(c,me->GetLevel(),p->GetLevel(),p->GetHealthPercent(),me->GetDistance(p),lawful,protectedTarget))candidates.push_back(p);
+  bool lawful=me->IsPvP()&&me->IsValidAttackTarget(p)&&!p->IsTotalImmune()&&p->IsVisibleForOrDetect(me,me,false)&&me->IsWithinLOSInMap(p);if(!p->IsVisibleForOrDetect(me,me,false)){++m_worldPvpGates.visibility;continue;}if(!me->IsWithinLOSInMap(p)){++m_worldPvpGates.los;continue;}
+  if(!lawful){++m_worldPvpGates.lawful;continue;}if(!WorldPvpFlavor::Target(c,me->GetLevel(),p->GetLevel(),p->GetHealthPercent(),me->GetDistance(p),true,protectedTarget)){++m_worldPvpGates.levelHealth;continue;}++m_worldPvpGates.accepted;candidates.push_back(p);
  }
  std::sort(candidates.begin(),candidates.end(),[this](Player* a,Player* b){float da=me->GetDistance(a),db=me->GetDistance(b);return da==db?a->GetGUID()<b->GetGUID():da<db;});
  if(candidates.empty())return false;

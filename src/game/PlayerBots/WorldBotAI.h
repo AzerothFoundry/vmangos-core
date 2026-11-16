@@ -83,6 +83,7 @@ private:
  WorldBotPKTaskState m_pkTask;
  bool MaybeStartWorldPvp();bool MaintainWorldPvp(uint32 diff);void CancelWorldPvpOwnedActions();
  WorldPvpFlavor::Clock m_worldPvpClock;
+ struct WorldPvpGateCounts{uint32 busy=0,own=0,pvp=0,target=0,lawful=0,protectedTarget=0,visibility=0,los=0,levelHealth=0,accepted=0;};WorldPvpGateCounts m_worldPvpGates;
  ObjectGuid m_voluntaryPvpTarget;uint32 m_voluntaryPvpAt=0,m_voluntaryPvpMap=0,m_worldPvpMaintenance=0;
  float m_voluntaryPvpX=0,m_voluntaryPvpY=0,m_voluntaryPvpZ=0;bool m_voluntaryPvpReturning=false;
  Item* StackHearth();
