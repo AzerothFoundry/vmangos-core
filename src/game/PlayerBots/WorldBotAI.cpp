@@ -667,6 +667,19 @@ void WorldBotAI::HandleWorldPacket(WorldPacket const* packet){
  // Never call the inherited trade-complete autoequipper: it destroys old gear.
  CombatBotBaseAI::OnPacketReceived(packet);
 }
+namespace {
+bool ZonePlayerClassAbility(uint32 spell){
+ auto bounds=sSpellMgr.GetSkillLineAbilityMapBoundsBySpellId(spell);
+ if(bounds.first==bounds.second)return false;
+ for(auto row=bounds.first;row!=bounds.second;++row){
+  uint32 skill=row->second->skillId;
+  if(skill==SKILL_PET_TALENTS||IsProfessionSkill(skill))return false;
+  for(uint32 id=0;id<sCreatureFamilyStore.GetNumRows();++id)if(auto* family=sCreatureFamilyStore.LookupEntry(id))
+   if((family->skillLine[0]&&skill==family->skillLine[0])||(family->skillLine[1]&&skill==family->skillLine[1]))return false;
+ }
+ return true;
+}
+}
 bool WorldBotAI::SeedZoneClassKit(){
  if(!m_profile.fixedZone)return false;
  auto* cls=sChrClassesStore.LookupEntry(me->GetClass());if(!cls)return false;
@@ -687,7 +700,7 @@ bool WorldBotAI::SeedZoneClassKit(){
   for(auto const& entry:lessons){auto const& lesson=entry.second;
    auto* wrapper=sSpellMgr.GetSpellEntry(lesson.spell);
    auto* spell=wrapper&&wrapper->Effect[0]==SPELL_EFFECT_LEARN_SPELL?sSpellMgr.GetSpellEntry(wrapper->EffectTriggerSpell[0]):nullptr;
-   if(!spell||!spell->spellLevel||spell->spellLevel>me->GetLevel()||spell->SpellFamilyName!=cls->spellfamily||!me->IsSpellFitByClassAndRace(spell->Id)||GetTalentSpellCost(sSpellMgr.GetFirstSpellInChain(spell->Id))||spell->HasEffect(SPELL_EFFECT_LEARN_SPELL)||spell->HasEffect(SPELL_EFFECT_LEARN_PET_SPELL)||spell->HasEffect(SPELL_EFFECT_SKILL)||!SpellMgr::IsSpellValid(spell,me,false))continue;
+   if(!spell||!spell->spellLevel||spell->spellLevel>me->GetLevel()||spell->SpellFamilyName!=cls->spellfamily||!me->IsSpellFitByClassAndRace(spell->Id)||!ZonePlayerClassAbility(spell->Id)||GetTalentSpellCost(sSpellMgr.GetFirstSpellInChain(spell->Id))||spell->HasEffect(SPELL_EFFECT_LEARN_SPELL)||spell->HasEffect(SPELL_EFFECT_LEARN_PET_SPELL)||spell->HasEffect(SPELL_EFFECT_SKILL)||!SpellMgr::IsSpellValid(spell,me,false))continue;
    ++candidates;
    if(me->GetTrainerSpellState(&lesson)!=TRAINER_SPELL_GREEN)continue;
    me->LearnSpell(spell->Id,false);
