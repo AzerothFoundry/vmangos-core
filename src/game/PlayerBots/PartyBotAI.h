@@ -24,6 +24,8 @@
 #include <map>
 #include <utility>
 
+class Spell;
+
 class PartyBotAI : public CombatBotBaseAI
 {
 public:
@@ -74,6 +76,8 @@ public:
     bool BuffRaidBlessings();
     void ConfigureRaidSupport();
     bool PartyEngaged() const;
+    Unit* ResolveLiveSpellTarget(Spell const* spell) const;
+    bool CancelMissingSpellTarget(CurrentSpellTypes slot);
     bool TryRegroupWithTank();
     void UpdatePartyTotems(bool engaged);
     bool SummonPartyTotems();

@@ -70,6 +70,25 @@ enum PartyBotSpells
 #define PB_MIN_FOLLOW_ANGLE 0.0f
 #define PB_MAX_FOLLOW_ANGLE 6.0f
 
+// SpellCastTargets caches a Unit* between spell updates. Native despawn can
+// remove that unit before this AI pass. Only its stable GUID may cross updates.
+Unit* PartyBotAI::ResolveLiveSpellTarget(Spell const* spell) const
+{
+    if(!spell || !me || !me->IsInWorld())return nullptr;
+    ObjectGuid const guid=spell->m_targets.getUnitTargetGuid();
+    if(guid.IsEmpty())return nullptr;
+    Unit* target=guid==me->GetObjectGuid()?me:me->GetMap()->GetUnit(guid);
+    return target && target->IsInWorld() && target->GetMap()==me->GetMap()?target:nullptr;
+}
+
+bool PartyBotAI::CancelMissingSpellTarget(CurrentSpellTypes slot)
+{
+    Spell* spell=me->GetCurrentSpell(slot);
+    if(!spell || spell->m_targets.getUnitTargetGuid().IsEmpty() || ResolveLiveSpellTarget(spell))return false;
+    me->InterruptSpell(slot,true);
+    return true;
+}
+
 bool PartyBotAI::OnSessionLoaded(PlayerBotEntry* entry, WorldSession* sess)
 {
     if (!m_race && !m_class)
@@ -554,7 +573,8 @@ bool GuardAoe(PartyBotAI& ai){
   if(!channel)continue;
   float location[3];float const* ground=nullptr;
   if(cast->m_targets.m_targetMask&TARGET_FLAG_DEST_LOCATION){cast->m_targets.getDestination(location[0],location[1],location[2]);ground=location;}
-  Unit* center=cast->m_targets.getUnitTarget();if(!center)center=ai.me->GetVictim();if(!center)center=ai.me;
+  if(ai.CancelMissingSpellTarget(slot))return true;
+  Unit* center=ai.ResolveLiveSpellTarget(cast);if(!center)center=ai.me->GetVictim();if(!center)center=ai.me;
   if(!AreaSafe(ai,center,spell,0,ground)){ai.me->InterruptSpell(slot,true);return true;}
  }
  return false;
@@ -1466,7 +1486,8 @@ void PartyBotAI::UpdateAI(uint32 const diff)
             if(Spell* current=me->GetCurrentSpell(slot))
                 if(BotDamagePolicy::IsDamage(current->m_spellInfo))
                 {
-                    Unit* target=current->m_targets.getUnitTarget();
+                    if(CancelMissingSpellTarget(slot)){decide("spell_target_removed");continue;}
+                    Unit* target=ResolveLiveSpellTarget(current);
                     if(!target)target=me->GetVictim();
                     bool areaAllowed=true;
                     if(current->m_spellInfo->IsAreaOfEffectSpell())
@@ -1510,11 +1531,12 @@ void PartyBotAI::UpdateAI(uint32 const diff)
 
     if (Spell* pCurrentSpell = me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
     {
+        if(CancelMissingSpellTarget(CURRENT_GENERIC_SPELL)){decide("spell_target_removed");return;}
         // Interrupt pre casted heals if target is not injured.
         if (pCurrentSpell->getState() == SPELL_STATE_PREPARING &&
             pCurrentSpell->m_spellInfo->IsHealSpell())
         {
-            if (Unit* pTarget = pCurrentSpell->m_targets.getUnitTarget())
+            if (Unit* pTarget = ResolveLiveSpellTarget(pCurrentSpell))
             {
                 if (pTarget->GetHealth() == pTarget->GetMaxHealth())
                 {
