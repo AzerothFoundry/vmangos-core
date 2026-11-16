@@ -110,6 +110,7 @@ public:
     void UpdateOutOfCombatAI_Priest() final;
     void UpdateInCombatAI_Warlock() final;
     void UpdateOutOfCombatAI_Warlock() final;
+    bool PrioritizeTankSunder(Unit* target);
     void UpdateInCombatAI_Warrior() final;
     void UpdateOutOfCombatAI_Warrior() final;
     void UpdateInCombatAI_Rogue() final;
