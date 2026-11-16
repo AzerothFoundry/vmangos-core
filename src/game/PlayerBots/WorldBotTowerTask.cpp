@@ -1,4 +1,5 @@
 #include "WorldBotTowerTask.h"
+#include "TowerGraveRecoveryPolicy.h"
 #include "WorldBotTowerPolicy.h"
 #include "BotMountPolicy.h"
 #include "WorldBotCorpsePolicy.h"
@@ -37,7 +38,7 @@
 using TowerJson=nlohmann::json;
 namespace {
 struct Squad {std::string id;std::vector<uint32> members;uint32 objective=0,until=0,wipeAt=0,selections=0,reclaims=0,regroupAt=0,gatherAt=0;bool patrol=false;std::string phase="gather";};
-struct Actor {uint32 tick=0,mountAt=0,buffAt=0,legAt=0,legTower=0,corpseLegAt=0,corpseGuid=0,corpseQueryAt=0;float corpseLegX=0,corpseLegY=0,corpseLegZ=0;float legX=0,legY=0,legZ=0;int corpseType=-1,corpseDefaultType=-1;float corpseLength=0,corpseDefaultLength=0;std::string phase="loading";};
+struct Actor {TowerGraveRecoveryPolicy::State recovery;std::string recoveryReason="idle";uint32 tick=0,mountAt=0,buffAt=0,legAt=0,legTower=0,corpseLegAt=0,corpseGuid=0,corpseQueryAt=0;float corpseLegX=0,corpseLegY=0,corpseLegZ=0;float legX=0,legY=0,legZ=0;int corpseType=-1,corpseDefaultType=-1;float corpseLength=0,corpseDefaultLength=0;std::string phase="loading";};
 std::recursive_mutex mutex;std::vector<Squad> squads;std::map<uint32,Actor> actors;uint32 statusAt=0;bool loaded=false;std::string loadError;
 void Load(){if(loaded)return;loaded=true;try{
  std::ifstream in(sConfig.GetStringDefault("WorldBotTower.File","/workspace/vmangos/_install/etc/world-bot-towers.json"));TowerJson config;in>>config;
@@ -123,7 +124,7 @@ bool NativeTravelLeg(Player* player,float& x,float& y,float& z){
 void Status(uint32 now){if(statusAt&&uint32(now-statusAt)<2000)return;statusAt=now;
  TowerJson out={{"schema_version",1},{"at",time(nullptr)},{"error",loadError},{"groups",TowerJson::array()}};
  for(auto const& s:squads){TowerJson row={{"id",s.id},{"objective_guid",s.objective},{"phase",s.phase},{"patrol",s.patrol},{"selections",s.selections},{"reclaims",s.reclaims},{"gatherAt",s.gatherAt},{"wipeAt",s.wipeAt},{"members",TowerJson::array()}};
- for(auto id:s.members){TowerJson a={{"guid",id},{"phase",actors[id].phase},{"corpse_type",actors[id].corpseType},{"corpse_default_type",actors[id].corpseDefaultType},{"corpse_length",actors[id].corpseLength},{"corpse_default_length",actors[id].corpseDefaultLength}};if(auto p=Find(id)){a["name"]=p->GetName();a["online"]=p->IsInWorld();a["alive"]=p->IsAlive();a["map"]=p->GetMapId();a["x"]=p->GetPositionX();a["y"]=p->GetPositionY();a["z"]=p->GetPositionZ();a["hp"]=p->GetHealthPercent();a["mana"]=p->GetPowerPercent(POWER_MANA);a["combat"]=p->IsInCombat();a["moving"]=p->IsMoving();a["capture_eligible"]=p->IsOutdoorPvPActive();a["ghost"]=p->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST);a["pvp_desired"]=p->IsPvPDesired();a["motion"]=uint32(p->GetMotionMaster()->GetCurrentMovementGeneratorType());a["mounted"]=p->IsMounted();if(auto ai=dynamic_cast<WorldBotAI*>(p->AI())){a["role"]=uint32(ai->GetRole());a["preset_verified"]=ai->PresetVerified();a["nav_type"]=ai->NavDiagnostic().type;a["nav_points"]=ai->NavDiagnostic().points;}a["group"]=p->GetGroup()?p->GetGroup()->GetLeaderGuid().GetCounter():0;}row["members"].push_back(a);}out["groups"].push_back(row);}
+ for(auto id:s.members){TowerJson a={{"guid",id},{"phase",actors[id].phase},{"recovery_count",actors[id].recovery.recoveries},{"recovery_failures",actors[id].recovery.failures},{"recovery_reason",actors[id].recoveryReason},{"corpse_type",actors[id].corpseType},{"corpse_default_type",actors[id].corpseDefaultType},{"corpse_length",actors[id].corpseLength},{"corpse_default_length",actors[id].corpseDefaultLength}};if(auto p=Find(id)){a["name"]=p->GetName();a["online"]=p->IsInWorld();a["alive"]=p->IsAlive();a["map"]=p->GetMapId();a["x"]=p->GetPositionX();a["y"]=p->GetPositionY();a["z"]=p->GetPositionZ();a["hp"]=p->GetHealthPercent();a["mana"]=p->GetPowerPercent(POWER_MANA);a["combat"]=p->IsInCombat();a["moving"]=p->IsMoving();a["capture_eligible"]=p->IsOutdoorPvPActive();a["ghost"]=p->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST);a["pvp_desired"]=p->IsPvPDesired();a["motion"]=uint32(p->GetMotionMaster()->GetCurrentMovementGeneratorType());a["mounted"]=p->IsMounted();if(auto ai=dynamic_cast<WorldBotAI*>(p->AI())){a["role"]=uint32(ai->GetRole());a["preset_verified"]=ai->PresetVerified();a["nav_type"]=ai->NavDiagnostic().type;a["nav_points"]=ai->NavDiagnostic().points;}a["group"]=p->GetGroup()?p->GetGroup()->GetLeaderGuid().GetCounter():0;}row["members"].push_back(a);}out["groups"].push_back(row);}
  auto* outdoor=dynamic_cast<OutdoorPvP*>(sZoneScriptMgr.GetZoneScript(139));out["towers"]=TowerJson::array();if(outdoor)for(auto const& cp:outdoor->CapturePoints()){TowerJson t={{"guid",cp.first},{"value",cp.second->CaptureValue()},{"maximum",cp.second->CaptureMaximum()},{"alliance_active",cp.second->CaptureActive(0)},{"horde_active",cp.second->CaptureActive(1)}};if(auto go=cp.second->CaptureObject()){t["entry"]=go->GetEntry();t["x"]=go->GetPositionX();t["y"]=go->GetPositionY();t["z"]=go->GetPositionZ();}out["towers"].push_back(t);}
  out["routes"]=TowerJson::array();for(auto const& row:goals)out["routes"].push_back({{"actor",row.first.first},{"tower",row.first.second},{"valid",row.second.valid},{"staged",row.second.staged},{"capture_x",row.second.captureX},{"capture_y",row.second.captureY},{"capture_z",row.second.captureZ},{"remaining_estimate",row.second.remaining},{"type",row.second.type},{"before_type",row.second.beforeType},{"default_filter_type",row.second.defaultFilterType},{"default_filter_points",row.second.defaultFilterPoints},{"default_filter_length",row.second.defaultFilterLength},{"grid_samples",row.second.gridSamples},{"start_x",row.second.startX},{"start_y",row.second.startY},{"start_z",row.second.startZ},{"end_x",row.second.endX},{"end_y",row.second.endY},{"end_z",row.second.endZ},{"points",row.second.points},{"length",row.second.length},{"x",row.second.x},{"y",row.second.y},{"z",row.second.z}});
  out["legs"]=TowerJson::array();for(auto const& row:legTraces)out["legs"].push_back({{"actor",row.first},{"global_type",row.second.globalType},{"local_type",row.second.localType},{"attempts",row.second.attempts},{"requested",row.second.requested},{"interpolated_z",row.second.interpolatedZ},{"projected_z",row.second.projectedZ},{"x",row.second.x},{"y",row.second.y},{"z",row.second.z},{"end_x",row.second.endX},{"end_y",row.second.endY},{"end_z",row.second.endZ}});
@@ -136,10 +137,10 @@ bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
  if(!sConfig.GetBoolDefault("WorldBotTower.Enabled",false))return pause("disabled");
  Squad* squad=nullptr;for(auto& s:squads)if(std::find(s.members.begin(),s.members.end(),p->GetGUIDLow())!=s.members.end())squad=&s;
  if(!squad)return pause("roster_missing");
- if(p->InBattleGround()||p->InBattleGroundQueue()||p->GetMap()->IsDungeon()||p->m_duel||p->GetTradeData()||p->GetGroupInvite()){actor.phase="external_activity";Status(now);return false;}
- if(p->GetGroup())for(auto const& member:p->GetGroup()->GetMemberSlots())if(std::find(squad->members.begin(),squad->members.end(),member.guid.GetCounter())==squad->members.end()){actor.phase="external_group";Status(now);return false;}
+ if(p->InBattleGround()||p->InBattleGroundQueue()||p->GetMap()->IsDungeon()||p->m_duel||p->GetTradeData()||p->GetGroupInvite()){actor.recovery.Reset();actor.phase="external_activity";Status(now);return false;}
+ if(p->GetGroup())for(auto const& member:p->GetGroup()->GetMemberSlots())if(std::find(squad->members.begin(),squad->members.end(),member.guid.GetCounter())==squad->members.end()){actor.recovery.Reset();actor.phase="external_group";Status(now);return false;}
  actor.tick+=diff;if(actor.tick<500)return true;actor.tick=0;
- if(p->IsBeingTeleported())return pause("teleport_wait");if(p->GetMapId()!=0)return pause("wrong_continent_no_teleport");
+ if(p->IsBeingTeleported()){actor.recovery.Reset();return pause("teleport_wait");}if(p->GetMapId()!=0)return pause("wrong_continent_no_teleport");
  std::vector<Player*> members;for(auto id:squad->members)if(auto member=Find(id))if(member->IsInWorld()&&member->GetMap()==p->GetMap())members.push_back(member);
  Player* primary=Find(squad->members.front());
  Player* leader=primary&&primary->IsInWorld()&&primary->GetMap()==p->GetMap()?primary:nullptr;
@@ -169,6 +170,33 @@ bool WorldBotTowerTask::Tick(WorldBotAI& ai,uint32 diff){
   if(safe&&p==leader)canonical->ChangeLeader(leader->GetObjectGuid());
  }
  ai.m_leaderGuid=leader->GetObjectGuid();p->SetPvPDesired(true);p->UpdatePvP(true);
+ // Recovery observes real failed native requests, not stationary capture/guard duties.
+ bool recoverySafe=p->IsAlive()&&!p->IsInCombat()&&!p->GetVictim()&&p->GetAttackers().empty()&&!p->IsNonMeleeSpellCasted()&&!p->HasUnitState(UNIT_STATE_NO_FREE_MOVE)&&!p->IsFalling()&&!p->IsInWater()&&!p->IsSwimming()&&!p->GetTransport()&&!p->IsTaxiFlying();
+ auto const& stall=ai.RouteStall();
+ bool failed=stall.tracking&&uint32(now-stall.lastFailure)<=5000&&ai.NavDiagnostic().type!=PATHFIND_NORMAL;
+ actor.recovery.Observe(now,recoverySafe,{{p->GetPositionX(),p->GetPositionY(),p->GetPositionZ()}},failed,stall.lastFailure);
+ if(actor.recovery.Due(now)){
+  actor.recovery.Attempt(now);
+  auto* grave=sObjectMgr.GetClosestGraveYard(p->GetPositionX(),p->GetPositionY(),p->GetPositionZ(),p->GetMapId(),p->GetTeam());
+  actor.recoveryReason="no_friendly_graveyard";
+  if(grave&&grave->map_id==p->GetMapId()){
+   p->GetMap()->ForceLoadGridsAroundPosition(grave->x,grave->y);
+   float floor=p->GetMap()->GetHeight(grave->x,grave->y,grave->z+.5f,true,3.f);
+   actor.recoveryReason="graveyard_floor_rejected";
+   if(std::isfinite(floor)&&std::fabs(floor-grave->z)<2.f&&!p->GetTerrain()->IsSwimmable(grave->x,grave->y,floor)&&sObjectMgr.GetClosestGraveYard(p->GetPositionX(),p->GetPositionY(),p->GetPositionZ(),p->GetMapId(),p->GetTeam())==grave){
+    float x=p->GetPositionX(),y=p->GetPositionY(),z=p->GetPositionZ();
+    // Near teleport keeps this map/instance and native HP, mana and death state.
+    if(p->NearTeleportTo(grave->x,grave->y,floor,p->GetOrientation())){
+     actor.recovery.Recovered(now);actor.recoveryReason="friendly_graveyard_recovered";
+     actor.legAt=actor.legTower=actor.corpseLegAt=0;ai.m_routeStall.Clear();ai.m_navGoalValid=false;
+     sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"[TowerGraveRecovery] guid=%u grave=%u count=%u from=%.3f,%.3f,%.3f to=%.3f,%.3f,%.3f",p->GetGUIDLow(),grave->ID,actor.recovery.recoveries,x,y,z,grave->x,grave->y,floor);
+     return pause("graveyard_recovered_replan");
+    }
+    actor.recoveryReason="native_teleport_refused";
+   }
+  }
+ }
+
  bool anyAlive=false,allCorpseReady=true;unsigned dead=0;for(auto member:members){if(member->IsAlive())anyAlive=true;else {++dead;auto corpse=member->GetCorpse();if(!member->HasFlag(PLAYER_FLAGS,PLAYER_FLAGS_GHOST)||!corpse||!corpse->IsWithinDistInMap(member,CORPSE_RECLAIM_RADIUS,true)||corpse->GetGhostTime()+member->GetCorpseReclaimDelay(corpse->GetType()==CORPSE_RESURRECTABLE_PVP)>time(nullptr))allCorpseReady=false;}}
  if(dead&&dead==members.size()&&!squad->wipeAt)squad->wipeAt=now;if(!dead)squad->wipeAt=0;
  if(p->IsDead()){
