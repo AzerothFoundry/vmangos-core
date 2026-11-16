@@ -3354,6 +3354,29 @@ void PartyBotAI::UpdateOutOfCombatAI_Warrior()
     }
 }
 
+bool PartyBotAI::PrioritizeTankSunder(Unit* target)
+{
+    auto* spell=m_spells.warrior.pSunderArmor;
+    if(!spell || !target || m_preventCasting || me->GetClass()!=CLASS_WARRIOR)return false;
+    auto* aura=target->GetSpellAuraHolder(spell->Id);
+    bool needed=!aura||WarriorTankPolicy::MaintainSunder(aura->GetStackAmount(),aura->GetAuraDuration());
+    bool owner=!RaidCoordination::Enabled(me)||RaidCoordination::AssignedTank(me,target)==me;
+    bool legal=owner&&target->IsInWorld()&&target->IsAlive()&&target->GetMap()==me->GetMap()&&target->GetTypeId()==TYPEID_UNIT&&!target->GetCharmerOrOwnerPlayerOrPlayerItself()&&target->GetVictim()==me&&IsValidHostileTarget(target)&&!target->HasBreakableByDamageCrowdControlAura()&&!target->IsImmuneToSpell(spell,false)&&me->CanReachWithMeleeAutoAttack(target)&&spell->IsTargetInRange(me,target)&&me->IsWithinLOSInMap(target)&&me->HasInArc(M_PI_F,target)&&spell->GetErrorAtShapeshiftedCast(me->GetShapeshiftForm())==SPELL_CAST_OK&&McBotTactics::AllowSpell(*this,target,spell)&&RaidCoordination::AllowDamage(*this,target,spell);
+    bool dangerous=me->GetHealthPercent()<50.f||target->IsNonMeleeSpellCasted(false,false,true);
+    auto action=WarriorTankPolicy::PrioritizeSunder(needed,legal,dangerous,me->IsSpellReady(spell),me->HasGCD(spell),me->GetPower(POWER_RAGE),Spell::CalculatePowerCost(spell,me));
+    if(action==WarriorTankPolicy::SunderAction::Skip)return false;
+    if(action==WarriorTankPolicy::SunderAction::Reserve){
+        // Only our known rage-dump next-swing spells may be cancelled. Preserve
+        // every other movement/spell lane and never manufacture rage or turn.
+        if(Spell* queued=me->GetCurrentSpell(CURRENT_MELEE_SPELL))
+            if((m_spells.warrior.pHeroicStrike&&queued->m_spellInfo->Id==m_spells.warrior.pHeroicStrike->Id)||(m_spells.warrior.pCleave&&queued->m_spellInfo->Id==m_spells.warrior.pCleave->Id))
+                me->InterruptSpell(CURRENT_MELEE_SPELL,true);
+        m_decisionReason="sunder_rage_or_gcd_reserved";return true;
+    }
+    if(DoCastSpell(target,spell)==SPELL_CAST_OK){m_decisionReason="sunder_priority_cast";return true;}
+    return false; // Native rejection must not hold the rest of the role hostage.
+}
+
 void PartyBotAI::UpdateInCombatAI_Warrior()
 {
     // PvE tanks never fall through into the shared DPS/PvP stance dance.
@@ -3394,16 +3417,12 @@ void PartyBotAI::UpdateInCombatAI_Warrior()
             if(weakest&&weakest!=target&&AttackStart(weakest)){tankTurn.rotated=tankNow;target=me->GetVictim();if(!target)return;}
         }
         }
-        if(IsWearingShield(me)&&WarriorTankPolicy::ShieldBlock(me->GetHealthPercent(),me->GetAttackers().size(),me->GetPower(POWER_RAGE))&&cast(me,m_spells.warrior.pShieldBlock))return;
+        bool const urgentBlock=me->GetHealthPercent()<50.f;
+        if(urgentBlock&&IsWearingShield(me)&&WarriorTankPolicy::ShieldBlock(me->GetHealthPercent(),me->GetAttackers().size(),me->GetPower(POWER_RAGE))&&cast(me,m_spells.warrior.pShieldBlock))return;
+        if(PrioritizeTankSunder(target))return;
+        if(!urgentBlock&&IsWearingShield(me)&&WarriorTankPolicy::ShieldBlock(me->GetHealthPercent(),me->GetAttackers().size(),me->GetPower(POWER_RAGE))&&cast(me,m_spells.warrior.pShieldBlock))return;
         if(cast(target,m_spells.warrior.pRevenge))return;
         if(IsWearingShield(me)&&cast(target,m_spells.warrior.pShieldSlam))return;
-        // CanTryToCastSpell rejects any existing aura; Sunder must instead stack/refresh.
-        if(auto* spell=m_spells.warrior.pSunderArmor){
-            auto* aura=target->GetSpellAuraHolder(spell->Id);
-            bool needed=!aura||WarriorTankPolicy::MaintainSunder(aura->GetStackAmount(),aura->GetAuraDuration());
-            bool owner=true;if(RaidCoordination::Enabled(me))owner=RaidCoordination::AssignedTank(me,target)==me;
-            if(owner&&needed&&McBotTactics::AllowSpell(*this,target,spell)&&RaidCoordination::AllowDamage(*this,target,spell)&&me->IsSpellReady(spell)&&!me->HasGCD(spell)&&me->GetPower(POWER_RAGE)>=Spell::CalculatePowerCost(spell,me)&&spell->GetErrorAtShapeshiftedCast(me->GetShapeshiftForm())==SPELL_CAST_OK&&DoCastSpell(target,spell)==SPELL_CAST_OK)return;
-        }
         if(cast(target,m_spells.warrior.pBloodthirst))return;
         if(WarriorTankPolicy::DumpRage(me->GetPower(POWER_RAGE))&&!me->GetCurrentSpell(CURRENT_MELEE_SPELL)){
             bool safe=true;unsigned count=0;std::list<Unit*> enemies;me->GetEnemyListInRadiusAround(target,10,enemies);
