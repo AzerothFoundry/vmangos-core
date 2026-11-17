@@ -20,3 +20,20 @@ mail retrieval, in-service restart recovery and long-running EWMA behavior were
 not exercised. Extended goods require an explicit reviewed catalog (example empty).
 The Agent procurement owner has not been identified; 60second task retries are
 not implemented by this server change. See IMPLEMENTATION.md for integration limits.
+
+## Default-on pricing and vendor safety follow-up
+
+- Pricing now defaults enabled when MaterialSupply is enabled, with explicit JSON
+  enabled:false opt-out. Missing config uses defaults; unreadable/corrupt config
+  or state fails closed to static pricing plus the mandatory vendor floor.
+- Configurable percentage AND copper per-unit step caps, tested tiny copper and
+  nondivisible stack prices (201c/20 remains a201c baseline,10% step to221c).
+- Mandatory native-tax-adjusted vendor floor for both bid and buyout, independent
+  of pricing opt-out; actual nonrefundable fees configurable, supply deposit0.
+- Five standalone tests PASS on macOS and Linux, including exact tax rounding,
+  fees, impossible floors and integer overflow. Independent review PASS.
+- Final Linux Release mangosd build PASS:
+  /workspace/vmangos-builds/ah-pricing-defaults-build.log
+- Ten changed source/config/test files hash-compared with the final build tree.
+- Binary SHA256 d23d0b52600a4180381de2abcf27929ed5aa31ac4220cbf79479392a41f18e9e.
+- Not deployed; no live purchases or world restart were performed.

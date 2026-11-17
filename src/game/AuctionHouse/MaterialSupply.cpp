@@ -2,6 +2,8 @@
 #include "MaterialSupplyPolicy.h"
 #include "SupplyCatalog.h"
 #include "MaterialPricing.h"
+#include "AuctionPriceSafety.h"
+#include <cmath>
 #include <nlohmann/json.hpp>
 #include <map>
 #include <cstdio>
@@ -127,7 +129,6 @@ void Update()
     std::vector<Row> rows;
     if(!ReadRows(sConfig.GetStringDefault("MaterialSupply.ConfigFile","material-supply.csv"),rows)){Error("invalid or missing material CSV (item,stack,target,buyoutCopper)");return;}
     if(!LoadState(sConfig.GetStringDefault("MaterialSupply.StateFile","material-supply-state.json"))){Error("invalid refill state file");return;}
-    MaterialPricing::Tick(time(nullptr));
     struct Pool { AuctionHouseEntry const* entry;AuctionHouseObject* house; };
     std::vector<Pool> pools;std::set<AuctionHouseObject*> unique;
     for(uint32 faction:{55u,29u,120u})
@@ -137,6 +138,9 @@ void Update()
         if(!house){Error("auction house unavailable");return;}
         if(unique.insert(house).second)pools.push_back({entry,house});
     }
+    for(auto const& pool:pools)for(auto const& row:rows)
+        MaterialPricing::SetBaseline(row.item,pool.entry->houseId,row.price,row.stack,time(nullptr));
+    MaterialPricing::Tick(time(nullptr));
     if(CharacterDatabase.InTransaction()){Error("refusing nested character transaction");return;}
     struct AuctionCleanup
     {
@@ -194,10 +198,28 @@ void Update()
             if(pair.second->owner==seller && pair.second->itemTemplate==row.item && pair.second->expireTime>wall)++count;
         std::string key=std::to_string(seller)+":"+std::to_string(pool.entry->houseId)+":"+std::to_string(row.item);
         if(!refill[key])continue;
-        uint32 baseUnit=(row.price+row.stack-1)/row.stack;
-        uint32 pricedUnit=MaterialPricing::UnitPrice(row.item,pool.entry->houseId,baseUnit,wall);
-        uint64 price=pricedUnit==baseUnit ? row.price : uint64(pricedUnit)*row.stack;
+        uint64 price=MaterialPricing::ListingPrice(row.item,pool.entry->houseId,row.price,wall);
         if(!price || price>100000000){sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: dynamic price outside listing bound; using validated static base for item %u.",row.item);price=row.price;}
+        // Hard safety floor applies to static prices and disabled dynamic pricing too.
+        // Native deposits are zero here. Only configured nonrefundable costs are added.
+        int cost=sConfig.GetIntDefault("MaterialSupply.NonRefundableCostCopperPerListing",0);
+        double cutRate=sWorld.getConfig(CONFIG_FLOAT_RATE_AUCTION_CUT);
+        double effectiveCut=pool.entry->cutPercent*cutRate/100.;
+        if(cost<0 || cost>100000000 || !std::isfinite(cutRate) || cutRate<0 || effectiveCut>=1 ||
+           uint64(pool.entry->cutPercent)*100000000ULL>std::numeric_limits<uint32>::max())
+        {
+            sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: invalid fee configuration; skipping item %u.",row.item);continue;
+        }
+        AuctionEntry feeProbe{};feeProbe.auctionHouseEntry=pool.entry;
+        auto cut=[&](uint32 candidate){feeProbe.bid=candidate;return feeProbe.GetAuctionCut();};
+        uint64 vendor=uint64(sObjectMgr.GetItemPrototype(row.item)->SellPrice)*row.stack;
+        uint32 safeFloor=AuctionPriceSafety::Floor(vendor,uint64(cost),100000000,cut);
+        price=std::max<uint64>(price,safeFloor);
+        uint64 actualCut=cut(uint32(price));
+        if(!safeFloor || actualCut>price || price-actualCut<vendor+uint64(cost))
+        {
+            sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: no vendor-safe price within listing bound; skipping item %u.",row.item);continue;
+        }
         while(count<row.target && added<unsigned(limit) && catalog.MayAdd(row.item,wall,pendingCatalog[row.item]))
         {
             std::unique_ptr<Item> item(Item::CreateItem(row.item,row.stack));
