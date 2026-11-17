@@ -1,10 +1,10 @@
-# itemId,stack,targetListingsPerPool,buyoutCopperPerWholeStack
+# itemId,stack,targetListingsPerPool,buyoutCopperPerWholeStack[,low_water]
 # Example LAN-test prices, not a market valuation. 10000 copper = 1 gold.
 765,20,2,20000 # Silverleaf
 785,20,2,20000 # Mageroyal
-2318,20,2,20000 # Light Leather
-2319,20,2,20000 # Medium Leather
-2447,20,2,20000 # Peacebloom
+2318,20,80,20000,40 # Light Leather
+2319,20,80,20000,40 # Medium Leather
+2447,20,80,20000,40 # Peacebloom
 2449,20,2,20000 # Earthroot
 2450,20,2,20000 # Briarthorn
 2452,20,2,20000 # Swiftthistle
@@ -16,25 +16,25 @@
 2772,10,2,10000 # Iron Ore
 2775,10,2,10000 # Silver Ore
 2776,10,2,10000 # Gold Ore
-2840,20,2,20000 # Copper Bar
+2840,20,80,20000,40 # Copper Bar
 2841,20,2,20000 # Bronze Bar
 3355,20,2,20000 # Wild Steelbloom
 3356,20,2,20000 # Kingsblood
 3357,20,2,20000 # Liferoot
 3358,20,2,20000 # Khadgar's Whisker
 3369,20,2,20000 # Grave Moss
-3575,20,2,20000 # Iron Bar
+3575,20,80,20000,40 # Iron Bar
 3818,20,2,20000 # Fadeleaf
 3819,20,2,20000 # Wintersbite
-3820,20,2,20000 # Stranglekelp
+3820,20,80,20000,40 # Stranglekelp
 3821,20,2,20000 # Goldthorn
 3858,10,2,10000 # Mithril Ore
-3860,20,2,20000 # Mithril Bar
-4234,20,2,20000 # Heavy Leather
-4304,20,2,20000 # Thick Leather
+3860,20,80,20000,40 # Mithril Bar
+4234,20,80,20000,40 # Heavy Leather
+4304,20,80,20000,40 # Thick Leather
 4306,20,2,20000 # Silk Cloth
 4338,20,2,20000 # Mageweave Cloth
-4625,20,2,20000 # Firebloom
+4625,20,80,20000,40 # Firebloom
 7067,10,2,10000 # Elemental Earth
 7068,10,2,10000 # Elemental Fire
 7069,10,2,10000 # Elemental Air
@@ -49,9 +49,9 @@
 7082,10,2,10000 # Essence of Air
 7911,10,2,10000 # Truesilver Ore
 8153,20,2,20000 # Wildvine
-8170,20,2,20000 # Rugged Leather
-8831,20,2,20000 # Purple Lotus
-8836,20,2,20000 # Arthas' Tears
+8170,20,80,20000,40 # Rugged Leather
+8831,20,80,20000,40 # Purple Lotus
+8836,20,80,20000,40 # Arthas' Tears
 8838,20,2,20000 # Sungrass
 8839,20,2,20000 # Blindweed
 8845,20,2,20000 # Ghost Mushroom
@@ -63,7 +63,7 @@
 11083,20,2,20000 # Soul Dust
 11137,20,2,20000 # Vision Dust
 11176,20,2,20000 # Dream Dust
-12359,20,2,20000 # Thorium Bar
+12359,20,80,20000,40 # Thorium Bar
 12360,20,2,20000 # Arcanite Bar
 12803,10,2,10000 # Living Essence
 12808,10,2,10000 # Essence of Undeath
@@ -81,3 +81,14 @@
 16203,10,2,10000 # Greater Eternal Essence
 16204,20,2,20000 # Illusion Dust
 20725,20,2,20000 # Nexus Crystal
+1251,20,80,20000,40 # TAQ finished supply; example price only
+3530,20,80,20000,40 # TAQ finished supply; example price only
+3576,20,80,20000,40 # TAQ finished supply; example price only
+5095,20,80,20000,40 # TAQ finished supply; example price only
+6450,20,80,20000,40 # TAQ finished supply; example price only
+6887,20,80,20000,40 # TAQ finished supply; example price only
+8544,20,80,20000,40 # TAQ finished supply; example price only
+12209,20,80,20000,40 # TAQ finished supply; example price only
+12210,20,80,20000,40 # TAQ finished supply; example price only
+13935,20,80,20000,40 # TAQ finished supply; example price only
+14529,20,80,20000,40 # TAQ finished supply; example price only

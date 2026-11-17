@@ -20,6 +20,7 @@
  */
 
 #include "AuctionHouseMgr.h"
+#include "MaterialPricing.h"
 #include "Database/DatabaseEnv.h"
 #include "DBCStores.h"
 #include "AccountMgr.h"
@@ -200,6 +201,7 @@ void AuctionHouseMgr::SendAuctionWonMail(AuctionEntry* auction)
 // call this method to send mail to auction owner, when auction is successful, it does not clear ram
 void AuctionHouseMgr::SendAuctionSuccessfulMail(AuctionEntry* auction)
 {
+    MaterialPricing::ObserveSale(auction);
     ObjectGuid owner_guid = ObjectGuid(HIGHGUID_PLAYER, auction->owner);
     Player* owner = sObjectMgr.GetPlayer(owner_guid);
 
@@ -240,6 +242,7 @@ void AuctionHouseMgr::SendAuctionSuccessfulMail(AuctionEntry* auction)
 // does not clear ram
 void AuctionHouseMgr::SendAuctionExpiredMail(AuctionEntry* auction)
 {
+    MaterialPricing::ObserveSale(auction, true);
     // return an item in auction to its owner by mail
     Item *pItem = GetAItem(auction->itemGuidLow);
     if (!pItem)

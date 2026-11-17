@@ -3364,3 +3364,19 @@ GmSkills.EffectsFile = "gm-skills-effects-zhCN.tsv"
 WorldBotTower.Enabled = 0
 WorldBotTower.File = "/workspace/vmangos/_install/etc/world-bot-towers.json"
 WorldBotTower.StatusFile = "/workspace/vmangos/run/world-bot-towers-status.json"
+
+###################################################################################################################
+# Optional system auction stock (disabled by default; no schema changes).
+# CSV: item,stack,target_groups,whole_stack_buyout_copper[,low_water].
+# Supplied TAQ example uses 80/40; other materials keep their configured target.
+# State/status files must be separate, writable, and owned by this world process.
+MaterialSupply.Enable = 0
+MaterialSupply.IntervalSeconds = 60
+MaterialSupply.MaxAddsPerTick = 50
+MaterialSupply.SellerGuid = 0
+MaterialSupply.ConfigFile = "material-supply.csv"
+MaterialSupply.StateFile = "material-supply-state.json"
+MaterialSupply.StatusFile = "material-supply-status.json"
+MaterialSupply.PricingFile = "material-pricing.json"
+MaterialSupply.CatalogFile = ""
+MaterialSupply.CatalogStateFile = "material-catalog-state.json"

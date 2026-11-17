@@ -68,6 +68,7 @@ set (game_SRCS
     AI/TotemAI.cpp
     Anticheat/Anticheat.cpp
     AuctionHouse/AuctionHouseBotMgr.cpp
+    AuctionHouse/MaterialPricing.cpp
     AuctionHouse/MaterialSupply.cpp
     AuctionHouse/AuctionHouseMgr.cpp
     Battlegrounds/BattleGround.cpp

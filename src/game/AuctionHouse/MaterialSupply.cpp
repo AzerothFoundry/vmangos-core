@@ -1,4 +1,12 @@
 #include "MaterialSupply.h"
+#include "MaterialSupplyPolicy.h"
+#include "SupplyCatalog.h"
+#include "MaterialPricing.h"
+#include <nlohmann/json.hpp>
+#include <map>
+#include <cstdio>
+#include <cerrno>
+#include <sys/stat.h>
 #include "AuctionHouseMgr.h"
 #include "Item.h"
 #include "ObjectMgr.h"
@@ -20,7 +28,32 @@ namespace MaterialSupply
 {
 namespace
 {
-struct Row { uint32 item,stack,target,price; };
+struct Row { uint32 item,stack,target,price,low; };
+std::set<uint32> const war = {2840,3576,3575,3860,12359,2447,8831,8836,4625,3820,2318,2319,4234,4304,8170,1251,3530,6450,8544,14529,5095,6887,12209,12210,13935};
+std::map<std::string,bool> refill;
+std::set<std::string> observed;
+std::set<std::string> startupQueue;
+std::string statePath;
+SupplyCatalog::Catalog catalog;
+bool LoadState(std::string const& path)
+{
+    if(statePath==path)return true;
+    struct stat info{};
+    bool exists=stat(path.c_str(),&info)==0;
+    if(!exists && errno!=ENOENT)return false;
+    std::ifstream f(path);nlohmann::json data;
+    if(exists && !f)return false;
+    if(f){try {f>>data;if(!data.is_object())return false;for(auto const& x:data.items()){if(!x.value().is_boolean())return false;}}catch(...){return false;}}
+    refill.clear();observed.clear();startupQueue.clear();if(!data.is_null())for(auto const& x:data.items())refill[x.key()]=x.value().get<bool>();
+    statePath=path;return true;
+}
+bool SaveState()
+{
+    std::string tmp=statePath+".tmp";
+    std::ofstream f(tmp,std::ios::trunc);if(!f)return false;
+    f<<nlohmann::json(refill).dump(2)<<'\n';f.close();
+    return bool(f)&&std::rename(tmp.c_str(),statePath.c_str())==0;
+}
 // Explicit vanilla material whitelist. IDs alone do not bypass active-patch prototypes.
 std::set<uint32> const allowed = {
 2589,2592,4306,4338,14047,14256, // cloth
@@ -50,13 +83,14 @@ bool ReadRows(std::string const& path,std::vector<Row>& rows)
         if(line.size()>512)return false;
         line=line.substr(0,line.find('#'));
         if(line.find_first_not_of(" \r\t")==std::string::npos)continue;
-        if(std::count(line.begin(),line.end(),',')!=3)return false;
+        auto commas=std::count(line.begin(),line.end(),',');if(commas!=3 && commas!=4)return false;
         std::replace(line.begin(),line.end(),',',' ');
-        std::istringstream input(line);std::string a,b,c,d,extra;
+        std::istringstream input(line);std::string a,b,c,d,e,extra;
         Row r{};
-        if(!(input>>a>>b>>c>>d) || (input>>extra) || !Number(a,r.item) || !Number(b,r.stack) || !Number(c,r.target) || !Number(d,r.price))return false;
+        if(!(input>>a>>b>>c>>d) || !Number(a,r.item) || !Number(b,r.stack) || !Number(c,r.target) || !Number(d,r.price))return false;
+        r.low=r.target;if(commas==4 && (!(input>>e)||!Number(e,r.low)))return false;if(input>>extra)return false;
         ItemPrototype const* proto=sObjectMgr.GetItemPrototype(r.item);
-        if(!allowed.count(r.item) || !seen.insert(r.item).second || !proto || (proto->Class!=ITEM_CLASS_TRADE_GOODS && proto->Class!=ITEM_CLASS_REAGENT) || proto->HasExtraFlag(ITEM_EXTRA_NOT_OBTAINABLE) || !r.stack || r.stack>proto->GetMaxStackSize() || !r.target || r.target>20 || !r.price || r.price>100000000 || rows.size()>=128)return false;
+        if((!allowed.count(r.item) && !war.count(r.item) && !catalog.Allows(proto,r.stack,r.target)) || !seen.insert(r.item).second || !proto || (!war.count(r.item) && proto->Class!=ITEM_CLASS_TRADE_GOODS && proto->Class!=ITEM_CLASS_REAGENT && !catalog.Allows(proto,r.stack,r.target)) || (proto->HasExtraFlag(ITEM_EXTRA_NOT_OBTAINABLE) || (proto->Bonding!=NO_BIND && proto->Bonding!=BIND_WHEN_EQUIPPED) || proto->StartQuest || proto->MaxCount || proto->Flags & (ITEM_FLAG_CONJURED|ITEM_FLAG_DEPRECATED|ITEM_FLAG_NO_PICKUP|ITEM_FLAG_UNIQUE_EQUIPPED)) || !r.stack || r.stack>proto->GetMaxStackSize() || !r.target || r.target>(war.count(r.item)?80u:20u) || !r.low || r.low>r.target || !r.price || r.price>100000000 || rows.size()>=128)return false;
         rows.push_back(r);
     }
     return file.eof() && !rows.empty();
@@ -89,8 +123,11 @@ void Update()
     std::transform(username.begin(),username.end(),username.begin(),[](unsigned char c){return std::toupper(c);});
     std::transform(characterName.begin(),characterName.end(),characterName.begin(),[](unsigned char c){return std::toupper(c);});
     if(username=="ROOT" || username=="WEB_SERVICE" || characterName=="ROOT"){Error("protected account or character cannot be seller");return;}
+    if(!catalog.Load(sConfig.GetStringDefault("MaterialSupply.CatalogFile",""),sConfig.GetStringDefault("MaterialSupply.CatalogStateFile","material-catalog-state.json"))){Error("invalid catalog or missing quota state");return;}
     std::vector<Row> rows;
     if(!ReadRows(sConfig.GetStringDefault("MaterialSupply.ConfigFile","material-supply.csv"),rows)){Error("invalid or missing material CSV (item,stack,target,buyoutCopper)");return;}
+    if(!LoadState(sConfig.GetStringDefault("MaterialSupply.StateFile","material-supply-state.json"))){Error("invalid refill state file");return;}
+    MaterialPricing::Tick(time(nullptr));
     struct Pool { AuctionHouseEntry const* entry;AuctionHouseObject* house; };
     std::vector<Pool> pools;std::set<AuctionHouseObject*> unique;
     for(uint32 faction:{55u,29u,120u})
@@ -111,7 +148,42 @@ void Update()
     std::vector<std::unique_ptr<Item>> preparedItems;
     std::vector<std::unique_ptr<AuctionEntry,AuctionCleanup>> preparedAuctions;
     std::vector<AuctionHouseObject*> preparedHouses;
+    std::map<uint32,unsigned> pendingCatalog;
     unsigned added=0;time_t wall=time(nullptr);
+    bool startupCycle=observed.empty();
+    // Establish intent for every row even when the per-minute creation budget is exhausted.
+    for(auto const& pool:pools)for(auto const& row:rows)
+    {
+        unsigned own=0;
+        for(auto const& p:*pool.house->GetAuctions())if(p.second->owner==seller && p.second->itemTemplate==row.item && p.second->expireTime>wall)++own;
+        std::string key=std::to_string(seller)+":"+std::to_string(pool.entry->houseId)+":"+std::to_string(row.item);
+        bool first=observed.insert(key).second;
+        if(first && own<row.target)startupQueue.insert(key);
+        refill[key]=MaterialSupplyPolicy::Active(refill[key],first,own,row.low,row.target);
+    }
+    if(!SaveState()){Error("cannot persist refill intent");return;}
+    auto report=[&]()
+    {
+        nlohmann::json reportRows=nlohmann::json::array();unsigned deficit=0,initialDeficit=0,regularDeficit=0;
+        for(auto const& pool:pools)for(auto const& row:rows)
+        {
+            unsigned own=0,total=0,ownUnits=0,totalUnits=0;
+            for(auto const& p:*pool.house->GetAuctions())if(p.second->itemTemplate==row.item && p.second->expireTime>wall)
+            {
+                auto item=sAuctionMgr.GetAItem(p.second->itemGuidLow);if(!item)continue;
+                ++total;totalUnits+=item->GetCount();if(p.second->owner==seller){++own;ownUnits+=item->GetCount();}
+            }
+            std::string key=std::to_string(seller)+":"+std::to_string(pool.entry->houseId)+":"+std::to_string(row.item);
+            if(own>=row.target){refill[key]=false;startupQueue.erase(key);}
+            unsigned missing=refill[key] && own<row.target ? row.target-own : 0;deficit+=missing;
+            if(startupQueue.count(key))initialDeficit+=missing;else regularDeficit+=missing;
+            reportRows.push_back({{"house",pool.entry->houseId},{"item",row.item},{"own_groups",own},{"total_groups",total},{"own_units",ownUnits},{"total_units",totalUnits},{"target_groups",row.target},{"low_water",row.low},{"refill_active",refill[key]},{"queued_groups",missing}});
+        }
+        nlohmann::json out={{"time",wall},{"startup_recovery",startupCycle||!startupQueue.empty()},{"initial_queued_groups",initialDeficit},{"ongoing_queued_groups",regularDeficit},{"initial_minimum_minutes",((initialDeficit+unsigned(limit)-1)/unsigned(limit))*unsigned(interval)/60},{"ongoing_minimum_minutes",((regularDeficit+unsigned(limit)-1)/unsigned(limit))*unsigned(interval)/60},{"rows",reportRows},{"queued_groups",deficit},{"budget_per_tick",limit},{"interval_seconds",interval},{"minimum_remaining_minutes",((deficit+unsigned(limit)-1)/unsigned(limit))*unsigned(interval)/60},{"estimate_kind",(startupCycle||!startupQueue.empty())?"initial_or_restart_recovery":"ongoing_refill"},{"estimate_excludes", "sales, expiry, catalog cooldown and daily quotas"}};
+        std::string path=sConfig.GetStringDefault("MaterialSupply.StatusFile","material-supply-status.json");std::ofstream f(path+".tmp");f<<out.dump(2)<<'\n';f.close();
+        if(!f || std::rename((path+".tmp").c_str(),path.c_str()))sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: status save failed.");
+        if(!SaveState())sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: final refill state save failed; restart reconstructs inventory.");
+    };
     // Rotate traversal: a small cap must not starve later items/houses forever.
     static size_t cursor=0;size_t combinations=pools.size()*rows.size();
     for(size_t walked=0;walked<combinations && added<unsigned(limit);++walked)
@@ -120,25 +192,34 @@ void Update()
         unsigned count=0;
         for(auto const& pair:*pool.house->GetAuctions())
             if(pair.second->owner==seller && pair.second->itemTemplate==row.item && pair.second->expireTime>wall)++count;
-        while(count<row.target && added<unsigned(limit))
+        std::string key=std::to_string(seller)+":"+std::to_string(pool.entry->houseId)+":"+std::to_string(row.item);
+        if(!refill[key])continue;
+        uint32 baseUnit=(row.price+row.stack-1)/row.stack;
+        uint32 pricedUnit=MaterialPricing::UnitPrice(row.item,pool.entry->houseId,baseUnit,wall);
+        uint64 price=pricedUnit==baseUnit ? row.price : uint64(pricedUnit)*row.stack;
+        if(!price || price>100000000){sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: dynamic price outside listing bound; using validated static base for item %u.",row.item);price=row.price;}
+        while(count<row.target && added<unsigned(limit) && catalog.MayAdd(row.item,wall,pendingCatalog[row.item]))
         {
             std::unique_ptr<Item> item(Item::CreateItem(row.item,row.stack));
-            if(!item){Error("item creation failed");return;}
+            if(!item || !SupplyCatalog::Prepare(*item)){Error("item creation or random property failed");return;}
             item->SetOwnerGuid(ObjectGuid(HIGHGUID_PLAYER,seller));
             std::unique_ptr<AuctionEntry,AuctionCleanup> auction(new AuctionEntry{});
             auction->Id=sObjectMgr.GenerateAuctionID();auction->auctionHouseEntry=pool.entry;
             auction->itemGuidLow=item->GetGUIDLow();auction->itemTemplate=row.item;
             auction->owner=seller;auction->ownerAccount=account;
-            auction->startbid=row.price;auction->buyout=row.price;
+            auction->startbid=uint32(price);auction->buyout=uint32(price);
             // System stock has no player-funded deposit; do not mint refunded deposits.
             auction->deposit=0;auction->depositTime=wall;auction->expireTime=wall+48*HOUR;
             preparedItems.push_back(std::move(item));
             preparedAuctions.push_back(std::move(auction));
             preparedHouses.push_back(pool.house);
-            ++count;++added;
+            ++count;++added;++pendingCatalog[row.item];
         }
     }
-    if(!added)return;
+    if(!added){report();return;}
+    // Reserve rare quota before SQL: a crash may consume quota, never overproduce it.
+    for(auto const& e:pendingCatalog)catalog.RecordAdded(e.first,wall,e.second);
+    if(!catalog.Save()){Error("cannot persist rare quota reservation");return;}
     if(!CharacterDatabase.BeginTransaction()){Error("cannot begin character transaction");return;}
     for(size_t i=0;i<preparedItems.size();++i)
     {
@@ -152,9 +233,11 @@ void Update()
     }
     for(size_t i=0;i<preparedItems.size();++i)
     {
+        MaterialPricing::Listed(preparedAuctions[i]->itemTemplate,preparedAuctions[i]->auctionHouseEntry->houseId,preparedItems[i]->GetCount(),wall);
         sAuctionMgr.AddAItem(preparedItems[i].release());
         preparedHouses[i]->AddAuction(preparedAuctions[i].release());
     }
+    report();
     if(added)sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"MaterialSupply: seller %u added %u listings across %u auction pools.",seller,added,unsigned(pools.size()));
 }
 }
