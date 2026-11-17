@@ -91,3 +91,25 @@ call (explicit uint32 now); final build/test/hash checks above are after correct
 The recovery journal protects process-crash/restart scenarios; close+rename is
 not a claim of power-loss fsync guarantees. Catalog source relations are not
 unconditional drop rates or a fully resolved reference-chain availability proof.
+
+## Activated category supply and legacy redistribution
+
+User authorized restart with actual players online. Source20454ba was activated,
+and all requested classes appeared in all three pools. Live observation caught
+legacy migration skipping native auction items whose RAM owner is intentionally
+empty after LoadAuctionItems. Fixed217c308, mergedb754c8a; new regression pins
+that native loader convention while persisted owner43 guards remain mandatory.
+Eight C++ regressions plus the native-loader Python check pass on macOS/Linux;
+full Release build after the fix PASS. Final binary SHA256:
+35dcf9178294c6e7f154bb8eb5c425bf8986d5b3f7b1eade5ce028af1926a4e0.
+
+Final runtime readback: all requested classes stocked in houses2,6,7, no vendor-net
+violations;25 original listings moved and all25 verified original IDs, quantities,
+prices, deposits and expiry intact, with matching auction/instance new owners.
+No unresolved journal, service active/NRestarts0. See category-live-observation.json
+and category-deployment.json. This confirms category availability and a bounded
+migration batch, not that every116-item target or all legacy inventory is complete.
+
+Backup/source bundles/tested binaries/build logs:
+/workspace/vmangos/delivery/ah-category-20261117T194406Z.
+Source-only and process-crash test coverage is separate from these live DB checks.

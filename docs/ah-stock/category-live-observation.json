@@ -1,0 +1,176 @@
+{
+  "time": 1794946147,
+  "stock": [
+    {
+      "house": 2,
+      "class": 0,
+      "listings": 10,
+      "types": 2
+    },
+    {
+      "house": 2,
+      "class": 1,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 2,
+      "class": 2,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 2,
+      "class": 4,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 2,
+      "class": 5,
+      "listings": 9,
+      "types": 2
+    },
+    {
+      "house": 2,
+      "class": 6,
+      "listings": 12,
+      "types": 2
+    },
+    {
+      "house": 2,
+      "class": 7,
+      "listings": 10,
+      "types": 2
+    },
+    {
+      "house": 2,
+      "class": 9,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 2,
+      "class": 11,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 6,
+      "class": 0,
+      "listings": 10,
+      "types": 2
+    },
+    {
+      "house": 6,
+      "class": 1,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 6,
+      "class": 2,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 6,
+      "class": 4,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 6,
+      "class": 5,
+      "listings": 5,
+      "types": 1
+    },
+    {
+      "house": 6,
+      "class": 6,
+      "listings": 12,
+      "types": 2
+    },
+    {
+      "house": 6,
+      "class": 7,
+      "listings": 10,
+      "types": 2
+    },
+    {
+      "house": 6,
+      "class": 9,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 6,
+      "class": 11,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 7,
+      "class": 0,
+      "listings": 10,
+      "types": 2
+    },
+    {
+      "house": 7,
+      "class": 1,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 7,
+      "class": 2,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 7,
+      "class": 4,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 7,
+      "class": 5,
+      "listings": 5,
+      "types": 1
+    },
+    {
+      "house": 7,
+      "class": 6,
+      "listings": 12,
+      "types": 2
+    },
+    {
+      "house": 7,
+      "class": 7,
+      "listings": 10,
+      "types": 2
+    },
+    {
+      "house": 7,
+      "class": 9,
+      "listings": 4,
+      "types": 2
+    },
+    {
+      "house": 7,
+      "class": 11,
+      "listings": 4,
+      "types": 2
+    }
+  ],
+  "missing_categories": [],
+  "vendor_floor_violations": 0,
+  "migration_confirmed": 25,
+  "migration_preservation_verified": 25,
+  "migration_violations": [],
+  "pending_journal_exists": false,
+  "service": "NRestarts=0\nActiveState=active\n",
+  "pid": 2595706,
+  "running_binary_sha256": "35dcf9178294c6e7f154bb8eb5c425bf8986d5b3f7b1eade5ce028af1926a4e0"
+}

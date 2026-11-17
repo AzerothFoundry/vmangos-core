@@ -1,0 +1,18 @@
+{
+  "old_binary_sha256": "f4208e84562d53cf847a5f21fbe171bd23bf131f992cd77da0a023d7d0b58a4d",
+  "new_binary_sha256": "35dcf9178294c6e7f154bb8eb5c425bf8986d5b3f7b1eade5ce028af1926a4e0",
+  "config_sha256": "c54d9ad99ffc487f3760a7b1faf0ed55882737a5c23ea94832610cb60f64ff2f",
+  "csv_sha256": "e22be3a3843accdd0105912cfcf98ae5e229f6d22ff268f064baf4ca24ecf2f1",
+  "delivery": "/workspace/vmangos/delivery/ah-category-20261117T194406Z",
+  "category_items": 116,
+  "total_items": 208,
+  "status": "owner_fix_activated_pending_observation",
+  "source_commit": "b754c8a",
+  "activated_epoch": 1794945729,
+  "players_online_at_activation": [
+    "小爱汐"
+  ],
+  "installed_sha256": "35dcf9178294c6e7f154bb8eb5c425bf8986d5b3f7b1eade5ce028af1926a4e0",
+  "owner_fix_deployed_epoch": 1794946074,
+  "owner_fix_previous_hash": "bb732b899e4d058e18421df510c4aefbb4a495bb14d62b846c00736be0210492"
+}
