@@ -1,4 +1,5 @@
 #include "MaterialPricing.h"
+#include "MaterialSellers.h"
 #include "MaterialPricingPolicy.h"
 #include "StrictJsonNumber.h"
 #include "AuctionHouseMgr.h"
@@ -108,7 +109,7 @@ void Load() {
 }
 }
 void Tick(time_t now) {
-    Load();if(!enabled||!healthy)return;
+    Load();if(!enabled||!healthy||!MaterialSellers::EnsureValidated())return;
     // Native mail operations are asynchronous. Require actual buyer asset transfer,
     // in addition to the native sold hook, before admitting demand observations.
     for(auto it=pending.begin();it!=pending.end();) {
@@ -130,10 +131,9 @@ void Tick(time_t now) {
     // Reconstruct actual live exposure after restart; downtime is never exposure.
     time_t previousTick=lastTick; lastTick=now;
     std::set<AuctionHouseObject*> seen;
-    unsigned seller=sConfig.GetIntDefault("MaterialSupply.SellerGuid",0);
     for(unsigned faction:{55u,29u,120u}) { auto entry=sAuctionMgr.GetAuctionHouseEntry(faction);auto house=entry?sAuctionMgr.GetAuctionsMap(entry):nullptr;
         if(!house||!seen.insert(house).second)continue;
-        for(auto const& p:*house->GetAuctions()) { auto a=p.second;if(a->owner!=seller||a->expireTime<=now)continue;auto item=sAuctionMgr.GetAItem(a->itemGuidLow);if(!item)continue;
+        for(auto const& p:*house->GetAuctions()) { auto a=p.second;if(!MaterialSellers::Contains(a->owner)||a->expireTime<=now)continue;auto item=sAuctionMgr.GetAItem(a->itemGuidLow);if(!item)continue;
             auto& s=states[Key(a->itemTemplate,a->GetHouseId())];s.exposure+=item->GetCount()*double(previousTick?std::max<time_t>(0,now-std::max(previousTick,a->depositTime)):0)/3600.;if(!s.updated)s.updated=now;
         }
     }
@@ -156,7 +156,7 @@ void Tick(time_t now) {
     Save();
 }
 void SetBaseline(uint32_t item,uint32_t house,uint32_t base,uint32_t stack,time_t now) {
-    Load();if(!enabled||!healthy)return;
+    Load();if(!enabled||!healthy||!MaterialSellers::EnsureValidated())return;
     auto& s=states[Key(item,house)];s.basePrice=base;s.stack=stack;if(!s.updated)s.updated=now;
 }
 uint32_t ListingPrice(uint32_t item,uint32_t house,uint32_t base,time_t now) {
@@ -166,12 +166,12 @@ uint32_t ListingPrice(uint32_t item,uint32_t house,uint32_t base,time_t now) {
 }
 void Listed(uint32_t,uint32_t,uint32_t,time_t) { /* exposure comes from live auctions in Tick */ }
 void ObserveSale(AuctionEntry const* a,bool expired) {
-    Load();if(!enabled||!healthy||!a||a->owner!=unsigned(sConfig.GetIntDefault("MaterialSupply.SellerGuid",0)))return;
+    Load();if(!enabled||!healthy||!a||!MaterialSellers::EnsureValidated()||!MaterialSellers::Contains(a->owner))return;
     auto item=sAuctionMgr.GetAItem(a->itemGuidLow);if(!item)return;
     time_t now=time(nullptr);bool agent=false;
     Player* buyer=sObjectMgr.GetPlayer(ObjectGuid(HIGHGUID_PLAYER,a->bidder));if(buyer)agent=buyer->IsBot();
     for(auto const& guid:config.value("agent_guids",std::vector<unsigned>{}))if(guid==a->bidder)agent=true;
-    bool own=a->bidder==a->owner;
+    bool own=MaterialSellers::Contains(a->bidder);
     for(auto const& guid:config.value("system_seller_guids",std::vector<unsigned>{}))if(guid==a->bidder)own=true;
     double weight=agent?config.value("agent_weight",0.):1.;weight=std::max(0.,std::min(1.,weight));
     J event={{"time",now},{"auction",a->Id},{"item",a->itemTemplate},{"house",a->GetHouseId()},{"units",item->GetCount()},{"event",expired?"expired":"sold"},{"agent",agent},{"weight",own?0:weight},{"exposure_seconds",std::max<time_t>(0,now-a->depositTime)}};

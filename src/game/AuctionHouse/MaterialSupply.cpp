@@ -1,5 +1,6 @@
 #include "MaterialSupply.h"
 #include "MaterialSupplyPolicy.h"
+#include "MaterialSellers.h"
 #include "SupplyCatalog.h"
 #include "MaterialPricing.h"
 #include "AuctionPriceSafety.h"
@@ -115,16 +116,7 @@ void Update()
     int sellerConfig=sConfig.GetIntDefault("MaterialSupply.SellerGuid",0);
     if(sellerConfig<=0){Error("missing dedicated seller GUID");return;}
     uint32 seller=uint32(sellerConfig);
-    std::unique_ptr<QueryResult> sellerRow(CharacterDatabase.PQuery("SELECT account,name FROM characters WHERE guid=%u AND deleted_time IS NULL",seller));
-    if(!sellerRow){Error("seller character does not exist or is deleted");return;}
-    uint32 account=sellerRow->Fetch()[0].GetUInt32();
-    std::string characterName=sellerRow->Fetch()[1].GetCppString();
-    std::unique_ptr<QueryResult> accountRow(LoginDatabase.PQuery("SELECT a.username, COALESCE((SELECT MAX(aa.gmlevel) FROM account_access aa WHERE aa.id=a.id AND aa.RealmID IN (-1,%u)),0) FROM account a WHERE a.id=%u",realmID,account));
-    if(!accountRow || accountRow->Fetch()[1].GetUInt32()!=SEC_PLAYER){Error("seller must belong to an ordinary player account");return;}
-    std::string username=accountRow->Fetch()[0].GetCppString();
-    std::transform(username.begin(),username.end(),username.begin(),[](unsigned char c){return std::toupper(c);});
-    std::transform(characterName.begin(),characterName.end(),characterName.begin(),[](unsigned char c){return std::toupper(c);});
-    if(username=="ROOT" || username=="WEB_SERVICE" || characterName=="ROOT"){Error("protected account or character cannot be seller");return;}
+    if(!MaterialSellers::Refresh()){Error("invalid seller pool");return;}
     if(!catalog.Load(sConfig.GetStringDefault("MaterialSupply.CatalogFile",""),sConfig.GetStringDefault("MaterialSupply.CatalogStateFile","material-catalog-state.json"))){Error("invalid catalog or missing quota state");return;}
     std::vector<Row> rows;
     if(!ReadRows(sConfig.GetStringDefault("MaterialSupply.ConfigFile","material-supply.csv"),rows)){Error("invalid or missing material CSV (item,stack,target,buyoutCopper)");return;}
@@ -159,7 +151,7 @@ void Update()
     for(auto const& pool:pools)for(auto const& row:rows)
     {
         unsigned own=0;
-        for(auto const& p:*pool.house->GetAuctions())if(p.second->owner==seller && p.second->itemTemplate==row.item && p.second->expireTime>wall)++own;
+        for(auto const& p:*pool.house->GetAuctions())if(MaterialSellers::Contains(p.second->owner) && p.second->itemTemplate==row.item && p.second->expireTime>wall)++own;
         std::string key=std::to_string(seller)+":"+std::to_string(pool.entry->houseId)+":"+std::to_string(row.item);
         bool first=observed.insert(key).second;
         if(first && own<row.target)startupQueue.insert(key);
@@ -175,7 +167,7 @@ void Update()
             for(auto const& p:*pool.house->GetAuctions())if(p.second->itemTemplate==row.item && p.second->expireTime>wall)
             {
                 auto item=sAuctionMgr.GetAItem(p.second->itemGuidLow);if(!item)continue;
-                ++total;totalUnits+=item->GetCount();if(p.second->owner==seller){++own;ownUnits+=item->GetCount();}
+                ++total;totalUnits+=item->GetCount();if(MaterialSellers::Contains(p.second->owner)){++own;ownUnits+=item->GetCount();}
             }
             std::string key=std::to_string(seller)+":"+std::to_string(pool.entry->houseId)+":"+std::to_string(row.item);
             if(own>=row.target){refill[key]=false;startupQueue.erase(key);}
@@ -195,7 +187,7 @@ void Update()
         size_t index=cursor++%combinations;Pool const& pool=pools[index/rows.size()];Row const& row=rows[index%rows.size()];
         unsigned count=0;
         for(auto const& pair:*pool.house->GetAuctions())
-            if(pair.second->owner==seller && pair.second->itemTemplate==row.item && pair.second->expireTime>wall)++count;
+            if(MaterialSellers::Contains(pair.second->owner) && pair.second->itemTemplate==row.item && pair.second->expireTime>wall)++count;
         std::string key=std::to_string(seller)+":"+std::to_string(pool.entry->houseId)+":"+std::to_string(row.item);
         if(!refill[key])continue;
         uint64 price=MaterialPricing::ListingPrice(row.item,pool.entry->houseId,row.price,wall);
@@ -224,11 +216,12 @@ void Update()
         {
             std::unique_ptr<Item> item(Item::CreateItem(row.item,row.stack));
             if(!item || !SupplyCatalog::Prepare(*item)){Error("item creation or random property failed");return;}
-            item->SetOwnerGuid(ObjectGuid(HIGHGUID_PLAYER,seller));
+            auto const& listingSeller=MaterialSellers::Choose(row.item,pool.entry->houseId,count);
+            item->SetOwnerGuid(ObjectGuid(HIGHGUID_PLAYER,listingSeller.guid));
             std::unique_ptr<AuctionEntry,AuctionCleanup> auction(new AuctionEntry{});
             auction->Id=sObjectMgr.GenerateAuctionID();auction->auctionHouseEntry=pool.entry;
             auction->itemGuidLow=item->GetGUIDLow();auction->itemTemplate=row.item;
-            auction->owner=seller;auction->ownerAccount=account;
+            auction->owner=listingSeller.guid;auction->ownerAccount=listingSeller.account;
             auction->startbid=uint32(price);auction->buyout=uint32(price);
             // System stock has no player-funded deposit; do not mint refunded deposits.
             auction->deposit=0;auction->depositTime=wall;auction->expireTime=wall+48*HOUR;

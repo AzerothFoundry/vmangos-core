@@ -3374,6 +3374,8 @@ MaterialSupply.Enable = 0
 MaterialSupply.IntervalSeconds = 60
 MaterialSupply.MaxAddsPerTick = 50
 MaterialSupply.SellerGuid = 0
+# Optional JSON {"seller_guids":[...]}; all share the same stock target.
+MaterialSupply.SellersFile = ""
 MaterialSupply.ConfigFile = "material-supply.csv"
 MaterialSupply.StateFile = "material-supply-state.json"
 MaterialSupply.StatusFile = "material-supply-status.json"
