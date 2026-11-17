@@ -3385,3 +3385,7 @@ MaterialSupply.PricingFile = "material-pricing.json"
 MaterialSupply.NonRefundableCostCopperPerListing = 0
 MaterialSupply.CatalogFile = ""
 MaterialSupply.CatalogStateFile = "material-catalog-state.json"
+
+# Optional reviewed finished goods and unbid legacy distribution.
+MaterialSupply.RedistributeLegacy = 0
+MaterialSupply.RedistributionAuditFile = "material-redistribution.jsonl"

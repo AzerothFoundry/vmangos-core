@@ -1,0 +1,584 @@
+{
+  "items": [
+    {
+      "item": 15268,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15222,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15210,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15248,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15231,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15230,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15284,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15224,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15225,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15259,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15212,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15249,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15241,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15233,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15286,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15226,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15260,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15213,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15251,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15243,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15235,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15270,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15287,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 15227,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14121,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14113,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14119,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14114,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14122,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14117,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14123,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14120,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14562,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14559,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14565,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14560,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14561,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14564,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14730,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14725,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14727,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14722,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14723,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14726,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14729,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14566,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14570,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14578,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14574,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14579,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14919,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14921,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14915,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14918,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14920,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 14913,
+      "kind": "equipment",
+      "max_groups": 2
+    },
+    {
+      "item": 118,
+      "kind": "consumable",
+      "max_groups": 5
+    },
+    {
+      "item": 858,
+      "kind": "consumable",
+      "max_groups": 5
+    },
+    {
+      "item": 929,
+      "kind": "consumable",
+      "max_groups": 5
+    },
+    {
+      "item": 1710,
+      "kind": "consumable",
+      "max_groups": 5
+    },
+    {
+      "item": 2455,
+      "kind": "consumable",
+      "max_groups": 5
+    },
+    {
+      "item": 3385,
+      "kind": "consumable",
+      "max_groups": 5
+    },
+    {
+      "item": 3827,
+      "kind": "consumable",
+      "max_groups": 5
+    },
+    {
+      "item": 3928,
+      "kind": "consumable",
+      "max_groups": 5
+    },
+    {
+      "item": 6149,
+      "kind": "consumable",
+      "max_groups": 5
+    },
+    {
+      "item": 13444,
+      "kind": "consumable",
+      "max_groups": 5
+    },
+    {
+      "item": 4496,
+      "kind": "container",
+      "max_groups": 2
+    },
+    {
+      "item": 4498,
+      "kind": "container",
+      "max_groups": 2
+    },
+    {
+      "item": 4470,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 4471,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 2512,
+      "kind": "ammunition",
+      "max_groups": 6
+    },
+    {
+      "item": 2515,
+      "kind": "ammunition",
+      "max_groups": 6
+    },
+    {
+      "item": 2516,
+      "kind": "ammunition",
+      "max_groups": 6
+    },
+    {
+      "item": 2519,
+      "kind": "ammunition",
+      "max_groups": 6
+    },
+    {
+      "item": 3030,
+      "kind": "ammunition",
+      "max_groups": 6
+    },
+    {
+      "item": 3033,
+      "kind": "ammunition",
+      "max_groups": 6
+    },
+    {
+      "item": 11284,
+      "kind": "ammunition",
+      "max_groups": 6
+    },
+    {
+      "item": 11285,
+      "kind": "ammunition",
+      "max_groups": 6
+    },
+    {
+      "item": 2320,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 2321,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 2604,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 2605,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 2880,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 2996,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 2997,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 3466,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 3857,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 4291,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 4305,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 4339,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 4340,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 4341,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 6260,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 6261,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 8343,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 14048,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 14341,
+      "kind": "trade_goods",
+      "max_groups": 5
+    },
+    {
+      "item": 2406,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 2553,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 2555,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 2598,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 2881,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 2882,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 2883,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 3393,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 3608,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 4345,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 4346,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 5771,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 6053,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 6375,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 6661,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 9293,
+      "kind": "recipe",
+      "max_groups": 2
+    },
+    {
+      "item": 2101,
+      "kind": "quiver",
+      "max_groups": 2
+    },
+    {
+      "item": 7371,
+      "kind": "quiver",
+      "max_groups": 2
+    },
+    {
+      "item": 11362,
+      "kind": "quiver",
+      "max_groups": 2
+    }
+  ]
+}

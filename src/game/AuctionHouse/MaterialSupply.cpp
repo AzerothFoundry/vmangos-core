@@ -1,6 +1,7 @@
 #include "MaterialSupply.h"
 #include "MaterialSupplyPolicy.h"
 #include "MaterialSellers.h"
+#include "LegacyAuctionDistribution.h"
 #include "SupplyCatalog.h"
 #include "MaterialPricing.h"
 #include "AuctionPriceSafety.h"
@@ -11,6 +12,7 @@
 #include <cerrno>
 #include <sys/stat.h>
 #include "AuctionHouseMgr.h"
+#include "DBCStores.h"
 #include "Item.h"
 #include "ObjectMgr.h"
 #include "World.h"
@@ -93,15 +95,148 @@ bool ReadRows(std::string const& path,std::vector<Row>& rows)
         if(!(input>>a>>b>>c>>d) || !Number(a,r.item) || !Number(b,r.stack) || !Number(c,r.target) || !Number(d,r.price))return false;
         r.low=r.target;if(commas==4 && (!(input>>e)||!Number(e,r.low)))return false;if(input>>extra)return false;
         ItemPrototype const* proto=sObjectMgr.GetItemPrototype(r.item);
-        if((!allowed.count(r.item) && !war.count(r.item) && !catalog.Allows(proto,r.stack,r.target)) || !seen.insert(r.item).second || !proto || (!war.count(r.item) && proto->Class!=ITEM_CLASS_TRADE_GOODS && proto->Class!=ITEM_CLASS_REAGENT && !catalog.Allows(proto,r.stack,r.target)) || (proto->HasExtraFlag(ITEM_EXTRA_NOT_OBTAINABLE) || (proto->Bonding!=NO_BIND && proto->Bonding!=BIND_WHEN_EQUIPPED) || proto->StartQuest || proto->MaxCount || proto->Flags & (ITEM_FLAG_CONJURED|ITEM_FLAG_DEPRECATED|ITEM_FLAG_NO_PICKUP|ITEM_FLAG_UNIQUE_EQUIPPED)) || !r.stack || r.stack>proto->GetMaxStackSize() || !r.target || r.target>(war.count(r.item)?80u:20u) || !r.low || r.low>r.target || !r.price || r.price>100000000 || rows.size()>=128)return false;
+        if((!allowed.count(r.item) && !war.count(r.item) && !catalog.Allows(proto,r.stack,r.target)) || !seen.insert(r.item).second || !proto || (!war.count(r.item) && proto->Class!=ITEM_CLASS_TRADE_GOODS && proto->Class!=ITEM_CLASS_REAGENT && !catalog.Allows(proto,r.stack,r.target)) || (proto->HasExtraFlag(ITEM_EXTRA_NOT_OBTAINABLE) || (proto->Bonding!=NO_BIND && proto->Bonding!=BIND_WHEN_EQUIPPED) || proto->StartQuest || proto->MaxCount || proto->Flags & (ITEM_FLAG_CONJURED|ITEM_FLAG_DEPRECATED|ITEM_FLAG_NO_PICKUP|ITEM_FLAG_UNIQUE_EQUIPPED)) || !r.stack || r.stack>proto->GetMaxStackSize() || !r.target || r.target>(war.count(r.item)?80u:20u) || !r.low || r.low>r.target || !r.price || r.price>100000000 || rows.size()>=512)return false;
         rows.push_back(r);
     }
     return file.eof() && !rows.empty();
+}
+std::string PendingDistributionPath()
+{
+    return sConfig.GetStringDefault("MaterialSupply.RedistributionAuditFile","material-redistribution.jsonl")+".pending.json";
+}
+bool LegacyDatabaseMatches(AuctionEntry const& a,uint32 owner,uint32 itemOwner)
+{
+    std::unique_ptr<QueryResult> row(CharacterDatabase.PQuery(
+        "SELECT 1 FROM auction a JOIN item_instance i ON i.guid=a.item_guid WHERE a.id=%u AND a.item_guid=%u AND a.item_id=%u AND a.house_id=%u AND a.seller_guid=%u AND i.owner_guid=%u AND a.buyer_guid=0 AND a.last_bid=0 AND a.start_bid=%u AND a.buyout_price=%u AND a.expire_time=%llu AND a.deposit=%u",
+        a.Id,a.itemGuidLow,a.itemTemplate,a.GetHouseId(),owner,itemOwner,a.startbid,a.buyout,static_cast<unsigned long long>(a.expireTime),a.deposit));
+    return bool(row);
+}
+bool RecoverDistribution(std::vector<AuctionHouseObject*> const* houses)
+{
+    auto path=PendingDistributionPath();struct stat info{};
+    if(stat(path.c_str(),&info)!=0)return errno==ENOENT;
+    try {
+        if(info.st_size<=0 || info.st_size>131072)throw std::runtime_error("invalid recovery file size");
+        if(!MaterialSellers::EnsureValidated())throw std::runtime_error("seller identities unavailable for recovery");
+        std::ifstream f(path);if(!f)throw std::runtime_error("recovery journal unreadable");
+        nlohmann::json journal;f>>journal;
+        if(!journal.is_array() || journal.empty() || journal.size()>25)throw std::runtime_error("invalid recovery entries");
+        struct Recovery {AuctionEntry original;uint32 destination,account;AuctionEntry* live=nullptr;Item* item=nullptr;};
+        std::vector<Recovery> entries;std::set<uint32> ids;
+        for(auto const& value:journal) {
+            auto number=[&](char const* key,uint64 max=UINT32_MAX){return AuctionConfig::Unsigned(value.at(key),max);};
+            Recovery r{};r.original.Id=uint32(number("auction"));r.original.itemGuidLow=uint32(number("item_guid"));
+            r.original.itemTemplate=uint32(number("item"));r.original.startbid=uint32(number("start_bid"));r.original.buyout=uint32(number("buyout"));r.original.deposit=uint32(number("deposit"));
+            r.original.expireTime=time_t(number("expiry",uint64(std::numeric_limits<time_t>::max())));
+            uint32 house=uint32(number("house"));r.original.auctionHouseEntry=sAuctionHouseStore.LookupEntry(house);
+            r.destination=uint32(number("new_owner"));r.account=uint32(number("old_account"));
+            r.original.owner=uint32(number("old_owner"));r.original.ownerAccount=r.account;
+            if(!r.original.Id || !r.original.itemGuidLow || !r.original.itemTemplate || r.original.owner!=43 || !r.account || !r.original.auctionHouseEntry || !r.destination || r.destination==43 || !MaterialSellers::Contains(r.destination) || !ids.insert(r.original.Id).second)throw std::runtime_error("invalid recovery identity");
+            std::unique_ptr<QueryResult> account(CharacterDatabase.PQuery("SELECT 1 FROM characters WHERE guid=43 AND account=%u AND deleted_time IS NULL",r.account));
+            if(!account)throw std::runtime_error("legacy account changed");
+            bool recognizable=false;
+            for(uint32 owner:{43u,r.destination})for(uint32 itemOwner:{43u,r.destination})if(LegacyDatabaseMatches(r.original,owner,itemOwner))recognizable=true;
+            if(!recognizable)throw std::runtime_error("recovery row missing, bid or immutable fields changed; manual recovery required");
+            if(houses) {
+                for(auto h:*houses) {auto it=h->GetAuctions()->find(r.original.Id);if(it!=h->GetAuctions()->end())r.live=it->second;}
+                r.item=sAuctionMgr.GetAItem(r.original.itemGuidLow);
+                if(!r.live || !r.item || !LegacyAuctionDistribution::RecoveryCompatible(*r.live,r.original,43,r.destination) || (r.item->GetOwnerGuid()!=ObjectGuid(HIGHGUID_PLAYER,uint32(43)) && r.item->GetOwnerGuid()!=ObjectGuid(HIGHGUID_PLAYER,r.destination)))throw std::runtime_error("live recovery state changed; manual recovery required");
+            }
+            entries.push_back(r);
+        }
+        // Every entry is validated before restoring any. Repeating this repair after
+        // a crash is safe: either original/destination owner is accepted independently.
+        for(auto& r:entries) {
+            CharacterDatabase.DirectPExecute("UPDATE auction SET seller_guid=43 WHERE id=%u AND item_guid=%u AND seller_guid IN (43,%u) AND buyer_guid=0 AND last_bid=0",r.original.Id,r.original.itemGuidLow,r.destination);
+            CharacterDatabase.DirectPExecute("UPDATE item_instance SET owner_guid=43 WHERE guid=%u AND owner_guid IN (43,%u)",r.original.itemGuidLow,r.destination);
+            if(!LegacyDatabaseMatches(r.original,43,43))throw std::runtime_error("owner compensation unverified");
+            if(r.live) {LegacyAuctionDistribution::AssignSeller(*r.live,43,r.account);r.item->SetOwnerGuid(ObjectGuid(HIGHGUID_PLAYER,uint32(43)));}
+        }
+        if(std::remove(path.c_str())!=0)throw std::runtime_error("cannot clear completed recovery journal");
+        sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"MaterialSupply: recovered %u pending legacy ownership changes to seller 43.",unsigned(entries.size()));
+        return true;
+    } catch(std::exception const& error) {
+        sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: durable recovery blocked: %s. Preserve %s for manual recovery.",error.what(),path.c_str());return false;
+    }
+}
+// World-thread only. Old auctions are never removed/recreated: SQL changes precisely
+// two persisted owner columns. Mixed MyISAM/InnoDB installations require explicit
+// compensation and readback; transaction failure alone does not imply rollback.
+bool RedistributeLegacy(std::vector<AuctionHouseObject*> const& houses,uint32 anchor,unsigned budget,time_t wall,unsigned& migrated)
+{
+    static uint32 cursor=0;static uint64 sequence=0;
+    if(!RecoverDistribution(&houses))return false;
+    if(!sConfig.GetBoolDefault("MaterialSupply.RedistributeLegacy",false) || !budget || anchor!=43)return true;
+    auto const& active=MaterialSellers::Active();
+    if(active.empty() || std::any_of(active.begin(),active.end(),[anchor](MaterialSellers::Seller const& seller){return seller.guid==anchor;}))return true;
+    std::vector<AuctionEntry*> candidates;
+    for(auto house:houses)for(auto const& p:*house->GetAuctions())
+        if(LegacyAuctionDistribution::Eligible(*p.second,anchor,wall))candidates.push_back(p.second);
+    LegacyAuctionDistribution::RotateAfter(candidates,cursor);
+    struct Move {AuctionEntry* auction;Item* item;MaterialSellers::Seller seller;};
+    std::vector<Move> moves;std::set<std::pair<uint32,uint32>> seenGoods;
+    auto matches=[&](Move const& move,uint32 owner)->bool {return LegacyDatabaseMatches(*move.auction,owner,owner);};
+    for(auto auction:candidates) {
+        cursor=auction->Id;
+        auto good=std::make_pair(auction->GetHouseId(),auction->itemTemplate);
+        if(seenGoods.count(good))continue;
+        auto item=sAuctionMgr.GetAItem(auction->itemGuidLow);
+        if(!item || item->GetOwnerGuid()!=ObjectGuid(HIGHGUID_PLAYER,anchor))continue;
+        auto const& seller=MaterialSellers::Choose(auction->itemTemplate,auction->GetHouseId(),sequence++);
+        Move move{auction,item,seller};
+        if(!matches(move,anchor)) {sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: legacy auction %u DB/memory mismatch; migration skipped.",auction->Id);continue;}
+        seenGoods.insert(good);moves.push_back(move);if(moves.size()>=budget)break;
+    }
+    if(moves.empty())return true;
+    std::ofstream audit(sConfig.GetStringDefault("MaterialSupply.RedistributionAuditFile","material-redistribution.jsonl"),std::ios::app);
+    if(!audit){sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: redistribution audit unavailable; no migration.");return false;}
+    for(auto const& move:moves)audit<<nlohmann::json({{"event","planned"},{"time",wall},{"auction",move.auction->Id},{"item_guid",move.auction->itemGuidLow},{"old_owner",anchor},{"new_owner",move.seller.guid},{"old_account",move.auction->ownerAccount},{"new_account",move.seller.account},{"item",move.auction->itemTemplate},{"house",move.auction->GetHouseId()},{"start_bid",move.auction->startbid},{"buyout",move.auction->buyout},{"expiry",move.auction->expireTime},{"deposit",move.auction->deposit}}).dump()<<'\n';
+    audit.flush();if(!audit)return false;
+    nlohmann::json journal=nlohmann::json::array();
+    for(auto const& move:moves)journal.push_back({{"auction",move.auction->Id},{"item_guid",move.auction->itemGuidLow},{"old_owner",anchor},{"new_owner",move.seller.guid},{"old_account",move.auction->ownerAccount},{"item",move.auction->itemTemplate},{"house",move.auction->GetHouseId()},{"start_bid",move.auction->startbid},{"buyout",move.auction->buyout},{"expiry",move.auction->expireTime},{"deposit",move.auction->deposit}});
+    auto pendingPath=PendingDistributionPath();std::ofstream pendingFile(pendingPath+".tmp");pendingFile<<journal.dump(2);pendingFile.close();
+    if(!pendingFile || std::rename((pendingPath+".tmp").c_str(),pendingPath.c_str())!=0)return false;
+    if(!CharacterDatabase.BeginTransaction())return false;
+    for(auto const& move:moves) {
+        auto a=move.auction;
+        CharacterDatabase.PExecute("UPDATE auction a JOIN item_instance i ON i.guid=a.item_guid SET a.seller_guid=%u,i.owner_guid=%u WHERE a.id=%u AND a.item_guid=%u AND a.seller_guid=%u AND i.owner_guid=%u AND a.buyer_guid=0 AND a.last_bid=0 AND a.expire_time>%llu",move.seller.guid,move.seller.guid,a->Id,a->itemGuidLow,anchor,anchor,static_cast<unsigned long long>(wall));
+    }
+    bool committed=CharacterDatabase.CommitTransactionDirect();
+    if(CharacterDatabase.InTransaction())CharacterDatabase.RollbackTransaction();
+    bool verified=true;for(auto const& move:moves)if(!matches(move,move.seller.guid))verified=false;
+    if(!committed || !verified) {
+        // Compensation is essential: auction may be MyISAM while item_instance is InnoDB.
+        bool repaired=true;
+        for(auto const& move:moves) {
+            auto a=move.auction;
+            CharacterDatabase.DirectPExecute("UPDATE auction SET seller_guid=%u WHERE id=%u AND item_guid=%u AND seller_guid IN (%u,%u) AND buyer_guid=0 AND last_bid=0",anchor,a->Id,a->itemGuidLow,anchor,move.seller.guid);
+            CharacterDatabase.DirectPExecute("UPDATE item_instance SET owner_guid=%u WHERE guid=%u AND owner_guid IN (%u,%u)",anchor,a->itemGuidLow,anchor,move.seller.guid);
+            if(!matches(move,anchor))repaired=false;
+        }
+        audit<<nlohmann::json({{"event",repaired?"compensated":"uncertain_supplier_stopped"},{"time",wall},{"count",moves.size()}}).dump()<<'\n';
+        sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: legacy redistribution failed; compensation verified=%u; supplier stopped=%u.",unsigned(repaired),unsigned(!repaired));
+        // Keep durable intent even when compensation succeeds: the next recovery
+        // verifies database + memory together before clearing it.
+        return false;
+    }
+    for(auto const& move:moves) {
+        move.item->SetOwnerGuid(ObjectGuid(HIGHGUID_PLAYER,move.seller.guid));
+        LegacyAuctionDistribution::AssignSeller(*move.auction,move.seller.guid,move.seller.account);
+        audit<<nlohmann::json({{"event","confirmed"},{"time",wall},{"auction",move.auction->Id},{"new_owner",move.seller.guid}}).dump()<<'\n';++migrated;
+    }
+    audit.flush();if(!audit){sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: migrated ownership but audit write failed; supplier stopped.");return false;}
+    if(std::remove(pendingPath.c_str())!=0){return false;}
+    sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"MaterialSupply: redistributed %u legacy listings among %u resident sellers without changing prices or IDs.",migrated,unsigned(active.size()));
+    return true;
 }
 void Error(char const* message)
 {
     sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: %s; no new listings this cycle.",message);
 }
+ }
+void RecoverLegacyOwnership()
+{
+    if(!RecoverDistribution(nullptr))throw std::runtime_error("MaterialSupply: unresolved legacy ownership journal; refusing unsafe auction startup");
 }
 void Update()
 {
@@ -134,6 +269,10 @@ void Update()
         MaterialPricing::SetBaseline(row.item,pool.entry->houseId,row.price,row.stack,time(nullptr));
     MaterialPricing::Tick(time(nullptr));
     if(CharacterDatabase.InTransaction()){Error("refusing nested character transaction");return;}
+    unsigned migrated=0;std::vector<AuctionHouseObject*> migrationHouses;
+    for(auto const& pool:pools)migrationHouses.push_back(pool.house);
+    if(!RedistributeLegacy(migrationHouses,seller,LegacyAuctionDistribution::Budget(unsigned(limit)),time(nullptr),migrated))return;
+    limit-=int(migrated); // Migration shares the maintenance budget; creation keeps at least half.
     struct AuctionCleanup
     {
         void operator()(AuctionEntry* auction) const
@@ -184,7 +323,7 @@ void Update()
     static size_t cursor=0;size_t combinations=pools.size()*rows.size();
     for(size_t walked=0;walked<combinations && added<unsigned(limit);++walked)
     {
-        size_t index=cursor++%combinations;Pool const& pool=pools[index/rows.size()];Row const& row=rows[index%rows.size()];
+        size_t index=cursor++%combinations;Pool const& pool=pools[index%pools.size()];Row const& row=rows[index/pools.size()];
         unsigned count=0;
         for(auto const& pair:*pool.house->GetAuctions())
             if(MaterialSellers::Contains(pair.second->owner) && pair.second->itemTemplate==row.item && pair.second->expireTime>wall)++count;
@@ -253,6 +392,6 @@ void Update()
         preparedHouses[i]->AddAuction(preparedAuctions[i].release());
     }
     report();
-    if(added)sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"MaterialSupply: seller %u added %u listings across %u auction pools.",seller,added,unsigned(pools.size()));
+    if(added)sLog.Out(LOG_BASIC,LOG_LVL_MINIMAL,"MaterialSupply: pool of %u sellers added %u listings across %u auction pools.",unsigned(MaterialSellers::Active().size()),added,unsigned(pools.size()));
 }
 }
