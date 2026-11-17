@@ -1,0 +1,12 @@
+{
+  "enabled": false,
+  "state_file": "material-pricing-state.json",
+  "observations_file": "material-pricing-events.jsonl",
+  "floor_multiplier": 0.5,
+  "ceiling_multiplier": 3.0,
+  "min_samples": 5,
+  "target_units_per_exposed_unit_hour": 0.02,
+  "agent_weight": 0.0,
+  "agent_guids": [],
+  "system_seller_guids": [43]
+}
