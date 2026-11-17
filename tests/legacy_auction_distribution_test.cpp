@@ -7,6 +7,12 @@ struct Auction {
  unsigned Id=123,itemGuidLow=456,itemTemplate=2840,startbid=777,buyout=888,deposit=999;
 };
 int main(){using namespace LegacyAuctionDistribution;Auction a;
+ // Native loaded items have RAM owner0 even while their DB owner is43.
+ assert(MemoryOwnerCompatible(0u,43u,139u));
+ assert(MemoryOwnerCompatible(43u,43u,139u));
+ assert(MemoryOwnerCompatible(139u,43u,139u));
+ assert(!MemoryOwnerCompatible(999u,43u,139u));
+ assert(!MemoryOwnerCompatible(139u,43u,43u));
  assert(Eligible(a,43,100));assert(!Eligible(a,44,100));assert(!Eligible(a,43,200));
  a.bidder=8;assert(!Eligible(a,43,100));a.bidder=0;a.bid=1;assert(!Eligible(a,43,100));a.bid=0;
  a.owner=139;assert(!Eligible(a,43,100));a.owner=43;

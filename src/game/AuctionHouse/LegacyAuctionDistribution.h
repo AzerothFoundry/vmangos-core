@@ -4,6 +4,11 @@
 #include <ctime>
 #include <algorithm>
 namespace LegacyAuctionDistribution {
+// Native auction loading deliberately uses an empty owner GUID. This check is
+// only an in-memory compatibility gate: callers must also verify persisted owners.
+template<class Guid> bool MemoryOwnerCompatible(Guid const& owner,Guid const& anchor,Guid const& destination) {
+    return owner==Guid{} || owner==anchor || owner==destination;
+}
 template<class Auction> bool Eligible(Auction const& auction,uint32_t anchor,time_t now) {
     return anchor==43 && auction.owner==anchor && auction.bidder==0 && auction.bid==0 && auction.expireTime>now;
 }

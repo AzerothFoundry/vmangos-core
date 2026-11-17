@@ -13,3 +13,4 @@ with tempfile.TemporaryDirectory(prefix="ah-policy-") as directory:
                         str(root / "tests" / (name + "_test.cpp")), "-o", output], check=True)
         subprocess.run([output] + ([str(root / "docs/ah-stock/category-evidence.json")] if name == "category_catalog_data" else []), check=True)
         print(name + ": PASS")
+subprocess.run([__import__("sys").executable, str(root / "tests/verify_legacy_auction_loader.py")], check=True)
