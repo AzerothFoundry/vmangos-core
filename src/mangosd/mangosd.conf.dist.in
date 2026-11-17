@@ -3377,6 +3377,9 @@ MaterialSupply.SellerGuid = 0
 MaterialSupply.ConfigFile = "material-supply.csv"
 MaterialSupply.StateFile = "material-supply-state.json"
 MaterialSupply.StatusFile = "material-supply-status.json"
+# Pricing defaults on when supply is enabled; set enabled=false in the JSON to disable it.
 MaterialSupply.PricingFile = "material-pricing.json"
+# Actual nonrefundable cost per listing; successful deposits are refunded, supply deposit is zero.
+MaterialSupply.NonRefundableCostCopperPerListing = 0
 MaterialSupply.CatalogFile = ""
 MaterialSupply.CatalogStateFile = "material-catalog-state.json"
