@@ -140,7 +140,7 @@ bool RecoverDistribution(std::vector<AuctionHouseObject*> const* houses)
             if(houses) {
                 for(auto h:*houses) {auto it=h->GetAuctions()->find(r.original.Id);if(it!=h->GetAuctions()->end())r.live=it->second;}
                 r.item=sAuctionMgr.GetAItem(r.original.itemGuidLow);
-                if(!r.live || !r.item || !LegacyAuctionDistribution::RecoveryCompatible(*r.live,r.original,43,r.destination) || (r.item->GetOwnerGuid()!=ObjectGuid(HIGHGUID_PLAYER,uint32(43)) && r.item->GetOwnerGuid()!=ObjectGuid(HIGHGUID_PLAYER,r.destination)))throw std::runtime_error("live recovery state changed; manual recovery required");
+                if(!r.live || !r.item || !LegacyAuctionDistribution::RecoveryCompatible(*r.live,r.original,43,r.destination) || !LegacyAuctionDistribution::MemoryOwnerCompatible(r.item->GetOwnerGuid(),ObjectGuid(HIGHGUID_PLAYER,uint32(43)),ObjectGuid(HIGHGUID_PLAYER,r.destination)))throw std::runtime_error("live recovery state changed; manual recovery required");
             }
             entries.push_back(r);
         }
@@ -181,7 +181,9 @@ bool RedistributeLegacy(std::vector<AuctionHouseObject*> const& houses,uint32 an
         auto good=std::make_pair(auction->GetHouseId(),auction->itemTemplate);
         if(seenGoods.count(good))continue;
         auto item=sAuctionMgr.GetAItem(auction->itemGuidLow);
-        if(!item || item->GetOwnerGuid()!=ObjectGuid(HIGHGUID_PLAYER,anchor))continue;
+        // AuctionHouseMgr::LoadAuctionItems intentionally loads Item with an empty
+        // RAM owner. Persisted owner43 is still mandatory in matches() below.
+        if(!item || !LegacyAuctionDistribution::MemoryOwnerCompatible(item->GetOwnerGuid(),ObjectGuid(HIGHGUID_PLAYER,anchor),ObjectGuid(HIGHGUID_PLAYER,anchor)))continue;
         auto const& seller=MaterialSellers::Choose(auction->itemTemplate,auction->GetHouseId(),sequence++);
         Move move{auction,item,seller};
         if(!matches(move,anchor)) {sLog.Out(LOG_BASIC,LOG_LVL_ERROR,"MaterialSupply: legacy auction %u DB/memory mismatch; migration skipped.",auction->Id);continue;}
