@@ -1,0 +1,71 @@
+{
+  "source_commit": "832c734",
+  "binary_sha256": "f4208e84562d53cf847a5f21fbe171bd23bf131f992cd77da0a023d7d0b58a4d",
+  "old_sha256": "d23d0b52600a4180381de2abcf27929ed5aa31ac4220cbf79479392a41f18e9e",
+  "deployed_at": "20261117T173357Z",
+  "backup": "/workspace/vmangos/delivery/ah-residents-20261117T173357Z",
+  "residents": [
+    {
+      "guid": 139,
+      "name": "Aldren",
+      "account": "AHRESIDENTEN"
+    },
+    {
+      "guid": 140,
+      "name": "Brenna",
+      "account": "AHRESIDENTEN"
+    },
+    {
+      "guid": 141,
+      "name": "Corvin",
+      "account": "AHRESIDENTEN"
+    },
+    {
+      "guid": 142,
+      "name": "Elowen",
+      "account": "AHRESIDENTEN"
+    },
+    {
+      "guid": 143,
+      "name": "Marrek",
+      "account": "AHRESIDENTEN"
+    },
+    {
+      "guid": 162,
+      "name": "Thalia",
+      "account": "AHRESIDENTEN"
+    },
+    {
+      "guid": 163,
+      "name": "艾琳娜",
+      "account": "AHRESIDENTCN"
+    },
+    {
+      "guid": 164,
+      "name": "布兰德",
+      "account": "AHRESIDENTCN"
+    },
+    {
+      "guid": 165,
+      "name": "塞琳娜",
+      "account": "AHRESIDENTCN"
+    },
+    {
+      "guid": 166,
+      "name": "达林",
+      "account": "AHRESIDENTCN"
+    },
+    {
+      "guid": 167,
+      "name": "米瑞尔",
+      "account": "AHRESIDENTCN"
+    },
+    {
+      "guid": 168,
+      "name": "洛温",
+      "account": "AHRESIDENTCN"
+    }
+  ],
+  "inventory_target": "aggregate_per_item_per_house",
+  "legacy_anchor": 43
+}

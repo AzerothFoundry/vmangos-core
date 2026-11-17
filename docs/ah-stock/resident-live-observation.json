@@ -1,0 +1,78 @@
+{
+  "observed_epoch": 1794936999,
+  "service": "NRestarts=0\nActiveState=active\n",
+  "pid": 2230146,
+  "running_binary_sha256": "f4208e84562d53cf847a5f21fbe171bd23bf131f992cd77da0a023d7d0b58a4d",
+  "resident_listings": [
+    {
+      "guid": 139,
+      "name": "Aldren",
+      "listings": 8
+    },
+    {
+      "guid": 140,
+      "name": "Brenna",
+      "listings": 7
+    },
+    {
+      "guid": 141,
+      "name": "Corvin",
+      "listings": 7
+    },
+    {
+      "guid": 142,
+      "name": "Elowen",
+      "listings": 8
+    },
+    {
+      "guid": 143,
+      "name": "Marrek",
+      "listings": 9
+    },
+    {
+      "guid": 162,
+      "name": "Thalia",
+      "listings": 9
+    },
+    {
+      "guid": 163,
+      "name": "艾琳娜",
+      "listings": 9
+    },
+    {
+      "guid": 164,
+      "name": "布兰德",
+      "listings": 9
+    },
+    {
+      "guid": 165,
+      "name": "塞琳娜",
+      "listings": 10
+    },
+    {
+      "guid": 166,
+      "name": "达林",
+      "listings": 8
+    },
+    {
+      "guid": 167,
+      "name": "米瑞尔",
+      "listings": 7
+    },
+    {
+      "guid": 168,
+      "name": "洛温",
+      "listings": 9
+    }
+  ],
+  "resident_listing_count": 100,
+  "unsafe_against_max_vendor_variants": 0,
+  "ports": {
+    "192.168.3.15:3724": true,
+    "192.168.3.15:8085": true,
+    "127.0.0.1:7878": true
+  },
+  "queued_groups": 4760,
+  "status_time": 1794936966,
+  "war_rows": 75
+}

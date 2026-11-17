@@ -37,3 +37,34 @@ not implemented by this server change. See IMPLEMENTATION.md for integration lim
 - Ten changed source/config/test files hash-compared with the final build tree.
 - Binary SHA256 d23d0b52600a4180381de2abcf27929ed5aa31ac4220cbf79479392a41f18e9e.
 - Not deployed; no live purchases or world restart were performed.
+
+## Production deployment and resident sellers
+
+2026-11-17 UTC: deployed default-on pricing/safe floor, followed by the resident
+seller pool. Final source merge832c734, running binary SHA256
+f4208e84562d53cf847a5f21fbe171bd23bf131f992cd77da0a023d7d0b58a4d.
+Six standalone tests passed on macOS/Linux, full Release mangosd build passed,
+and seven changed resident build/config/test files matched the build tree.
+
+Twelve residents were created through native character creation on two ordinary
+accounts (six each, no elevated permissions). Legacy seller43 stock remains
+counted; new stock distributes among the12 residents. Existing auctions retain
+owners and prices. Per-item/house inventory thresholds remain aggregate80/40.
+
+Two observed post-restart maintenance batches added100 listings total; all12
+resident sellers had stock (7..10 listings each at this observation). SQL checks
+using conservative maximum vendor prices across patch variants found0 unsafe
+new listings after faction/neutral taxes. Service active, NRestarts0, login3724,
+world8085 and local SOAP7878 reachable; runtime binary hash matched installed
+artifact. See resident-live-observation.json and resident-deployment.json.
+
+Deployment artifacts, old binary/config/state backups, tested binary, source
+bundle and build logs are in:
+/workspace/vmangos/delivery/ah-residents-20261117T173357Z.
+Earlier single-seller deployment backup:
+/workspace/vmangos/delivery/ah-pricing-20261117T172426Z.
+
+No live purchase was injected; actual purchase reconciliation and a full30minute
+pricing window remain outside this observation. First-fill queue was still4760
+listings at the recorded observation and continues under the global budget.
+This is not a claim that the full target inventory is already reached.
