@@ -10,6 +10,13 @@
 #include <cstdio>
 namespace SupplyCatalog
 {
+static_assert(ITEM_CLASS_CONTAINER==1 && ITEM_CLASS_WEAPON==2 && ITEM_CLASS_ARMOR==4 &&
+              ITEM_CLASS_REAGENT==5 && ITEM_CLASS_PROJECTILE==6 && ITEM_CLASS_TRADE_GOODS==7 &&
+              ITEM_CLASS_RECIPE==9 && ITEM_CLASS_QUIVER==11, "catalog policy must match native classes");
+static_assert(ITEM_SUBCLASS_ARROW==2 && ITEM_SUBCLASS_BULLET==3 && ITEM_SUBCLASS_QUIVER==2 &&
+              ITEM_SUBCLASS_AMMO_POUCH==3 && INVTYPE_BAG==18 && INVTYPE_AMMO==24,
+              "catalog policy must match native subclass/slot schema");
+
 // Only an operator-reviewed explicit allowlist enables finished goods and BOEs.
 class Catalog
 {
@@ -25,17 +32,17 @@ public:
         {
             std::ifstream f(config);if(!f)return false;
             nlohmann::json j;f>>j;
-            if(!j.at("items").is_array() || j.at("items").size()>128)return false;
+            if(!j.at("items").is_array() || j.at("items").size()>512)return false;
             for(auto const& e:j.at("items"))
             {
                 uint32 id=uint32(AuctionConfig::Unsigned(e.at("item"),std::numeric_limits<uint32>::max()));
                 Rule r;r.maxGroups=unsigned(AuctionConfig::Unsigned(e.at("max_groups"),20));
                 std::string kind=e.at("kind").get<std::string>();
                 r.rare=kind=="rare_boe";
-                if(kind!="consumable" && kind!="equipment" && !r.rare)return false;
+                if(!KindLimit(kind))return false;
                 r.cooldownSeconds=e.count("cooldown_seconds")?unsigned(AuctionConfig::Unsigned(e.at("cooldown_seconds"),604800)):0;
                 r.dailyLimit=e.count("daily_limit")?unsigned(AuctionConfig::Unsigned(e.at("daily_limit"),2)):0;
-                if(!id || !r.maxGroups || r.maxGroups>(kind=="consumable"?20u:2u) || (r.rare && (!r.cooldownSeconds || r.cooldownSeconds>604800 || !r.dailyLimit || r.dailyLimit>2)))return false;
+                if(!id || !r.maxGroups || r.maxGroups>KindLimit(kind) || (r.rare && (!r.cooldownSeconds || r.cooldownSeconds>604800 || !r.dailyLimit || r.dailyLimit>2)))return false;
                 if(!rules.emplace(id,r).second)return false;
                 kinds[id]=kind;
             }
@@ -43,7 +50,7 @@ public:
             if(sf)
             {
                 nlohmann::json s;sf>>s;
-                if(!s.at("usage").is_array() || s.at("usage").size()>128)return false;
+                if(!s.at("usage").is_array() || s.at("usage").size()>512)return false;
                 for(auto const& e:s.at("usage"))
                 {
                     Usage u;u.last=int64_t(AuctionConfig::Unsigned(e.at("last"),std::numeric_limits<int64_t>::max()));
@@ -69,10 +76,7 @@ public:
         if(p->HasExtraFlag(ITEM_EXTRA_NOT_OBTAINABLE) || p->StartQuest || p->MaxCount || (p->Flags&(ITEM_FLAG_NO_PICKUP|ITEM_FLAG_CONJURED|ITEM_FLAG_DEPRECATED|ITEM_FLAG_UNIQUE_EQUIPPED)) || (p->Bonding!=NO_BIND && p->Bonding!=BIND_WHEN_EQUIPPED))return false;
         if(!stack || stack>p->GetMaxStackSize() || !target || target>i->second.maxGroups)return false;
         auto const& kind=kinds.at(p->ItemId);
-        if(kind=="consumable")return p->Class==ITEM_CLASS_CONSUMABLE && p->Quality<=2;
-        if(p->Class!=ITEM_CLASS_ARMOR && p->Class!=ITEM_CLASS_WEAPON)return false;
-        if(p->Bonding!=BIND_WHEN_EQUIPPED || stack!=1 || !p->InventoryType)return false;
-        return kind=="rare_boe" ? p->Quality==4 : (p->Quality==2 || p->Quality==3);
+        return CategoryMatches(kind,p->Class,p->SubClass,p->Quality,p->Bonding,stack,p->InventoryType,p->ContainerSlots);
     }
     bool MayAdd(uint32 id,int64_t now,unsigned pending) const
     {

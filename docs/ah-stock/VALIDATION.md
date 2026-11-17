@@ -68,3 +68,26 @@ No live purchase was injected; actual purchase reconciliation and a full30minute
 pricing window remain outside this observation. First-fill queue was still4760
 listings at the recorded observation and continues under the global budget.
 This is not a claim that the full target inventory is already reached.
+
+## Category supply and legacy redistribution preparation
+
+2026-11-17 UTC: first reviewed116 category items + existing92 rows,208 total.
+MacOS/Linux eight standalone regressions PASS; full isolated Linux Release
+mangosd build PASS. Eleven changed source/config/test files hash-matched final
+build inputs. Binary SHA256:
+bb732b899e4d058e18421df510c4aefbb4a495bb14d62b846c00736be0210492.
+Log: /workspace/vmangos-builds/ah-category-final-build.log.
+Prepared backup/config/catalog/CSV:
+/workspace/vmangos/delivery/ah-category-20261117T194406Z.
+
+Prepared, not activated: real players Root and 小爱汐 were online during the
+restart-window check. Existing service binary remainsf4208e84... . No live category
+availability or ownership migration is claimed until activation and readback.
+The unrelated feat/av-team-strategy dirty checkout was left unchanged; all work
+used isolated AH worktrees and the AH integration branch.
+
+Compilation caught and corrected an ambiguous ObjectGuid(HighGuid,int) recovery
+call (explicit uint32 now); final build/test/hash checks above are after correction.
+The recovery journal protects process-crash/restart scenarios; close+rename is
+not a claim of power-loss fsync guarantees. Catalog source relations are not
+unconditional drop rates or a fully resolved reference-chain availability proof.
